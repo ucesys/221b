@@ -720,7 +720,7 @@ export const closeKnown = (id: string, link: { id?: string; create?: { title: st
 /**
  * Fix: what was done, with an RCA (required at P0 and P1) whose fix is that
  * text; the case closes as fixed. saveFix false keeps it from becoming a
- * fix in Mycroft › Fixes; left out, the server saves one (wave 6g).
+ * fix in Library › Fixes; left out, the server saves one (wave 6g).
  * noValidation closes an agent-found case without waiting for a run of
  * its job to re-check the fix (CF-109).
  */

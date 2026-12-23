@@ -284,7 +284,7 @@ export function UploadedDocuments({ onToast, focus = false, fallback, after }: {
 function OffNotice({ off, maySetup, onChanged, onError }: { off: { id: string; name: string }[]; maySetup: boolean; onChanged: () => void; onError: (msg: string) => void }) {
   const [busy, setBusy] = useState(false)
   return (
-    <div className="rk-callout" data-tone="warn" style={{ fontSize: 12.5, alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="uploads-off">
+    <div className="rk-callout" data-tone="warn" style={{ display: 'flex', fontSize: 12.5, alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="uploads-off">
       <span style={{ flex: '1 1 300px' }}>
         {off.map((x) => x.name).join(' and ')} {off.length === 1 ? 'is' : 'are'} switched off: what is in {off.length === 1 ? 'it' : 'them'} is not read, and nothing can be added to {off.length === 1 ? 'it' : 'them'}.
         {!maySetup && ' A SuperAdmin turns it on.'}
@@ -448,7 +448,7 @@ function Upload({ v, disabled, onAdded, onToast }: { v: UploadsView; disabled: b
         </button>
         <span className="tb-hint" style={{ fontSize: 12 }}>
           PDF, Word (.docx), Markdown, HTML, plain text or CSV, up to {kib(l.document)} each. A document of the same name replaces the one before. A PDF is read by the text its pages draw; a scanned one gives none.
-          {v.maySetup && ' A document’s trust ranks it in the search and says whether Mycroft writes pages from it by itself; change it later on its row in AIOps › Mycroft › Sources.'}
+          {v.maySetup && ' A document’s trust ranks it in the search and says whether Mycroft writes pages from it by itself; change it later on its row in AIOps › Library › Sources.'}
         </span>
       </div>
       {error && (

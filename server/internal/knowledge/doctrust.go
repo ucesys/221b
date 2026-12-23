@@ -13,7 +13,7 @@ import (
 // Mycroft; older ones in Uploaded documents), so a source's trust (KN-57)
 // was every upload's. A SuperAdmin now chooses a document's own level at
 // its upload (Administration › AI › Knowledge › Uploaded documents) and
-// changes it on its row in AIOps › Mycroft › Sources; none is its
+// changes it on its row in AIOps › Library › Sources; none is its
 // source's. It weighs the document's passages in the search, its
 // sections' too, and Mycroft writes pages from it by itself only when it
 // is high (KN-59). It is kept in the manifest, on the document's entry

@@ -2,15 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import type { ClusterInfo, Me, Settings } from '../api/types'
 import { ME_UNREAD, useMeRead } from '../api/auth'
 import { Loading } from './Loading'
-import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, withParams, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
+import { ADMIN_PAGES, adminHref, AUTH_PAGES, authHref, currentRoute, HOME, navigate, putAddress, type AdminPage as Page, type AuthPage, type Route } from '../lib/router'
+import { AdminObservability } from './AdminObservability'
+import { AdminClusters } from './AdminClusters'
 import { RunProfilesSection } from './automation/RunProfilesSection'
 import { PermissionsPage } from './PermissionsPage'
 import { RolesPage } from './RolesPage'
 import { SettingsPanel } from './SettingsPage'
 import { UsersPage } from './UsersPage'
-import { AdminAudit } from './AdminAudit'
 import { AdminBackup } from './AdminBackup'
-import { AdminSessions, AdminToolbox } from './toolbox/AdminToolbox'
+import { AdminToolbox } from './toolbox/AdminToolbox'
 import { UploadedDocuments } from './ai/UploadedDocuments'
 import { expiringSoon, fetchCredentials } from '../api/credentials'
 import { authPagesFor, isSuperAdmin, pagesFor } from '../lib/adminAccess'
@@ -23,16 +24,19 @@ export interface AdminProps {
   onToast: (msg: string) => void
 }
 
-// The tabs (CU-18, 0.12.1): Auth, AI (the agents' pages and AIOps'; not a
+// The tabs (CU-18, 0.12.1): Auth, Clusters (MX-59), AI (the agents' pages and AIOps'; not a
 // tab named AIOps, which the main app's area is), Credentials, Settings,
-// Logs, Toolbox and Backup.
+// Observability (in the place Logs had, MX-36), Toolbox and Backup.
 const PAGES: { id: Page; label: string; tip: string }[] = [
   { id: 'auth', label: 'Auth', tip: 'Roles, Permissions and, for SuperAdmins, Users and Run profiles: who may do what' },
+  // The connections, from the home page (MX-59): everyone reads them, a SuperAdmin adds and edits them.
+  { id: 'clusters', label: 'Clusters', tip: 'The clusters this console manages and how it reaches each; a SuperAdmin adds and edits them' },
   { id: 'ai', label: 'AI', tip: 'SuperAdmin only: the agents’ providers, agents, limits and knowledge, and AIOps’ SLA, issues, cases and jobs' },
   { id: 'credentials', label: 'Credentials', tip: 'SuperAdmin only: the tokens and keys the console signs in with' },
   { id: 'settings', label: 'Settings', tip: 'SuperAdmin only: getting started, general, Watson and repositories' },
   // Approvals moved to AIOps › Inbox (Phase 12, CS-06); #/admin/approvals opens it there.
-  { id: 'logs', label: 'Logs', tip: 'SuperAdmin only: the Toolbox’s sessions, and the audit log of who did what' },
+  // Logs moved to Observability › Activity (MX-37), whose addresses of before open it there.
+  { id: 'observability', label: 'Observability', tip: 'SuperAdmin only: where each cluster’s metrics are read from, and the Observability area’s settings' },
   { id: 'toolbox', label: 'Toolbox', tip: 'SuperAdmin only: what the chart allows the Toolbox' },
   { id: 'backup', label: 'Backup', tip: 'SuperAdmin only: a backup of the console’s own data, and a restore' },
 ]
@@ -47,31 +51,6 @@ const AUTH: { id: AuthPage; label: string; tip: string }[] = [
 // Who is offered which page lives in lib/adminAccess, which Sherlock's
 // view_admin asks too (SR-13).
 export { authPagesFor, isSuperAdmin, pagesFor }
-
-type Log = 'sessions' | 'audit'
-
-/** Administration › Logs: the Toolbox's sessions, and the audit log (#/admin/logs/audit). */
-function Logs(props: AdminProps) {
-  const { route } = props
-  const log: Log = route.path[1] === 'audit' ? 'audit' : 'sessions'
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="admin-logs">
-      <div className="rk-seg" role="group" aria-label="Log" style={{ alignSelf: 'flex-start' }}>
-        {(
-          [
-            ['sessions', 'Sessions'],
-            ['audit', 'Audit log'],
-          ] as const
-        ).map(([id, label]) => (
-          <button key={id} type="button" aria-pressed={log === id} onClick={() => navigate(adminHref('logs', [id], route.cluster), true)} data-testid={`logs-${id}`}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {log === 'sessions' ? <AdminSessions {...props} /> : <AdminAudit {...props} />}
-    </div>
-  )
-}
 
 /** The link of one of Auth's pages: Roles and Permissions describe the cluster open, Users and Run profiles the console. */
 const authLink = (page: AuthPage, cluster: string) => authHref(page, [], page === 'users' || page === 'run-profiles' ? 'local' : cluster)
@@ -129,6 +108,8 @@ export function closeAdmin(): void {
 interface Props extends AdminProps {
   settings: Settings | null
   refreshedAt: Date | null
+  /** Opens the connection editor, for Clusters: null to add one, an id to edit it. */
+  onEditCluster?: (id: string | null) => void
 }
 
 /**
@@ -194,12 +175,12 @@ function useCredentialsSoon(on: boolean, page: Page): number {
 }
 
 /**
- * The Administration area (RB-41; CU-18): Auth, AI, Credentials, Settings,
- * Logs, Toolbox and Backup under one heading. Back or Escape returns to
+ * The Administration area (RB-41; CU-18): Auth, Clusters, AI, Credentials, Settings,
+ * Observability, Toolbox and Backup under one heading. Back or Escape returns to
  * where it was opened from. An address of before shows the page it leads
  * to, and the address bar is put right (CU-19).
  */
-export function AdminPageView({ route, me, now, cluster, onToast, settings, refreshedAt }: Props) {
+export function AdminPageView({ route, me, now, cluster, onToast, settings, refreshedAt, onEditCluster }: Props) {
   const meRead = useMeRead()
   const offered = pagesFor(me)
   const asked = route.path[0] as Page | undefined
@@ -214,10 +195,7 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
   // An address of before (#/admin/roles, #/admin/settings/agents/…) is
   // put in the bar as it is now, also when the page it opens is open
   // already: the route is then new, and its address the same.
-  const canonical = withParams(route, {})
-  useEffect(() => {
-    if (location.hash !== canonical) navigate(canonical, true)
-  }, [canonical, route])
+  useEffect(() => putAddress(route), [route])
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
@@ -263,7 +241,7 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
               <a
                 key={p.id}
                 className="rk-tab"
-                href={p.id === 'auth' ? authLink(authOffered[0] ?? 'permissions', route.cluster) : adminHref(p.id, [], p.id === 'logs' || p.id === 'toolbox' ? route.cluster : 'local')}
+                href={p.id === 'auth' ? authLink(authOffered[0] ?? 'permissions', route.cluster) : adminHref(p.id, [], p.id === 'toolbox' ? route.cluster : 'local')}
                 aria-current={p.id === page ? 'page' : undefined}
                 title={p.id === 'credentials' && credsSoon > 0 ? `${credsSoon} ${credsSoon === 1 ? 'expires' : 'expire'} within 14 days` : p.tip}
                 data-admin-page={p.id}
@@ -287,8 +265,9 @@ export function AdminPageView({ route, me, now, cluster, onToast, settings, refr
         {me && refused && knowledge && <AdminKnowledge onToast={onToast} focus={route.path[2] === 'added' || route.path[2] === 'uploads'} />}
         {me && refused && !knowledge && <Refusal label={label} signedIn />}
         {me && !refused && page === 'auth' && <Auth {...props} sub={sub} offered={authOffered} />}
+        {me && !refused && page === 'clusters' && <AdminClusters me={me} now={now} onEdit={onEditCluster} />}
         {me && !refused && page === 'toolbox' && <AdminToolbox {...props} />}
-        {me && !refused && page === 'logs' && <Logs {...props} />}
+        {me && !refused && page === 'observability' && <AdminObservability path={route.path} onToast={onToast} />}
         {me && !refused && (page === 'ai' || page === 'credentials' || page === 'settings') && <SettingsPanel route={route} settings={settings} refreshedAt={refreshedAt} onToast={onToast} />}
         {me && !refused && page === 'backup' && <AdminBackup {...props} />}
       </div>

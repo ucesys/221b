@@ -362,7 +362,8 @@ test('the change notice and the highlight meet WCAG 2.2 AA in both themes and at
   // At 390 px the pods table is long; the notice is what is new there.
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
-  await open(page, '#/alerts')
+  // Alerts is Observability's since MX-34, where Sherlock filters it as before.
+  await open(page, '#/observability/alerts')
   await ask(page, '[[view_filter {"set":{"kind":"pods"}}]]')
   await done(page)
   await expect(lastAnswer(page).getByTestId('sherlock-view-changed')).toBeVisible()

@@ -12,20 +12,30 @@ import { PolicyPanel } from './PolicyPanel'
 import { ServicePanel } from './ServicePanel'
 import { StorageClassPanel } from './StorageClassPanel'
 import { StoragePanel } from './StoragePanel'
+import { CaseDrawer } from './aiops/CaseDrawer'
+import { AnomalyDrawer } from './observability/AnomalyDrawer'
+import { EarlyWarning } from './observability/EarlyWarning'
+import { reloadSharedStarting } from '../lib/cases'
 
 interface Props {
   route: Route
   cluster: ClusterInfo | null
   now: number
   onToast: (msg: string) => void
+  /** A cluster's name by its id, for an anomaly's or a warning's drawer; the id where none is given. */
+  clusterName?: (cluster: string) => string
 }
 
 /**
  * The details of one object over whatever tab is open (?peek=): a link to
  * a single node, pod, Service, object or policy opens it here rather than
- * switching tabs. Closing it leaves the tab as it was.
+ * switching tabs. Closing it leaves the tab as it was. Since MX-57 and
+ * MX-58 it is over every page, and a case opens here too, as the Inbox
+ * shows it: its words for one the person may not see are the Inbox's. An
+ * anomaly, a trend or an early warning opens its drawer here too (MX-59).
  */
-export function PeekPane({ route, cluster, now, onToast }: Props) {
+export function PeekPane({ route, cluster, now, onToast, clusterName }: Props) {
+  const named = clusterName ?? ((c: string) => c)
   const peek = parsePeek(route.params.get('peek'))
   const nodes = useView<NodeRow>(peek?.kind === 'node' ? 'nodes' : null)
   const policies = useView<PolicyRow>(peek?.kind === 'policy' ? 'policies-brief' : null)
@@ -40,7 +50,7 @@ export function PeekPane({ route, cluster, now, onToast }: Props) {
       const target = a?.getAttribute('data-peek')
       if (!target) return
       e.preventDefault()
-      navigate(peekClickHash(target))
+      navigate(peekClickHash(target, a?.getAttribute('data-peek-cluster') ?? undefined))
     }
     document.addEventListener('click', onClick)
     return () => document.removeEventListener('click', onClick)
@@ -61,22 +71,37 @@ export function PeekPane({ route, cluster, now, onToast }: Props) {
       case 'node': {
         const r = nodes.rows.find((n) => n.name === peek.name)
         if (!r) return nodes.loaded ? <Missing what={`Node ${peek.name}`} onClose={close} /> : null
-        return <NodePanel r={r} metrics={cluster?.metrics === 'available'} metricsNote={cluster?.metricsMessage ?? ''} uptimeNote={cluster?.uptimeMessage ?? ''} now={now} onClose={close} onToast={onToast} />
+        return (
+          <NodePanel
+            key={`${peek.name}@${peek.tab ?? ''}`}
+            tab={peek.tab}
+            r={r}
+            metrics={cluster?.metrics === 'available'}
+            metricsNote={cluster?.metricsMessage ?? ''}
+            uptimeNote={cluster?.uptimeMessage ?? ''}
+            now={now}
+            onClose={close}
+            onToast={onToast}
+          />
+        )
       }
       // The Storage drawers (ST-13, ST-17), over whatever tab is open.
       case 'claim':
       case 'volume':
-        return <StoragePanel key={peek.kind === 'claim' ? `claim:${peek.namespace}/${peek.name}` : `volume:${peek.name}`} target={peek} cluster={cluster} clusterId={route.cluster} now={now} onClose={close} onToast={onToast} />
+        return (
+          <StoragePanel key={peek.kind === 'claim' ? `claim:${peek.namespace}/${peek.name}@${peek.tab ?? ''}` : `volume:${peek.name}`} target={peek} cluster={cluster} clusterId={route.cluster} now={now} onClose={close} onToast={onToast} />
+        )
       case 'class':
         return <StorageClassPanel key={`class:${peek.name}`} name={peek.name} now={now} onClose={close} onToast={onToast} />
       case 'pod':
-        return <PodPanel key={`${peek.namespace}/${peek.name}`} podKey={`${peek.namespace}/${peek.name}`} row={null} gone={false} cluster={cluster} now={now} onClose={close} onToast={onToast} />
+        return <PodPanel key={`${peek.namespace}/${peek.name}@${peek.tab ?? ''}`} tab={peek.tab} podKey={`${peek.namespace}/${peek.name}`} row={null} gone={false} cluster={cluster} now={now} onClose={close} onToast={onToast} />
       case 'service':
         return <ServicePanel key={`${peek.namespace}/${peek.name}`} serviceKey={`${peek.namespace}/${peek.name}`} row={null} gone={false} now={now} onClose={close} onToast={onToast} />
       case 'object':
         return (
           <ObjectPanel
-            key={`${peek.type}/${peek.namespace}/${peek.name}`}
+            key={`${peek.type}/${peek.namespace}/${peek.name}@${peek.tab ?? ''}`}
+            tab={peek.tab}
             kind={peek.type}
             namespace={peek.namespace}
             name={peek.name}
@@ -93,6 +118,13 @@ export function PeekPane({ route, cluster, now, onToast }: Props) {
         )
       case 'policy':
         return policies.loaded || policies.unasked ? <PolicyPanel key={peek.key} keyOf={peek.key} m={modelOf(policies.rows)} unasked={policies.unasked} now={now} onClose={close} onToast={onToast} /> : null
+      case 'case':
+        // What the case's drawer changes, the page's lists of cases say at once.
+        return <CaseDrawer key={`case:${peek.number}`} id={String(peek.number)} onClose={close} onChanged={() => reloadSharedStarting('cases.')} onToast={onToast} />
+      case 'anomaly':
+        return <AnomalyDrawer key={`anomaly:${peek.id}`} id={peek.id} clusterName={named} onClose={close} onToast={onToast} />
+      case 'warning':
+        return <EarlyWarning key={`warning:${peek.id}`} id={peek.id} now={now} clusterName={named} onClose={close} onToast={onToast} />
     }
   }
 }

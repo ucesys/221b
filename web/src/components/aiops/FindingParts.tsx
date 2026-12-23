@@ -4,7 +4,7 @@
 // was recorded on, the exception that left it out, or why it was not
 // valid. A finding is not decided on its own any more: the case is.
 import type { ReactNode } from 'react'
-import { caseHref } from '../../api/casework'
+import { caseLink } from '../../lib/peek'
 import { exceptionHref } from '../../api/lessons'
 import type { Finding, FindingRouting } from '../../api/jobs'
 import { aiopsHref } from '../../lib/router'
@@ -26,8 +26,8 @@ export function SeverityPill({ severity }: { severity: Finding['severity'] }) {
   )
 }
 
-/** A known issue's page in Mycroft › Known issues. */
-export const knownHref = (id: string) => aiopsHref('mycroft', ['known', id])
+/** A known issue's page in Library › Known issues. */
+export const knownHref = (id: string) => aiopsHref('library', ['known', id])
 
 /** The object a finding is about, linked, with its cluster. */
 export function FindingObject({ f }: { f: Finding }) {
@@ -65,7 +65,7 @@ export function RoutingChip({ f, testId }: { f: Finding; testId: string }) {
   let link: ReactNode = null
   if (f.case)
     link = (
-      <a className="rk-link rk-mono" href={caseHref(f.case)} data-testid={`${testId}-case`}>
+      <a className="rk-link rk-mono" {...caseLink(f.case)} data-testid={`${testId}-case`}>
         {f.case}
       </a>
     )

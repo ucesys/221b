@@ -6,9 +6,15 @@ import type { SherlockRef } from '../api/sherlock'
 import { peekParam, type Peek } from './peek'
 import { clusterHref, LOCAL } from './router'
 
-/** Reads a 221b:// link: 221b://Kind/namespace/name or 221b://Kind/name. */
+/** Reads a 221b:// link: 221b://Kind/namespace/name or 221b://Kind/name, with ?tab=metrics for a chart's object. */
 export function parseRef(url: string): SherlockRef | null {
   if (!url.startsWith('221b://')) return null
+  const q = url.indexOf('?')
+  if (q >= 0) {
+    if (url.slice(q) !== '?tab=metrics') return null
+    const r = parseRef(url.slice(0, q))
+    return r ? { ...r, tab: 'metrics' } : null
+  }
   const parts = url.slice('221b://'.length).split('/')
   if (parts.some((p) => !p)) return null
   if (parts.length === 2) return { kind: parts[0]!, name: parts[1]! }
@@ -72,6 +78,8 @@ export function refTarget(r: SherlockRef, cluster: string): RefTarget | null {
     default:
       if (ns && OBJECT_KINDS.has(r.kind)) p = { kind: 'object', type: r.kind, namespace: ns, name: r.name }
   }
+  // The drawers with a Metrics tab open on it when asked (a chart's object).
+  if (p && r.tab && (p.kind === 'node' || p.kind === 'pod' || p.kind === 'object' || p.kind === 'claim')) p = { ...p, tab: r.tab }
   return p ? { peek: peekParam(p) } : null
 }
 

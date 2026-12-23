@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useFollowNewest } from '../lib/followNewest'
 import { askSherlock, newSherlockChat, stopSherlock, SherlockError, usd, type AskContext, type SherlockHand, type SherlockMsg, type SherlockRef, type SherlockState } from '../api/sherlock'
 import { useShowCosts } from '../lib/costs'
 import { saveTestCase } from '../api/ai'
 import { Markdown } from '../lib/markdown'
-import { peekClickHash } from '../lib/peek'
+import { clusterObjectLink, parsePeek } from '../lib/peek'
 import { clusterHref, currentRoute, FIRST_TAB } from '../lib/router'
 import { canPopOut, parseRef, post, refTarget, type RefTarget } from '../lib/sherlock'
 import { CheckIcon, CopyIcon, CrossIcon, SendIcon, SherlockIcon, WatsonIcon } from './Icons'
@@ -15,6 +16,7 @@ import { copyText } from '../lib/clipboard'
 import { sherlockSummary } from '../lib/reportLink'
 import { ReportPageLink } from './aiops/ReportPageLink'
 import { mayReport, useIssueMe } from '../lib/cases'
+import { AnswerCharts } from './AnswerCharts'
 
 // ---------- asking from anywhere ----------
 
@@ -128,6 +130,15 @@ export function runInWatsonTip(where: string, autoReads: boolean): string {
     : `Hands the command to Watson beside ${where}. It waits there on its card: a change until you approve it, a read until you press Run; it runs as you.`
 }
 
+/**
+ * A step's label, which wraps anywhere: a query in it (Query the metrics:
+ * sum by (pod) (rate(…))) is one long word that would push the answer
+ * sideways on a narrow screen.
+ */
+function StepLabel({ label }: { label: string }) {
+  return <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{label}</span>
+}
+
 function Steps({ m }: { m: SherlockMsg }) {
   if (!m.steps?.length) return null
   return (
@@ -135,7 +146,7 @@ function Steps({ m }: { m: SherlockMsg }) {
       {m.steps.map((s, i) => (
         <span key={i} data-status={s.status}>
           {s.status === 'done' ? <CheckIcon /> : s.status === 'failed' ? <CrossIcon /> : <span className="rk-spin rk-spin-ui" aria-hidden="true" />}
-          {s.label}
+          <StepLabel label={s.label} />
           {s.status === 'failed' && <span className="rk-sr"> (did not succeed)</span>}
         </span>
       ))}
@@ -262,7 +273,7 @@ export function Hands({ hands, link, admin }: { hands?: SherlockHand[]; link: (u
                 {h.steps.map((s, i) => (
                   <span key={i} data-status={s.status}>
                     {s.status === 'done' ? <CheckIcon /> : s.status === 'failed' ? <CrossIcon /> : <span className="rk-spin rk-spin-ui" aria-hidden="true" />}
-                    {s.label}
+                    <StepLabel label={s.label} />
                   </span>
                 ))}
               </div>
@@ -516,6 +527,8 @@ function Answer({
           />
         </div>
       )}
+      {/* The charts of its metric queries, under its text, read as the person looking (Phase 14). */}
+      {m.status !== 'thinking' && m.status !== 'answering' && <AnswerCharts m={m} cluster={cluster} shared={scope} link={link} />}
       {views && (m.view?.length ?? 0) > 0 && <ViewNotice m={m} cluster={scope ?? cluster} onToast={onToast} />}
       {views && (m.show?.length ?? 0) > 0 && m.status !== 'thinking' && m.status !== 'answering' && <ShowNotice m={m} cluster={cluster} />}
       {m.status === 'stopped' && (
@@ -656,8 +669,7 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
   const box = useRef<HTMLTextAreaElement>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const scroller = useRef<HTMLDivElement>(null)
-  const pinned = useRef(true)
+  const [scroller, follow] = useFollowNewest<HTMLDivElement>()
   const status = state.status
   const conv = state.conv
   const msgs = conv?.messages ?? []
@@ -682,19 +694,12 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fill])
 
-  // Keep the newest part in view while an answer arrives, unless the
-  // reader has scrolled up.
-  useLayoutEffect(() => {
-    const el = scroller.current
-    if (el && pinned.current) el.scrollTop = el.scrollHeight
-  })
-
   const send = async (q: string) => {
     q = q.trim()
     if (!q || !canAsk) return
     setSending(true)
     setError('')
-    pinned.current = true
+    follow()
     try {
       // Every Sherlock drives the main window: the dock, its own window, a
       // case's and a proposal's (SR-19).
@@ -762,9 +767,11 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
       )
     }
     if ('peek' in t) {
-      // The drawer opens over a cluster's tabs; from the home page or a
-      // connection's page, the link goes to the first tab with it open.
-      if (currentRoute().view !== 'tabs') {
+      // The drawer opens over the page you are on, read in the cluster
+      // Sherlock answers about (MX-58); from a connection's page, which has
+      // no drawers, the link goes to the first tab with it open.
+      const p = parsePeek(t.peek)
+      if (currentRoute().view === 'cluster' || !p) {
         return (
           <a href={clusterHref(cluster, FIRST_TAB, [], { peek: t.peek })} className="rk-link rk-cite" title={title} data-cite={url}>
             {label}
@@ -772,7 +779,7 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
         )
       }
       return (
-        <a href={peekClickHash(t.peek)} data-peek={t.peek} className="rk-link rk-cite" title={title} data-cite={url}>
+        <a {...clusterObjectLink(cluster, p)} className="rk-link rk-cite" title={title} data-cite={url}>
           {label}
         </a>
       )
@@ -833,10 +840,6 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
         tabIndex={0}
         role="region"
         aria-label="Conversation with Sherlock"
-        onScroll={(e) => {
-          const el = e.currentTarget
-          pinned.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 48
-        }}
       >
         <div style={{ maxWidth: 900, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
           {msgs.length === 0 && shared && (
@@ -945,12 +948,6 @@ export function SherlockPane({ cluster, clusterName, state, inWindow, controls, 
       {inWindow && <span hidden data-testid="sherlock-window" />}
     </section>
   )
-}
-
-/** What a link from Sherlock's window opens in the main one. */
-export function openTarget(t: RefTarget): string | null {
-  if ('peek' in t) return peekClickHash(t.peek)
-  return t.href
 }
 
 export { canPopOut }

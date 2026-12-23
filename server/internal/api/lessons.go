@@ -10,7 +10,7 @@ import (
 // --- Findings, exceptions and RCAs (Phase 12, FX-06, FX-10) ---
 //
 // The accepted exceptions, served by package lessons under
-// /api/v1/aiops/exceptions for AIOps › Mycroft (an RCA is its case's
+// /api/v1/aiops/exceptions for AIOps › Library (an RCA is its case's
 // since wave 6e, CF-44).
 // Those who see the cases read them: the approvers (cases.approverRoles),
 // the console-wide roles and the job editors; the approvers remove an
@@ -49,7 +49,7 @@ func (s *Server) lessonsCaller(r *http.Request) (lessons.Caller, bool) {
 }
 
 // readsExceptions says whether the person asking may read the accepted
-// exceptions, as Mycroft › Exceptions decides: Sherlock's ask_knowledge
+// exceptions, as Library › Exceptions decides: Sherlock's ask_knowledge
 // gives them only then (KN-32).
 func (s *Server) readsExceptions(r *http.Request) bool {
 	c, ok := s.lessonsCaller(r)

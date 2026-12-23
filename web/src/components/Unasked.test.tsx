@@ -3,6 +3,7 @@
 // are none nor how many. The banner says why (Banners).
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ClusterAlerts } from '../api/alertsAcross'
 import type { AlertRow } from '../api/types'
 import { parseHash } from '../lib/router'
 import { row } from '../test/rows'
@@ -21,16 +22,32 @@ const view = (name: string | null) => ({ rows: (name && state.rows[name]) || [],
 vi.mock('../api/acks', () => ({ useAlerts: () => view('alerts'), acknowledge: vi.fn() }))
 vi.mock('../api/live', async (original) => ({ ...(await original<typeof import('../api/live')>()), useView: (name: string | null) => view(name), useLiveMeta: () => ({ settings: {} }) }))
 vi.mock('../api/storage', async (original) => ({ ...(await original<typeof import('../api/storage')>()), useStorageScope: () => ({ classes: true, volumes: true, attachments: true }) }))
-vi.mock('./aiops/AlertReports', () => ({ AlertAckTag: () => null, AlertReports: () => null }))
+vi.mock('./aiops/AlertReports', () => ({ AlertAck: () => null, AlertReports: () => null }))
 vi.mock('./Sherlock', async (original) => ({ ...(await original<typeof import('./Sherlock')>()), AskSherlock: () => null }))
 
 const NONE = /\bNo (nodes|pods|services|bindings|roles|volumes|claims|identity|Ingress|\w+ problems|\w+ alerts|namespaces|binding)|Nothing|Nobody|None\./
 const cluster = { name: 'test', synced: true, metrics: 'available', uptime: 'available' } as never
-const tabs = { alerts: AlertsTab, nodes: NodesTab, pods: PodsTab, services: ServicesTab, storage: StorageTab, networks: NetworksTab, access: AccessTab, policies: PoliciesTab }
+const tabs = { nodes: NodesTab, pods: PodsTab, services: ServicesTab, storage: StorageTab, networks: NetworksTab, access: AccessTab, policies: PoliciesTab }
 const show = (tab: keyof typeof tabs, hash = `#/${tab}`) => {
   const Tab = tabs[tab]
   return render(<Tab cluster={cluster} now={Date.parse('2026-12-01T00:00:00Z')} onToast={vi.fn()} route={parseHash(hash)} />)
 }
+
+// Observability › Alerts (MX-34): every cluster's alerts, from one answer
+// whose cluster says that Kubernetes could not be asked (alertsAcross).
+const UNASKED = 'Kubernetes could not be asked what you may see: it is away.'
+const showAlerts = (rows: AlertRow[]) => {
+  const alerts: ClusterAlerts[] = [{ cluster: 'local', rows, loaded: false, unasked: true, error: UNASKED }]
+  return render(<AlertsTab route={parseHash('#/observability/alerts')} now={Date.parse('2026-12-01T00:00:00Z')} onToast={vi.fn()} clusters={[{ id: 'local', name: 'test' }]} alerts={alerts} chosen="" onChoose={vi.fn()} />)
+}
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    disconnect() {}
+    unobserve() {}
+  },
+)
 
 /** What a person sees: what is marked as not known is not drawn (app.css). */
 function seen(root: HTMLElement): string {
@@ -52,17 +69,20 @@ describe('while Kubernetes cannot be asked what may be seen', () => {
       expect(seen(container)).not.toMatch(NONE)
     })
 
+  it('alerts says that it is not known, and never that there is none', () => {
+    const { container } = showAlerts([])
+    expect(seen(container)).toMatch(/It is not known yet which alerts you may see\./)
+    expect(seen(container)).not.toMatch(NONE)
+    expect(screen.getByTestId('alert-unread').textContent).toContain(UNASKED)
+  })
+
   it('the rows that are there show', () => {
-    state.rows = { nodes: [row('worker-1')], alerts: [{ key: 'node:worker-1', kind: 'node', severity: 'warning', name: 'worker-1', status: 'Cordoned', statusTone: 'warn', role: 'worker', events: [] } as unknown as AlertRow] }
-    const alerts = show('alerts').container
-    expect(screen.getByTestId('alert-group').getAttribute('data-node')).toBe('worker-1')
-    expect(screen.queryByTestId('alert-empty')).toBeNull()
+    const alerts = showAlerts([{ key: 'node:worker-1', kind: 'node', severity: 'warning', name: 'worker-1', status: 'Cordoned', statusTone: 'warn', role: 'worker', events: [] } as unknown as AlertRow]).container
+    expect(alerts.querySelector('[data-alert="local/node:worker-1"]')).toBeTruthy()
     expect(seen(alerts)).not.toMatch(NONE)
+    expect(seen(alerts)).not.toMatch(/All 1|1 hidden/)
     cleanup()
-    const byKind = show('alerts', '#/alerts?by=kind').container
-    expect(byKind.querySelectorAll('[data-testid^="alert-section-"]')).toHaveLength(1)
-    expect(screen.queryByTestId('alert-empty')).toBeNull()
-    cleanup()
+    state.rows = { nodes: [row('worker-1')] }
     show('nodes')
     expect(within(screen.getByRole('grid', { name: 'Nodes' })).getByText('worker-1')).toBeTruthy()
   })

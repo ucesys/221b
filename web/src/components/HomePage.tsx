@@ -1,188 +1,268 @@
 import { envOf } from '../api/clusters'
+import { rowHref, type Anomaly } from '../lib/anomalies'
+import { anomalyLink, stayLink } from '../lib/peek'
+import { proposalHref } from './aiops/ProposalLinks'
 import { Loading } from './Loading'
-import { useHome, type HomeCluster } from '../api/home'
+import { useHome, type HomeCluster, type HomeItem, type HomeSection, type HomeSpend } from '../api/home'
 import type { Me } from '../api/types'
-import { activeAlerts, alertTone, healthOf, nodeTone, podLine, podsReady, podTone, resourceLine, storageTone, type UseLine } from '../lib/home'
-import { clusterHref, clusterPageHref } from '../lib/router'
-import { SherlockIcon } from './Icons'
+import { byText, caseLink, healthOf, itemObjectLink, itemPhase, objectWords, SECTION_WORDS, sectionHref, spendText, stripReason, type HomeSectionId } from '../lib/home'
+import { useShowCosts } from '../lib/costs'
+import { fmtAge, fmtTs, nWord } from '../lib/format'
+import { adminHref, aiHref, aiopsHref, clusterHref, FIRST_TAB } from '../lib/router'
 import { GettingStartedCard } from './GettingStarted'
 
 interface Props {
   me: Me | null
-  /** Opens the connection editor for a new cluster. */
-  onAdd: () => void
-  /** Opens the connection editor; offered to a SuperAdmin. */
-  onEdit?: (id: string) => void
+  now: number
 }
 
-/** How to read the bars, on hover (asked at the Phase 6 review, in place of a note under them). */
-const BAR_LEGEND = 'Light bar: requested, of what is allocatable. Solid bar: in use, of the whole machines. The percentage is what is requested.'
+// Every link is a target of at least 24 px (WCAG 2.2, target size), as the
+// links of the cards were: a small one grows to it, a line of text wraps in it.
+const TARGET = { display: 'inline-flex', alignItems: 'center', minHeight: 24 } as const
 
-function Bar({ line, testid, note }: { line: UseLine; testid: string; note?: string }) {
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: '64px minmax(0, 1fr)', alignItems: 'center', gap: '4px 10px' }} data-testid={testid} data-tip={[line.tip, line.reqPct > 0 ? BAR_LEGEND : '', note ?? ''].filter(Boolean).join('\n\n')}>
-      <span style={{ fontSize: 12, color: 'var(--fg2)' }}>{line.label}</span>
-      <span className="rk-bar" style={{ height: 8, borderRadius: 4, width: '100%' }} role="img" aria-label={`${line.label}: ${line.text}`}>
-        {line.reqPct > 0 && <span className="rk-req" style={{ width: `${Math.min(100, line.reqPct).toFixed(1)}%` }} />}
-        {line.usePct !== null && <span className="rk-use" data-tone={line.useTone} style={{ width: `${Math.min(100, line.usePct).toFixed(1)}%` }} />}
-      </span>
-      <span />
-      <span className="rk-num" style={{ fontSize: 11.5, color: 'var(--fg3)' }} data-testid={`${testid}-text`}>
-        {line.text}
-      </span>
-    </div>
-  )
-}
+/** May this person add and edit clusters: a SuperAdmin, as on Administration › Clusters. */
+const mayManage = (me: Me | null) => !!me?.admin
 
-function Stat({ label, value, tip, tone, href, testid }: { label: string; value: string | number; tip?: string; tone?: string; href: string; testid: string }) {
+/** One cluster's tile in the strip: its health's tone, name and environment, and the one line why when it is not healthy; it opens the cluster. */
+function Tile({ c }: { c: HomeCluster }) {
+  const env = envOf(c.env)
+  const health = healthOf(c)
+  const why = stripReason(c)
   return (
-    <a className="rk-card rk-tile rk-homestat" data-tone={tone} href={href} title={tip} style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 2, textDecoration: 'none', color: 'inherit' }} data-testid={testid}>
-      <span className="rk-num" style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.1 }}>
-        {value}
+    <a
+      className="rk-card rk-hometile"
+      href={clusterHref(c.id, FIRST_TAB)}
+      data-tone={health.tone}
+      title={[`Open ${c.name}`, health.text, ...health.reasons.map((r) => r.text)].join('\n')}
+      style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 2, textDecoration: 'none', color: 'inherit', minWidth: 0 }}
+      data-testid="home-tile"
+      data-cluster={c.id}
+      data-health={health.tone}
+    >
+      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <span className="rk-pill" data-tone={health.tone} style={{ padding: 0, width: 10, height: 10, minWidth: 10 }} aria-hidden="true" />
+        <span className="rk-mono" style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {c.name}
+        </span>
+        <span className="rk-tag" data-tone={env.tone}>
+          {env.label}
+        </span>
+        <span className="rk-sr">{health.text}</span>
       </span>
-      <span style={{ fontSize: 12, color: 'var(--fg2)' }}>{label}</span>
+      {why && (
+        <span style={{ fontSize: 12, color: `var(--${health.tone === 'err' ? 'err' : health.tone === 'warn' ? 'warn' : 'fg2'})`, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} data-testid="home-tile-why">
+          {why}
+        </span>
+      )}
     </a>
   )
 }
 
-function ClusterCard({ c, onEdit }: { c: HomeCluster; onEdit?: () => void }) {
-  const env = envOf(c.env)
-  const health = healthOf(c)
-  const up = c.state === 'connected' && c.synced
-  const metrics = c.metrics === 'available'
-  const active = activeAlerts(c)
-  const pods = podsReady(c)
-  const trouble = health.tone !== 'ok'
-  const at = (tab: Parameters<typeof clusterHref>[1], params: Record<string, string> = {}) => clusterHref(c.id, tab, [], params)
-  const noUsage = metrics ? undefined : `No usage figures: metrics-server ${c.metrics === 'unavailable' ? 'does not answer' : 'has not answered yet'}, so the bars show only what is requested.`
+/** An item's object, a link that opens it over the page where it can. */
+function ObjectLink({ it }: { it: HomeItem }) {
+  if (!it.object) return it.objects ? <span>{nWord(it.objects, 'object', 'objects')}</span> : null
   return (
-    <section className="rk-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }} aria-labelledby={`home-${c.id}`} data-testid="home-card" data-cluster={c.id} data-health={health.tone}>
-      <header style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 auto' }}>
-          <h2 id={`home-${c.id}`} style={{ margin: 0, fontSize: 15, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <a href={at('alerts')} style={{ color: 'var(--accent)', textDecoration: 'none' }} className="rk-homename" title={`Open ${c.name}`} data-testid="home-open">
-              {c.name}
-              <span aria-hidden="true"> →</span>
-            </a>
-            <span className="rk-tag" data-tone={env.tone}>
-              {env.label}
-            </span>
-          </h2>
-          <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{[c.version, c.local ? 'the console’s own cluster' : ''].filter(Boolean).join(' · ')}</span>
-        </div>
-        <span className="rk-pill" data-tone={health.tone} title={health.reasons.map((r) => r.text).join('\n') || undefined} data-testid="home-health">
-          {health.text}
+    <a className="rk-mono" {...itemObjectLink(it.cluster, it.object)} title={`Open ${objectWords(it.object)}`} style={{ ...TARGET, color: 'var(--accent)', overflowWrap: 'anywhere' }} data-testid="home-item-object">
+      {it.object.kind} {it.object.namespace ? `${it.object.namespace} / ` : ''}
+      {it.object.name}
+      {it.objects ? ` (${it.objects} objects)` : ''}
+    </a>
+  )
+}
+
+/** What an item leads with: its ref and words, a link where the item opens on its own. */
+function Lead({ id, it }: { id: HomeSectionId; it: HomeItem }) {
+  const text = <span style={{ fontWeight: 500 }}>{it.text}</span>
+  switch (id) {
+    case 'cases':
+      return it.number ? (
+        <a {...caseLink(it.number)} style={{ minHeight: 24, display: 'inline-block', lineHeight: '24px', color: 'inherit' }} data-testid="home-item-open">
+          <span className="rk-mono" style={{ color: 'var(--accent)' }}>
+            {it.ref}
+          </span>{' '}
+          {text}
+        </a>
+      ) : (
+        text
+      )
+    case 'anomalies':
+    case 'warnings':
+      return it.id ? (
+        <span>
+          <a {...anomalyLink(it.type ?? '', it.id, rowHref({ type: it.type as Anomaly['type'], anomalyId: it.id, earlyWarningId: it.id }))} className="rk-mono" style={{ ...TARGET, color: 'var(--accent)' }} data-testid="home-item-open">
+            {it.ref || 'Open'}
+          </a>{' '}
+          {text}
         </span>
+      ) : (
+        text
+      )
+    case 'proposals':
+      return it.id ? (
+        <a href={proposalHref(it.id)} style={{ minHeight: 24, display: 'inline-block', lineHeight: '24px', color: 'inherit' }} data-testid="home-item-open">
+          <span className="rk-mono" style={{ color: 'var(--accent)' }}>
+            {it.ref}
+          </span>{' '}
+          {text}
+        </a>
+      ) : (
+        text
+      )
+    case 'changes':
+      return it.link ? (
+        <a {...stayLink(it.link)} style={{ minHeight: 24, display: 'inline-block', lineHeight: '24px', color: 'inherit' }} title="Open its record" data-testid="home-item-open">
+          {text}
+        </a>
+      ) : (
+        text
+      )
+  }
+  return text
+}
+
+function Item({ id, it, now }: { id: HomeSectionId; it: HomeItem; now: number }) {
+  const phase = itemPhase(id, it)
+  const meta = [it.clusterName || it.cluster, it.level, it.mine ? 'yours' : '', id === 'proposals' || id === 'changes' ? it.detail : '', it.at ? fmtAge(it.at, now) + ' ago' : ''].filter(Boolean).join(' · ')
+  return (
+    <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 0', borderTop: '1px solid var(--line)', minWidth: 0 }} data-testid="home-item" data-tone={it.tone}>
+      {it.tone && <span className="rk-pill" data-tone={it.tone} style={{ padding: 0, width: 8, height: 8, minWidth: 8, marginTop: 6 }} aria-label={it.tone === 'err' ? 'Error' : 'Warning'} role="img" />}
+      <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, fontSize: 12.5 }}>
+        <span style={{ overflowWrap: 'anywhere' }}>
+          {phase && (
+            <>
+              <span className="rk-tag" data-tone={phase.tone} style={{ fontSize: 11, padding: '1px 6px' }} data-testid="home-item-phase">
+                {phase.label}
+              </span>{' '}
+            </>
+          )}
+          <Lead id={id} it={it} />
+        </span>
+        {id === 'alerts' && it.detail && <span style={{ color: 'var(--fg2)', overflowWrap: 'anywhere' }}>{it.detail}</span>}
+        <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', color: 'var(--fg3)', fontSize: 12 }}>
+          <ObjectLink it={it} />
+          <span title={it.at ? fmtTs(it.at) : undefined}>{meta}</span>
+        </span>
+      </span>
+    </li>
+  )
+}
+
+/** One section: its count, what it counts by, its first items, and the page that lists them all. */
+function Section({ id, s, now }: { id: HomeSectionId; s: HomeSection; now: number }) {
+  const w = SECTION_WORDS[id]
+  const by = byText(id, s)
+  const more = s.count - s.items.length
+  return (
+    <section className="rk-card" aria-labelledby={`home-s-${id}`} style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }} data-testid="home-section" data-section={id} data-state={s.state}>
+      <header style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 10px' }}>
+        <h2 id={`home-s-${id}`} style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
+          {w.title}
+        </h2>
+        {s.state === 'ready' && (
+          <span className="rk-num" style={{ fontSize: 18, fontWeight: 600 }} data-testid="home-section-count">
+            {s.count}
+          </span>
+        )}
+        {by && (
+          <span style={{ fontSize: 12, color: 'var(--fg2)' }} data-testid="home-section-by">
+            {by}
+          </span>
+        )}
+        <span style={{ flex: '1 1 auto' }} />
+        <a href={sectionHref(id)} style={{ ...TARGET, fontSize: 12, color: 'var(--accent)' }} data-testid="home-section-all">
+          {w.all} →
+        </a>
       </header>
-      {health.reasons.length > 0 && (
-        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: 'var(--fg2)', display: 'flex', flexDirection: 'column', gap: 2 }} data-testid="home-reasons">
-          {health.reasons.slice(0, 4).map((r) => (
-            <li key={r.text} style={r.tone ? { color: `var(--${r.tone})` } : undefined}>
-              {r.alerts ? (
-                <a href={at('alerts')} style={{ color: 'inherit', display: 'inline-flex', alignItems: 'center', minHeight: 24 }} data-testid="home-reason-link">
-                  {r.text}
-                </a>
-              ) : (
-                r.text
-              )}
-            </li>
+      {s.state === 'off' && (
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="home-section-off">
+          {s.message}
+        </p>
+      )}
+      {s.state === 'failed' && (
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--err)' }} role="status" data-testid="home-section-failed">
+          {s.message}
+        </p>
+      )}
+      {s.state !== 'off' && s.items.length === 0 && s.state !== 'failed' && (
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="home-section-none">
+          {(s.cut?.length ?? 0) > 0 ? 'Nothing in what could be read.' : w.none}
+        </p>
+      )}
+      {s.items.length > 0 && (
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
+          {s.items.map((it, i) => (
+            <Item key={`${it.cluster}/${it.id ?? it.ref ?? it.text}/${i}`} id={id} it={it} now={now} />
           ))}
         </ul>
       )}
-      {up ? (
-        <>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(96px, 100%), 1fr))', gap: 8 }}>
-            {/* The figures only (asked at the second Toolbox review); the tabs have the details. */}
-            <Stat label="Nodes ready" value={`${c.nodes.ready}/${c.nodes.total}`} tone={nodeTone(c)} href={at('nodes')} testid="home-nodes" />
-            <Stat label="Pods ready" value={pods.value} tip={pods.tip} tone={podTone(c)} href={at('pods')} testid="home-pods" />
-            <Stat label={active === 1 ? 'Alert' : 'Alerts'} value={active} tone={alertTone(c)} href={at('alerts')} testid="home-alerts" />
-            <Stat label="Claims bound" value={`${c.storage.bound}/${c.storage.claims}`} tip="Persistent volume claims bound to a volume, of all of them" tone={storageTone(c)} href={at('storage')} testid="home-storage" />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Resources">
-            <Bar line={resourceLine('vCPU', c.cpu, metrics)} testid="home-cpu" note={noUsage} />
-            <Bar line={resourceLine('Memory', c.memory, metrics)} testid="home-memory" note={noUsage} />
-            <Bar line={podLine(c)} testid="home-podroom" />
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {c.sherlock && (
-              // With errors or warnings, Sherlock troubleshoots them; with
-              // none, it audits the setup.
-              <a
-                className="rk-btn rk-ask"
-                href={at('alerts', { ask: trouble ? 'troubleshoot' : 'review' })}
-                style={{ alignSelf: 'flex-start', height: 30, textDecoration: 'none' }}
-                title={
-                  trouble
-                    ? `Sherlock finds why ${c.name} has ${health.tone === 'err' ? 'errors' : 'warnings'} and how to fix each, most severe first`
-                    : `Sherlock reviews ${c.name} for gaps in its Kubernetes setup: probes, limits, disruption budgets, security, and more, with what to change first`
-                }
-                data-testid="home-review"
-                data-ask={trouble ? 'troubleshoot' : 'review'}
-              >
-                <span className="rk-avatar" style={{ width: 18, height: 18 }} aria-hidden="true">
-                  <SherlockIcon size={10} />
-                </span>
-                {trouble ? 'Troubleshoot' : 'Audit'}
-              </a>
-            )}
-            {onEdit && (
-              <button className="rk-btn" onClick={onEdit} style={{ height: 30 }} title={`Edit the connection to ${c.name}`} data-testid="home-edit">
-                Edit cluster
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <a className="rk-btn" href={clusterPageHref(c.id)} style={{ height: 30 }}>
-            See its connection
-          </a>
-          {onEdit && (
-            <button className="rk-btn" onClick={onEdit} style={{ height: 30 }} title={`Edit the connection to ${c.name}`} data-testid="home-edit">
-              Edit cluster
-            </button>
-          )}
-        </div>
+      {more > 0 && (
+        <a href={sectionHref(id)} style={{ ...TARGET, alignSelf: 'flex-start', fontSize: 12, color: 'var(--fg2)' }}>
+          and {more} more
+        </a>
+      )}
+      {(s.cut?.length ?? 0) > 0 && (
+        <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }} data-testid="home-section-cut" title={s.cut!.join('\n')}>
+          Not read: {s.cut!.join('; ')}
+        </p>
       )}
     </section>
   )
 }
 
+/** Today's spend, in dollars where costs show (CF-40). */
+function Spend({ s, me }: { s: HomeSpend; me: Me | null }) {
+  const costs = useShowCosts()
+  const text = spendText(s, costs)
+  return (
+    <section className="rk-card" aria-labelledby="home-s-spend" style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }} data-testid="home-section" data-section="spend" data-state={s.state}>
+      <header style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 10px' }}>
+        <h2 id="home-s-spend" style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
+          Spent today
+        </h2>
+        <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{s.day} UTC</span>
+        <span style={{ flex: '1 1 auto' }} />
+        <a href={s.aiUSD !== undefined && me?.admin ? aiHref('limits') : aiopsHref('jobs')} style={{ ...TARGET, fontSize: 12, color: 'var(--accent)' }} data-testid="home-section-all">
+          {s.aiUSD !== undefined && me?.admin ? 'Limits' : 'Jobs'} →
+        </a>
+      </header>
+      <p style={{ margin: 0, fontSize: 12.5, color: s.state === 'failed' ? 'var(--err)' : s.state === 'off' ? 'var(--fg3)' : undefined }} data-testid="home-spend">
+        {s.state === 'ready' ? (costs ? text : 'Costs are hidden (Administration › AI).') : s.message}
+      </p>
+      {s.state === 'ready' && s.message && <p style={{ margin: 0, fontSize: 12, color: 'var(--err)' }}>{s.message}</p>}
+    </section>
+  )
+}
+
 /**
- * The home page and landing page (asked at the Phase 4 review): every
- * cluster the console is set up for, with its health and what its nodes'
- * vCPU, memory and pod room hold, as the person may see them.
+ * The home page and landing page: since MX-59 (the owner, December 18,
+ * 2026) a dashboard of what needs attention across the clusters, for the
+ * person looking and as their role lets them see it, read in one answer
+ * (GET /api/v1/home?attention=1): a strip of one tile per cluster, then
+ * the alerts firing, the anomalies and early warnings, the cases and the
+ * proposed changes waiting, the recent changes and today's spend, each
+ * with its count, its first few and the page that lists them all. Adding
+ * and editing clusters is Administration › Clusters'; each cluster's card,
+ * with its bars, is on its connection page.
  */
-export function HomePage({ me, onAdd, onEdit }: Props) {
-  const { clusters, loaded, error } = useHome()
+export function HomePage({ me, now }: Props) {
+  const { clusters, attention, loaded, error } = useHome(true)
   const up = clusters.filter((c) => c.state === 'connected')
-  const sum = (f: (c: HomeCluster) => number) => clusters.reduce((n, c) => n + f(c), 0)
   const bad = clusters.filter((c) => healthOf(c).tone === 'err').length
   const warn = clusters.filter((c) => healthOf(c).tone === 'warn').length
+  const a = attention
   return (
     <main className="rk-main" style={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', gap: 16, padding: '20px 24px 40px', background: 'var(--bg)', minWidth: 0 }} data-testid="home">
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Clusters</h1>
+        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Home</h1>
         {loaded && (
           <span style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="home-summary">
-            {[
-              `${clusters.length} cluster${clusters.length === 1 ? '' : 's'}`,
-              `${up.length} connected`,
-              bad ? `${bad} need${bad === 1 ? 's' : ''} attention` : '',
-              warn ? `${warn} with warnings` : '',
-              `${sum((c) => c.nodes.total)} nodes`,
-              `${sum((c) => c.pods.total)} pods`,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            {[nWord(clusters.length, 'cluster', 'clusters'), `${up.length} connected`, bad ? `${bad} need${bad === 1 ? 's' : ''} attention` : '', warn ? `${warn} with warnings` : ''].filter(Boolean).join(' · ')}
           </span>
         )}
         <span style={{ flex: '1 1 auto' }} />
-        {me?.admin && (
-          <button className="rk-btn" onClick={onAdd} style={{ height: 30 }} data-testid="home-add">
-            Add a cluster
-          </button>
-        )}
+        <a href={adminHref('clusters')} style={{ ...TARGET, fontSize: 12.5, color: 'var(--accent)' }} data-testid="home-manage">
+          {mayManage(me) ? 'Add or edit clusters' : 'Every connection'} →
+        </a>
       </div>
       {/* Getting started (Phase 12, GS-06): a SuperAdmin's, until every step is done or dismissed. */}
       {me?.admin && <GettingStartedCard />}
@@ -194,11 +274,40 @@ export function HomePage({ me, onAdd, onEdit }: Props) {
       {!loaded ? (
         <Loading />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(460px, 100%), 1fr))', gap: 14, alignItems: 'start' }} data-testid="home-cards">
-          {clusters.map((c) => (
-            <ClusterCard key={c.id} c={c} onEdit={me?.admin && onEdit ? () => onEdit(c.id) : undefined} />
-          ))}
-        </div>
+        <>
+          {clusters.length === 0 ? (
+            <section className="rk-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }} data-testid="home-no-clusters">
+              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>No cluster yet</h2>
+              {mayManage(me) ? (
+                <>
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }}>Connect the clusters to manage on Administration › Clusters, with a token or a kubeconfig.</p>
+                  <a className="rk-btn" data-primary="true" href={adminHref('clusters')} data-testid="home-no-clusters-add">
+                    Open Administration › Clusters
+                  </a>
+                </>
+              ) : (
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }}>A SuperAdmin connects clusters on Administration › Clusters.</p>
+              )}
+            </section>
+          ) : (
+            <nav aria-label="Clusters" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: 8 }} data-testid="home-strip">
+              {clusters.map((c) => (
+                <Tile key={c.id} c={c} />
+              ))}
+            </nav>
+          )}
+          {a && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))', gap: 14, alignItems: 'start' }} data-testid="home-sections">
+              <Section id="alerts" s={a.alerts} now={now} />
+              <Section id="anomalies" s={a.anomalies} now={now} />
+              <Section id="warnings" s={a.warnings} now={now} />
+              {a.cases && <Section id="cases" s={a.cases} now={now} />}
+              {a.proposals && <Section id="proposals" s={a.proposals} now={now} />}
+              <Section id="changes" s={a.changes} now={now} />
+              {a.spend && <Spend s={a.spend} me={me} />}
+            </div>
+          )}
+        </>
       )}
     </main>
   )

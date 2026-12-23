@@ -98,6 +98,15 @@ render k8s-console --set clusterName=ci --set knowledge=null | tee "$WORK/chart-
 # --- Helm repositories (Phase 12, wave 5): their egress, and values from before it.
 render k8s-console --set clusterName=ci --set 'helmRepositories.egressCIDRs[0]=10.40.0.0/16' --set 'helmRepositories.egressPorts={8443}' | tee "$WORK/chart-helm-repos.yaml" | validate
 render k8s-console --set clusterName=ci --set helmRepositories=null | tee "$WORK/chart-helm-repos-reuse.yaml" | validate
+echo "--- metrics (Phase 14): a source by its port's number, by its number as text in a namespace of digits, off, a direct address, values from before"
+render k8s-console --set clusterName=ci --set metrics.source.namespace=monitoring --set metrics.source.service=prometheus-server \
+  --set metrics.source.port=80 | tee "$WORK/chart-metrics.yaml" | validate
+render k8s-console --set clusterName=ci --set-json 'metrics.source={"namespace":1234,"service":"example-prometheus","port":"09090"}' |
+  tee "$WORK/chart-metrics-name.yaml" | validate
+render k8s-console --set clusterName=ci --set metrics.enabled=false --set metrics.source.namespace=monitoring --set metrics.source.service=prometheus-server \
+  --set metrics.source.port=80 --set 'metrics.egressCIDRs[0]=192.0.2.0/24' | tee "$WORK/chart-metrics-off.yaml" | validate
+render k8s-console --set clusterName=ci --set 'metrics.egressCIDRs[0]=192.0.2.0/24' --set 'metrics.egressPorts={9090,10902}' | tee "$WORK/chart-metrics-egress.yaml" | validate
+render k8s-console --set clusterName=ci --set metrics=null | tee "$WORK/chart-metrics-reuse.yaml" | validate
 render k8s-console --set clusterName=ci --set 'service.externalIPs[0]=10.0.0.21' | tee "$WORK/chart-external.yaml" | validate
 render k8s-console --set clusterName=ci --set toolbox.transcripts=pvc | tee "$WORK/chart-pvc.yaml" | validate
 render k8s-console --set clusterName=ci --set toolbox.ssh.enabled=true --set rbac.roles.superAdmin.template=readOnly --set rbac.roles.admin.template=full | tee "$WORK/chart-ssh-readonly.yaml" | validate
@@ -598,7 +607,7 @@ print(" ".join(sorted(out)))'
 }
 # What it reads, plus, with sign-in, the people it reads as (users and
 # groups, impersonated) and the reviews of their access it creates.
-WANT_READ='admissionregistration.k8s.io/mutatingwebhookconfigurations admissionregistration.k8s.io/validatingwebhookconfigurations apps/controllerrevisions apps/daemonsets apps/deployments apps/replicasets apps/statefulsets authorization.k8s.io/subjectaccessreviews autoscaling/horizontalpodautoscalers batch/cronjobs batch/jobs configmaps coordination.k8s.io/leases discovery.k8s.io/endpointslices endpoints events groups limitranges metrics.k8s.io/nodes metrics.k8s.io/pods namespaces networking.k8s.io/ingressclasses networking.k8s.io/ingresses networking.k8s.io/networkpolicies nodes nodes/proxy persistentvolumeclaims persistentvolumes pods pods/log policy/poddisruptionbudgets rbac.authorization.k8s.io/clusterrolebindings rbac.authorization.k8s.io/clusterroles rbac.authorization.k8s.io/rolebindings rbac.authorization.k8s.io/roles resourcequotas scheduling.k8s.io/priorityclasses secrets serviceaccounts services storage.k8s.io/storageclasses storage.k8s.io/volumeattachments users'
+WANT_READ='admissionregistration.k8s.io/mutatingwebhookconfigurations admissionregistration.k8s.io/validatingwebhookconfigurations apps/controllerrevisions apps/daemonsets apps/deployments apps/replicasets apps/statefulsets authorization.k8s.io/subjectaccessreviews autoscaling/horizontalpodautoscalers batch/cronjobs batch/jobs configmaps coordination.k8s.io/leases discovery.k8s.io/endpointslices endpoints events groups limitranges metrics.k8s.io/nodes metrics.k8s.io/pods monitoring.coreos.com/podmonitors monitoring.coreos.com/servicemonitors namespaces networking.k8s.io/ingressclasses networking.k8s.io/ingresses networking.k8s.io/networkpolicies nodes nodes/proxy persistentvolumeclaims persistentvolumes pods pods/log policy/poddisruptionbudgets rbac.authorization.k8s.io/clusterrolebindings rbac.authorization.k8s.io/clusterroles rbac.authorization.k8s.io/rolebindings rbac.authorization.k8s.io/roles resourcequotas scheduling.k8s.io/priorityclasses secrets serviceaccounts services storage.k8s.io/storageclasses storage.k8s.io/volumeattachments users'
 read_only_resources() { [ "$(granted "$out")" = "$WANT_READ" ]; }
 # Read-only, but for the access reviews it creates to ask what a person may see.
 read_only_verbs() {
@@ -1132,6 +1141,113 @@ PY
     render k8s-console --set clusterName=ci --set rbac.roles.admin.exec=false --set secrets.read=false > /dev/null
 }
 
+# Metrics (Phase 14, MX-02, MX-04). metrics.source names the Prometheus
+# Service of this cluster: one Role and one RoleBinding, in its namespace,
+# get on services/proxy for "<service>:<port>" only, bound to the console's
+# ServiceAccount, and the console told where it is; none without a source,
+# with metrics off (which the console is told too), without rbac.create or
+# for the shared roles alone. chart_roles_check.py checks every render's
+# grants (roles_and_bindings).
+metrics_role() { awk 'BEGIN { RS = "\n---\n" } /(^|\n)# Source: 221b\/templates\/metrics.yaml\n/ && /\nkind: Role\n/' "$1"; }
+metrics_binding() { awk 'BEGIN { RS = "\n---\n" } /(^|\n)# Source: 221b\/templates\/metrics.yaml\n/ && /\nkind: RoleBinding\n/' "$1"; }
+metrics_env() { grep -A1 -E "name: METRICS_$2\$" "$1" | sed -n 's/^ *value: //p'; }
+metrics_source() {
+  local m=$WORK/chart-metrics.yaml n=$WORK/chart-metrics-name.yaml o=$WORK/chart-metrics-off.yaml f
+  for f in "$out" "$WORK/chart-metrics-reuse.yaml" "$o"; do
+    ! grep -q 'services/proxy' "$f" && ! grep -q 'METRICS_SOURCE' "$f" || return 1
+  done
+  # The operator's monitors are listed and watched while metrics are on,
+  # never read one by one or written; with metrics off they are not granted.
+  [ "$(cluster_role "$out" | grep -A1 '"servicemonitors", "podmonitors"' | tail -1 | tr -d ' ')" = 'verbs:["list","watch"]' ] &&
+    [ "$(cluster_role "$WORK/chart-metrics-reuse.yaml" | grep -c 'monitoring.coreos.com')" -gt 0 ] && ! grep -q 'monitoring.coreos.com' "$o" || return 1
+  [ "$(metrics_env "$out" ENABLED)" = '"true"' ] && [ "$(metrics_env "$WORK/chart-metrics-reuse.yaml" ENABLED)" = '"true"' ] &&
+    [ "$(metrics_env "$o" ENABLED)" = '"false"' ] &&
+    [ "$(grep -E '^kind: ' "$m" | sort | uniq -c | awk '{ printf "%s=%s ", $3, $1 }')" = "ClusterRole=6 ClusterRoleBinding=4 ConfigMap=3 Deployment=1 Lease=1 Namespace=1 NetworkPolicy=2 Role=2 RoleBinding=2 Secret=2 Service=1 ServiceAccount=1 " ] &&
+    metrics_role "$m" | has '^  name: k8s-console-221b-metrics$' && metrics_role "$m" | has '^  namespace: "monitoring"$' &&
+    [ "$(metrics_role "$m" | sed -n '/^rules:/,$p' | tr -d ' \n')" = 'rules:-apiGroups:[""]resources:["services/proxy"]resourceNames:["prometheus-server:80"]verbs:["get"]' ] &&
+    metrics_binding "$m" | has '^  namespace: "monitoring"$' && metrics_binding "$m" | grep -A2 'kind: ServiceAccount' | has 'name: k8s-console-221b$' &&
+    metrics_binding "$m" | grep -A2 'kind: ServiceAccount' | has 'namespace: "consoles"$' &&
+    [ "$(metrics_env "$m" ENABLED)" = '"true"' ] && [ "$(metrics_env "$m" SOURCE_NAMESPACE)" = '"monitoring"' ] &&
+    [ "$(metrics_env "$m" SOURCE_SERVICE)" = '"prometheus-server"' ] && [ "$(metrics_env "$m" SOURCE_PORT)" = '"80"' ] &&
+    metrics_role "$n" | has '^  namespace: "1234"$' && metrics_role "$n" | has 'resourceNames: \["example-prometheus:9090"\]' &&
+    [ "$(metrics_env "$n" SOURCE_NAMESPACE)" = '"1234"' ] && [ "$(metrics_env "$n" SOURCE_PORT)" = '"9090"' ] &&
+    render k8s-console --set clusterName=ci --set-json 'metrics.source={"namespace":"monitoring","service":"prometheus-server","port":"9090"}' | metrics_role /dev/stdin | has 'resourceNames: \["prometheus-server:9090"\]' || return 1
+  local src=(--set "metrics.source.namespace=monitoring" --set "metrics.source.service=prometheus-server" --set "metrics.source.port=80") without shared
+  without=$(render k8s-console --set clusterName=ci "${src[@]}" --set rbac.create=false)
+  shared=$(render roles --set clusterName=ci "${src[@]}" --set rbac.shared=only)
+  [[ $without != *'services/proxy'* && $without == *'METRICS_SOURCE_SERVICE'* && $shared != *'services/proxy'* ]]
+}
+# What cannot name one Service is refused, saying which value.
+metrics_refused() {
+  local a msg
+  while IFS='|' read -r a msg; do
+    # shellcheck disable=SC2086
+    { render k8s-console --set clusterName=ci $a 2>&1 || true; } | has "$msg" || { echo "not refused: $a"; return 1; }
+  done <<'EOF'
+--set metrics.source.namespace=monitoring|metrics.source needs namespace, service and port together
+--set metrics.source.service=prometheus-server --set metrics.source.port=80|metrics.source needs namespace, service and port together
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=0|metrics.source.port 0 is outside 1 to 65535
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=65536|metrics.source.port 65536 is outside 1 to 65535
+--set metrics.source.namespace=Monitoring --set metrics.source.service=s --set metrics.source.port=80|metrics.source.namespace "Monitoring" is not a namespace name
+--set metrics.source.namespace=m --set metrics.source.service=9prom --set metrics.source.port=80|metrics.source.service "9prom" is not a Service name
+--set metrics.source.namespace=m --set metrics.source.service=prom:80 --set metrics.source.port=80|metrics.source.service "prom:80" is not a Service name
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=http-web|metrics.source.port "http-web" is not a number: give the number of the Service's port
+--set metrics.source.namespace=m --set metrics.source.service=s --set-string metrics.source.port=web|metrics.source.port "web" is not a number
+--set metrics.source.namespace=m --set metrics.source.service=s --set metrics.source.port=http--web|metrics.source.port "http--web" is not a number
+--set metrics.source.namespace=m --set metrics.source.service=s --set-string metrics.source.port=9090x|metrics.source.port "9090x" is not a number
+--set-string metrics.enabled=false|/metrics/enabled
+--set metrics.egressPorts={0}|/metrics/egressPorts
+EOF
+}
+# A direct address (MX-01) is reached only at metrics.egressCIDRs, on
+# metrics.egressPorts; nothing is opened without CIDRs or with metrics off.
+# The egress rule after its comment, flattened: "-ports:-port:9090protocol:TCP...".
+metrics_rule() {
+  netpol "$1" | awk '/^    # A metrics store/ { on = 1; next } on && /^    #/ { next } on && /^    - / { n++ }
+    on && (n == 2 || /^---/) { exit } on && n == 1 { print }' | tr -d ' \n'
+}
+metrics_egress() {
+  [ -z "$(metrics_rule "$out")" ] && [ -z "$(metrics_rule "$WORK/chart-metrics-off.yaml")" ] &&
+    ! netpol "$WORK/chart-metrics-off.yaml" | has '192.0.2.0/24' &&
+    [ "$(metrics_rule "$WORK/chart-metrics-egress.yaml")" = '-ports:-port:9090protocol:TCP-port:10902protocol:TCPto:-ipBlock:cidr:"192.0.2.0/24"' ] &&
+    [ "$(render k8s-console --set clusterName=ci --set 'metrics.egressCIDRs[0]=192.0.2.0/24' > "$WORK/metrics-443.yaml" && metrics_rule "$WORK/metrics-443.yaml")" = '-ports:-port:443protocol:TCPto:-ipBlock:cidr:"192.0.2.0/24"' ] &&
+    ! render k8s-console --set clusterName=ci --set 'metrics.egressCIDRs[0]=192.0.2.0/24' --set networkPolicy.enabled=false | has '^kind: NetworkPolicy$'
+}
+
+# Prometheus is not part of the chart (MX-38, decision 29): no render has
+# anything of it. The preset is a values file for the community chart,
+# kept beside it, checked here without a network: the server, node
+# exporter and kube-state-metrics on, Alertmanager and the Pushgateway off,
+# one instance, the long-term-support Prometheus by digest, the values the
+# dialog fills, only kube-state-metrics' labels honoured, and the one Role
+# for the console's account in extraManifests.
+no_prometheus() {
+  ! cat "$WORK"/chart-*.yaml | has -E 'quay.io/prometheus|kube-state-metrics:|node-exporter:|extraManifests|kind: DaemonSet' &&
+    ! grep -rq -i 'prometheus-community' "$CHART"
+}
+preset_values() {
+  python3 - "$ROOT/deploy/prometheus-preset/values.yaml" <<'PY'
+import re, sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+s = v["server"]
+assert [v[k]["enabled"] for k in ("alertmanager", "prometheus-pushgateway", "kube-state-metrics", "prometheus-node-exporter")] == [False, False, True, True]
+assert s["replicaCount"] == 1 and s["statefulSet"]["enabled"] is False
+assert re.fullmatch(r"v3\.13\.[0-9]+", s["image"]["tag"]) and re.fullmatch(r"sha256:[0-9a-f]{64}", s["image"]["digest"])
+assert re.fullmatch(r"[0-9]+d", s["retention"]) and s["persistentVolume"]["size"] and s["persistentVolume"]["storageClass"] == ""
+assert s["global"]["scrape_interval"] == "30s"
+jobs = v["scrapeConfigs"]
+honoured = sorted(k for k, j in jobs.items() if j.get("honor_labels") and j.get("enabled", True))
+assert honoured == ["kube-state-metrics"], honoured
+assert all(jobs[k]["honor_labels"] is False for k in ("kubernetes-pods", "kubernetes-pods-slow", "kubernetes-services", "kubernetes-service-endpoints", "kubernetes-service-endpoints-slow"))
+assert v["221b"]["subject"] == {"kind": "ServiceAccount", "name": "", "namespace": ""}
+role, binding = v["extraManifests"]
+flat = " ".join(role.split())
+want = 'resources: ["services/proxy"] resourceNames: ["{{ include "prometheus.server.fullname" . }}:{{ .Values.server.service.servicePort }}"] verbs: ["get"]'
+assert "kind: Role " in flat and want in flat and flat.count("resources:") == 1, role
+assert "kind: RoleBinding" in binding and 'required "221b.subject.name' in binding and "fail" in binding
+PY
+}
+
 check "renders a Deployment, Service, ServiceAccount, ConfigMap, ClusterRole, Role, their bindings, a Lease and a NetworkPolicy" kinds
 check "no Ingress" no_ingress
 check "the Service is a ClusterIP" cluster_ip
@@ -1220,4 +1336,9 @@ check "the case work keeps no ConfigMap" casework_configmap
 check "the cases' ConfigMaps of before 0.13 are read by the Role without names and deleted by none, labelled with the release's name, with the clean start's values in the env" case_configmaps
 check "no ConfigMap of before 0.13 is rendered, blind or in a cluster, none kept by helm, no env names one; the configuration ConfigMaps as before" no_configmaps_of_before
 check "the agents' proposed changes keep no ConfigMap, neither <release>-proposals nor <release>-cases, with who approves them" cases_values
+check "metrics.source grants get on services/proxy for <service>:<port> alone, in its namespace, and tells the console; nothing without it, off, or without rbac.create" metrics_source
+check "a metrics.source that cannot name one Service, and a quoted metrics.enabled, are refused saying which value" metrics_refused
+check "the network policy lets the console reach a direct metrics address only at metrics.egressCIDRs, on metrics.egressPorts, and not with metrics off" metrics_egress
+check "no render has anything of Prometheus; the preset beside the chart is the community chart's values with the one Role (MX-38)" no_prometheus
+check "the preset: server, node exporter and kube-state-metrics on, the rest off, one instance, the LTS Prometheus by digest, kube-state-metrics' labels alone honoured, get on services/proxy by name" preset_values
 exit "$fail"

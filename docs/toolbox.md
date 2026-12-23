@@ -12,7 +12,7 @@ In:
 - Sessions in the Dock: a strip of session tabs, a terminal pane, a port-forward pane, a Sessions pane listing every live session on the cluster; idle and hard limits; End, Extend, Watch.
 - Every tool as a Watson card of a new kind, `session`, under the existing approval and two-person rules.
 - Sherlock: answers about a session's selected output, and a UI action that opens a tool's dialog prefilled.
-- Administration › Sessions (live and history, with each session's audit trail) and Administration › Toolbox (read-only, from the chart values).
+- Observability › Activity › Toolbox sessions (live and history, with each session's audit trail; Administration › Sessions until 0.15.0, MX-37) and Administration › Toolbox (read-only, from the chart values).
 - Chart values for the whole of it, role-template changes, a toolbox namespace, audit records, optional transcripts.
 
 Out, for now:
@@ -197,7 +197,7 @@ toolbox:
   transcripts: none           # none | pvc | s3 (TB-54)
   retention: 400d
   history:
-    keep: 2000                # session records kept for Administration › Sessions
+    keep: 2000                # session records kept for Observability › Activity › Toolbox sessions
   shell:
     enabled: true
     oneCommand: true

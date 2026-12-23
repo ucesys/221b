@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -170,17 +169,9 @@ func alertsOf(manager *clusters.Manager) func(ctx context.Context) []jobs.Alert 
 				if r.Severity == views.SevFailed || r.Severity == views.SevError {
 					sev = jobs.SeverityError
 				}
-				reason := firstNonEmpty(r.Waiting, r.LastReason)
-				msg := firstNonEmpty(r.WaitingMessage, r.Why, r.LastMessage)
-				if r.Kind == views.AlertNode && len(r.Problems) > 0 {
-					reason, msg = firstNonEmpty(reason, r.Problems[0].Title), firstNonEmpty(msg, r.Problems[0].Summary)
-				}
-				if reason == "" && len(r.Events) > 0 {
-					reason, msg = r.Events[0].Reason, firstNonEmpty(msg, r.Events[0].Message)
-				}
-				if len(msg) > 500 {
-					msg = msg[:500]
-				}
+				// What the alert says is what the history keeps of it
+				// (MX-35).
+				reason, msg := views.AlertSummary(r)
 				out = append(out, jobs.Alert{Cluster: c.ID, Key: r.Key, Kind: r.Kind, Severity: sev, Name: r.Name, Namespace: r.Namespace, Status: r.Status, Reason: reason, Message: msg,
 					Node: r.Node, Fingerprint: views.AlertFingerprint(r), JobAck: r.Ack != nil})
 			}
@@ -222,15 +213,6 @@ func (a alertAcker) Ack(ctx context.Context, in jobs.AlertAck) (bool, error) {
 		return list
 	})
 	return kept && err == nil, err
-}
-
-func firstNonEmpty(v ...string) string {
-	for _, s := range v {
-		if strings.TrimSpace(s) != "" {
-			return strings.TrimSpace(s)
-		}
-	}
-	return ""
 }
 
 // agentRunner runs agents on their own (JB-08): each agent as package ai
@@ -337,6 +319,58 @@ func (a agentRunner) Run(ctx context.Context, req jobs.AgentRequest) jobs.AgentR
 		r.ModelTier = pick.Tier
 	}
 	return r
+}
+
+// Complete asks an agent one thing in one call with no tools (after M3:
+// Wiggins' triage and the AI judge's question), as the reader identity
+// names the call, never as a person: on its own provider and model, with
+// the run's rules' pick for Auto, or on the provider and model the request
+// names (a second opinion). Its spend counts on the agent's ledger and the
+// provider's, and on the run (RunEnv.Complete).
+func (a agentRunner) Complete(ctx context.Context, req jobs.AgentRequest, system string) jobs.AgentResult {
+	setBy := req.SetBy
+	if setBy == "" {
+		setBy = "nobody"
+	}
+	q := sherlock.Question{Key: sherlock.Key{Session: "job:" + req.RunID, Cluster: req.Cluster}, Text: req.Label, Cluster: req.Cluster, Agent: req.Agent,
+		Who: audit.Who{Subject: auth.ReaderName, Name: fmt.Sprintf("job %s (%s, %s), trigger set by %s", req.Job, req.Label, req.RunID, setBy)}}
+	var agent sherlock.Agent
+	var err error
+	if req.Provider != "" {
+		agent, err = a.ai.AgentOn(req.Agent, q, req.Provider, req.Model)
+	} else {
+		agent, err = a.ai.Agent(req.Agent, q)
+	}
+	if err != nil {
+		return jobs.AgentResult{Err: err}
+	}
+	var pick auto.Pick
+	// A step of a run is picked by its rules (AI-45); a second opinion has
+	// the agent's defaults (AI-44), as one request outside a run has.
+	if req.Auto != nil {
+		pick, _ = a.ai.PickRun(ctx, &agent, req.Auto.Input, req.Auto.Model, req.Auto.MovedUp)
+	}
+	c, err := a.engine.CompleteAgent(ctx, agent, q, system, req.Task)
+	r := jobs.AgentResult{Text: c.Text, Model: c.Model, Tokens: jobs.Tokens{In: c.In, Out: c.Out}, CostUSD: c.CostUSD, Err: err,
+		Provider: agent.ProviderName, Effort: agent.Effort, PickBy: agent.PickBy, PickWhy: agent.PickWhy}
+	if r.Model == "" {
+		r.Model = agent.Model
+	}
+	r.EffortPicked, r.ModelPicked = r.PickBy != "" && pick.AutoEffort, r.PickBy != "" && pick.AutoModel
+	if r.ModelPicked {
+		r.ModelTier = pick.Tier
+	}
+	return r
+}
+
+// ModelChoices are the providers that can answer and the models they
+// offer, for a job's second opinion.
+func (a agentRunner) ModelChoices(ctx context.Context) []jobs.ModelChoice {
+	var out []jobs.ModelChoice
+	for _, c := range a.ai.ModelChoices(ctx) {
+		out = append(out, jobs.ModelChoice{Provider: c.Provider, ProviderName: c.ProviderName, Models: c.Models})
+	}
+	return out
 }
 
 // stepResult is what a step of a run came to. A step refused before its

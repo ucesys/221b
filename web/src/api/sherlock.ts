@@ -5,11 +5,15 @@ import { useEffect, useState } from 'react'
 import { unauthorized } from './auth'
 import { subscribeAssistant } from './assistants'
 import { apiPath } from '../lib/router'
+import { readerZone } from '../lib/zone'
+import { serverTimes } from '../lib/format'
 
 export interface SherlockRef {
   kind: string
   namespace?: string
   name: string
+  /** The drawer tab it opens on: a chart's object opens on Metrics. */
+  tab?: 'metrics'
 }
 
 export interface SherlockStep {
@@ -43,6 +47,40 @@ export interface SherlockHand {
   hands?: SherlockHand[]
 }
 
+/**
+ * The chart of a metric query an answer made (Phase 14): the query as it
+ * was asked, its window and a title in the tool's words; never its values.
+ * The browser asks the console for its series by the answer and its place
+ * (sherlockChartPath), read as the person looking, not as the asker.
+ */
+export interface SherlockChart {
+  /** The metric, in the tool's words. */
+  title: string
+  /** The object or namespace the query is about: "pod shop/api-0", "namespace shop". */
+  about?: string
+  query: string
+  start: string
+  end: string
+  stepSeconds: number
+  /** What its values are (the drawers' units); absent when it cannot be told. */
+  unit?: string
+  /** The one object the query names, when it names one. */
+  object?: SherlockRef
+}
+
+/** How many charts an answer draws; the queries after them are counted (chartsLeft). */
+export const MAX_ANSWER_CHARTS = 4
+
+/**
+ * Where a chart of an answer is read: in the person's own conversation on a
+ * cluster, or under a shared one's address (a case's or a proposed change's,
+ * SR-19), by the answer's id and the chart's place (0 the first).
+ */
+export function sherlockChartPath(cluster: string, message: number, index: number, shared?: string): string {
+  const tail = `charts/${encodeURIComponent(String(message))}/${encodeURIComponent(String(index))}`
+  return shared ? `${shared}/${tail}` : apiPath(`sherlock/${tail}`, cluster)
+}
+
 export interface SherlockMsg {
   id: number
   role: 'user' | 'sherlock'
@@ -74,6 +112,9 @@ export interface SherlockMsg {
   hands?: SherlockHand[]
   /** Who asked, in a case's conversation, which the people who work the case share (CF-47). */
   asker?: string
+  /** The charts of its metric queries, the first MAX_ANSWER_CHARTS, and how many more were asked (Phase 14). */
+  charts?: SherlockChart[]
+  chartsLeft?: number
 }
 
 export interface Conversation {
@@ -186,7 +227,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (unauthorized(res)) throw new SherlockError('Your session has ended; sign in again.', 401)
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!res.ok) throw new SherlockError(data?.error || `The console answered ${res.status}.`, res.status)
+  if (!res.ok) throw new SherlockError(serverTimes(data?.error) || `The console answered ${res.status}.`, res.status)
   return data as T
 }
 
@@ -196,7 +237,10 @@ export interface AskContext {
   view: string
 }
 
-export const askSherlock = (cluster: string, question: string, ctx?: AskContext) => call<Conversation>('POST', apiPath('sherlock/ask', cluster), { question, ...(ctx ? { window: ctx.window, view: ctx.view } : {}) })
+/** What a question carries besides its words: the asker's window and view, and the zone they read times in, so Sherlock's answer uses it (MX-77). */
+export const askBody = (question: string, ctx?: AskContext) => ({ question, zone: readerZone(), ...(ctx ? { window: ctx.window, view: ctx.view } : {}) })
+
+export const askSherlock = (cluster: string, question: string, ctx?: AskContext) => call<Conversation>('POST', apiPath('sherlock/ask', cluster), askBody(question, ctx))
 
 /** Sends a window's result of a UI action back to the answer waiting for it (P6U-17). */
 export async function postUIResult(cluster: string, id: string, result: unknown): Promise<void> {

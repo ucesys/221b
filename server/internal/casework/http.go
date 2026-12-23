@@ -34,7 +34,7 @@ const (
 	// SettingsPath Administration › AI › Cases (CF-19).
 	SimilarPath  = "/api/v1/aiops/similar"
 	SettingsPath = "/api/v1/aiops/settings"
-	// RulesPath is AIOps › Mycroft › Validation rules (ADR-138).
+	// RulesPath is AIOps › Jobs › Validation rules (ADR-138).
 	RulesPath = "/api/v1/aiops/rules"
 )
 
@@ -175,7 +175,7 @@ func (h *handler) wrap(f func(w http.ResponseWriter, r *http.Request, c Caller),
 		case change && !c.Approver:
 			fail(w, http.StatusForbidden, "Only the people who work the cases (who may approve proposed changes, cases.approverRoles, or triage reports, issues.operatorRoles) open and change cases.")
 			return
-		case !c.Approver && !c.Read:
+		case !c.MayRead():
 			fail(w, http.StatusForbidden, "Cases are for the people who work them, the console-wide roles and those who may edit jobs.")
 			return
 		}

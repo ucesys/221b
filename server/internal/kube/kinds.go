@@ -16,9 +16,12 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/cache"
+
+	"github.com/ucesys/221b/server/internal/platform"
 )
 
 // Kind is one resource the console watches. Every kind is cached with a
@@ -39,6 +42,9 @@ type Kind struct {
 	Namespaced bool
 	// Metadata watches metadata only: no body ever reaches the server.
 	Metadata bool
+	// Dynamic reads a custom resource as unstructured, for its Transform
+	// to keep what screens need: a kind no typed client knows.
+	Dynamic bool
 	// Secret marks kinds that need the chart's Secret grant.
 	Secret bool
 	// New returns an empty object of the kind, for the informer.
@@ -146,6 +152,29 @@ var Kinds = []Kind{
 	{Name: "storageclasses", Kind: "StorageClass", Group: "storage.k8s.io", Version: "v1", Resource: "storageclasses", Plural: "StorageClasses", New: typed[storagev1.StorageClass](), Transform: stripObject, Order: 36},
 	{Name: "persistentvolumes", Kind: "PersistentVolume", Version: "v1", Resource: "persistentvolumes", Plural: "PersistentVolumes", New: typed[corev1.PersistentVolume](), Transform: stripObject, Order: 37},
 	{Name: "volumeattachments", Kind: "VolumeAttachment", Group: "storage.k8s.io", Version: "v1", Resource: "volumeattachments", Plural: "VolumeAttachments", New: typed[storagev1.VolumeAttachment](), Transform: stripObject, Order: 38},
+}
+
+// MonitorKinds are the Prometheus Operator's monitors (Phase 14): read
+// only, and only while the chart lets the console read metrics
+// (Options.Monitors), for Administration › Observability's list of the
+// monitors that honour their targets' labels. They are not among Kinds:
+// no tab lists them, and a cluster without the operator serves no such
+// API, which is no warning (MonitorsState says what was found).
+var MonitorKinds = []Kind{
+	{Name: "servicemonitors", Kind: platform.KindServiceMonitor, Group: "monitoring.coreos.com", Version: "v1", Resource: "servicemonitors", Plural: "ServiceMonitors", Namespaced: true, Dynamic: true,
+		New: func() runtime.Object { return &unstructured.Unstructured{} }, Transform: platform.SummarizeMonitor, Order: 40},
+	{Name: "podmonitors", Kind: platform.KindPodMonitor, Group: "monitoring.coreos.com", Version: "v1", Resource: "podmonitors", Plural: "PodMonitors", Namespaced: true, Dynamic: true,
+		New: func() runtime.Object { return &unstructured.Unstructured{} }, Transform: platform.SummarizeMonitor, Order: 41},
+}
+
+// isMonitorKind says whether a kind's name is one of MonitorKinds.
+func isMonitorKind(name string) bool {
+	for _, k := range MonitorKinds {
+		if k.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // KindByName finds a kind by its name; ok is false for an unknown name.

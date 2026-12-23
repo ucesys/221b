@@ -63,8 +63,11 @@ type Options struct {
 	HealthInterval time.Duration
 	KubeletStats   bool
 	SecretsRead    bool
-	Logger         *slog.Logger
-	Now            func() time.Time
+	// Monitors watches the Prometheus Operator's monitors of each
+	// connection (kube.Options.Monitors): the chart's metrics.enabled.
+	Monitors bool
+	Logger   *slog.Logger
+	Now      func() time.Time
 	// Activity says whether this replica reads the clusters (ADR-70); nil
 	// reads always.
 	Activity Activity
@@ -496,6 +499,7 @@ func (m *Manager) start(spec Spec, cred Credential) *Instance {
 		HealthInterval: m.opts.HealthInterval,
 		KubeletStats:   m.opts.KubeletStats,
 		SecretsRead:    m.opts.SecretsRead,
+		Monitors:       m.opts.Monitors,
 		// Real API servers speak protobuf; simulators (plain HTTP) JSON only.
 		Protobuf: strings.HasPrefix(spec.Server, "https://"),
 		Logger:   m.log.With("cluster", spec.ID),

@@ -173,7 +173,7 @@ for (const width of WIDTHS) {
         await held
         await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'the audit log is away' }) })
       })
-      await page.goto('/#/admin/logs/audit')
+      await page.goto('/#/observability/activity/audit')
       await expectShown(page)
       fail()
       await expect(page.getByText('the audit log is away')).toBeVisible()
@@ -201,14 +201,14 @@ for (const width of WIDTHS) {
 
     test('a refresh in the background shows nothing, however long it takes', async ({ page }) => {
       await page.goto('/#/')
-      await expect(page.getByTestId('home-cards')).toBeVisible()
+      await expect(page.getByTestId('home-strip')).toBeVisible()
       await expectHidden(page)
       const go = await hold(page, /\/api\/v1\/home(\?|$)/)
-      // The home page is read again every 5 seconds.
-      await page.waitForRequest(/\/api\/v1\/home(\?|$)/, { timeout: 15_000 })
+      // The home page is read again every 15 seconds, with its sections (MX-59).
+      await page.waitForRequest(/\/api\/v1\/home(\?|$)/, { timeout: 25_000 })
       await page.waitForTimeout(2500)
       await expectHidden(page)
-      await expect(page.getByTestId('home-cards')).toBeVisible()
+      await expect(page.getByTestId('home-strip')).toBeVisible()
       go()
     })
 
@@ -269,6 +269,8 @@ for (const width of WIDTHS) {
       const go = await hold(page, /\/api\/issues\/v1\/(known|reports)(\?|$)/)
       await page.goto('/report')
       await expect(page.getByText('Known problems right now')).toBeVisible()
+      // The cluster question comes with the person (not held here): once it shows, the page is all there but the held lists.
+      await expect(page.getByTestId('report-cluster')).toBeVisible()
       const early = await page.locator('main').innerText()
       expect(early).not.toMatch(/None just now|Nothing yet|Loading/)
       await expect(message(page)).toHaveText('Loading data…', { timeout: 5_000 })
@@ -305,9 +307,12 @@ for (const width of WIDTHS) {
         } as typeof EventSource.prototype.addEventListener
       })
       await setDock(page, false)
-      for (const tab of ['alerts', 'nodes', 'fleets', 'namespaces', 'pods', 'storage', 'helm', 'services', 'networks', 'access', 'policies']) {
-        await page.goto('about:blank')
+      for (const tab of ['nodes', 'fleets', 'namespaces', 'pods', 'storage', 'helm', 'services', 'networks', 'access', 'policies']) {
+        // A fresh load of each tab: the hash, then a reload. (A hop through
+        // about:blank was lost by Firefox now and then: the blank page was
+        // there, its load never reported, and the goto waited out the test.)
         await page.goto(`/#/${tab}`)
+        await page.reload()
         await expect(page.getByText('Nothing can be shown to you yet')).toBeVisible()
         await expect(
           page
@@ -319,6 +324,21 @@ for (const width of WIDTHS) {
           /\b0 (nodes|pods|services|of|bindings|roles|releases|volumes|claims|routes|fleets|namespaces)|None\.|No (nodes?|pods?|services?|bindings?|roles?|fleets|volumes?|claims?|identity|Ingress|Helm|namespaces?|releases|routes)\b|No [\w ]+ (problems|alerts)|Nothing (to|matches)|Nobody|every node is in/,
         )
       }
+      // Observability › Alerts (MX-34) reads every cluster's alerts in one
+      // answer, not this stream: there each cluster says that Kubernetes
+      // could not be asked, with only the rows known to be the person's.
+      await page.route(/\/api\/v1\/observability\/alerts(\?|$)/, async (route) => {
+        const res = await route.fetch()
+        const body = (await res.json()) as { clusters: { error?: string }[]; alerts: unknown[] }
+        for (const c of body.clusters) c.error = 'Kubernetes could not be asked what you may see: it is away.'
+        body.alerts = []
+        await route.fulfill({ response: res, json: body })
+      })
+      await page.goto('/#/observability/alerts')
+      await page.reload()
+      await expect(page.locator('.rk-main').getByText('It is not known yet which alerts you may see.')).toBeVisible()
+      await expect(page.getByTestId('alert-unread')).toContainText('Kubernetes could not be asked what you may see: it is away.')
+      expect(await page.locator('.rk-main').innerText(), 'alerts').not.toMatch(/No (\w+ )?(problems|alerts?)\b|Nothing (to|matches)|None\.|All 0|Pods 0|Nodes 0|Volumes 0/)
       // It is not loading: the banner says what is wrong.
       await page.waitForTimeout(1500)
       await expectHidden(page)

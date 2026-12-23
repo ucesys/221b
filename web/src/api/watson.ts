@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { unauthorized } from './auth'
 import { subscribeAssistant } from './assistants'
 import { apiPath } from '../lib/router'
+import { serverTimes } from '../lib/format'
 
 export interface WatsonLine {
   /** out, err, or info (Watson's own notes). */
@@ -74,11 +75,15 @@ export interface WatsonAction {
 /**
  * Whether Watson's panel shows: beside Sherlock, where Sherlock is on; and,
  * where it is off, while there is a card a page asked for (a namespace, a
- * Secret, facts, hosts), which can be approved nowhere else (owner-45).
+ * Secret, facts, hosts, Install monitoring), which can be approved nowhere
+ * else (owner-45).
  */
 export function watsonShows(sherlockOn: boolean, state: WatsonState): boolean {
-  return !!state.status?.available && (sherlockOn || state.items.some((x) => x.action))
+  return !!state.status?.available && (sherlockOn || state.items.some((x) => x.action || PAGE_COMMANDS.includes(x.from)))
 }
+
+/** The commands a page asks Watson for, shown where Sherlock is off as the cards of pages are: Install monitoring’s card (MX-38). */
+export const PAGE_COMMANDS = ['Install monitoring']
 
 /** Whether a card has ended, however it did. */
 export const cardEnded = (it: WatsonItem) => it.status !== 'pending' && it.status !== 'queued' && it.status !== 'running'
@@ -155,7 +160,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   if (unauthorized(res)) throw new WatsonError('Your session has ended; sign in again.', 401)
   if (res.status === 204) return undefined as T
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!res.ok) throw new WatsonError(data?.error || `The console answered ${res.status}.`, res.status)
+  if (!res.ok) throw new WatsonError(serverTimes(data?.error) || `The console answered ${res.status}.`, res.status)
   return data as T
 }
 

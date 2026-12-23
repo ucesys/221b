@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ageText, forgetObjectsForTests, objectApi, objectHref, ObjectLink, parseResource } from './ObjectLink'
+import { setRouteForTests } from '../../lib/router'
+import { ageText, forgetObjectsForTests, objectApi, objectHref, ObjectLink, objectLinkOf, parseResource } from './ObjectLink'
 
 describe('what a resource names (IB-06)', () => {
   it('reads namespace/kind/name and kind/name by every spelling', () => {
@@ -28,6 +29,20 @@ describe('what a resource names (IB-06)', () => {
     expect(at('shop/pvc/data')).toBe('#/c/prod/storage?peek=claim%3Ashop%2Fdata')
     expect(objectHref('local', parseResource('shop/pod/web-1')!)).toBe('#/pods?open=shop%2Fweb-1')
     expect(at('shop/widget/w1')).toBeNull()
+  })
+
+  it('opens an object over the page, in its own cluster; a namespace, a cluster-wide role and a host on their pages (MX-58)', () => {
+    setRouteForTests('#/aiops/inbox/case/12')
+    const at = (r: string) => objectLinkOf('prod', parseResource(r)!)
+    expect(at('shop/pod/web-1')).toEqual({ href: '#/c/prod/aiops/inbox/case/12?peek=pod%3Ashop%2Fweb-1', 'data-peek': 'pod:shop/web-1', 'data-peek-cluster': 'prod' })
+    expect(at('shop/deployment/web')).toMatchObject({ 'data-peek': 'object:Deployment/shop/web' })
+    expect(at('node/worker-1')).toMatchObject({ 'data-peek': 'node:worker-1' })
+    expect(at('shop/pvc/data')).toMatchObject({ 'data-peek': 'claim:shop/data' })
+    expect(at('namespace/shop')).toEqual({ href: '#/c/prod/namespaces/shop' })
+    expect(at('ClusterRole/edit')).toEqual({ href: '#/c/prod/access' })
+    expect(at('host/backup-1')).toEqual({ href: '#/c/prod/nodes?open=backup-1' })
+    expect(at('shop/widget/w1')).toBeNull()
+    setRouteForTests('#/')
   })
 
   it('reads each object where its drawer reads it', () => {

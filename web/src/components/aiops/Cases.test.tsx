@@ -5,7 +5,7 @@ import { fetchApprovals } from '../../api/automation'
 import { fetchCases, type CaseBrief } from '../../api/casework'
 import type { Me } from '../../api/types'
 import { forgetSharedForTests, setIssueMeForTests } from '../../lib/cases'
-import { parseHash } from '../../lib/router'
+import { parseHash, setRouteForTests, withParams } from '../../lib/router'
 import { servicesForAlert } from './AlertReports'
 import { AIOpsPage } from './AIOpsPage'
 import { inputOf, KnownDrawer, KnownTab } from './KnownTab'
@@ -138,8 +138,11 @@ describe('the Cases shell (CS-01, CS-02)', () => {
     setIssueMeForTests(op)
     vi.mocked(issues.fetchKnownIssue).mockResolvedValue(known('KI-1'))
     const moved: [string, string][] = [
-      ['#/cases/known/KI-1', '#/aiops/mycroft/known/KI-1'],
+      ['#/cases/known/KI-1', '#/aiops/library/known/KI-1'],
       ['#/c/dev/cases/inbox/case/1', '#/c/dev/aiops/inbox/case/1'],
+      // The Mycroft tab is the Library (MX-44): its addresses too, with what follows them.
+      ['#/aiops/mycroft/known/KI-1', '#/aiops/library/known/KI-1'],
+      ['#/c/dev/aiops/mycroft/known?show=all', '#/c/dev/aiops/library/known?show=all'],
     ]
     for (const [old, now] of moved) {
       window.history.replaceState(null, '', '/' + old)
@@ -149,6 +152,23 @@ describe('the Cases shell (CS-01, CS-02)', () => {
       expect(window.history.length).toBe(length)
       cleanup()
     }
+  })
+
+  it('leaves a newer address alone while its change is on its way: an old one opened after another stays where it goes', async () => {
+    setIssueMeForTests(op)
+    // An old Library address was opened and is shown as its new one.
+    window.history.replaceState(null, '', '/#/aiops/library/exceptions/EX-999')
+    const was = parseHash('#/aiops/library/exceptions/EX-999')
+    const { rerender } = render(<AIOpsPage route={was} me={admin} onToast={() => undefined} />)
+    // Another old address is typed; the page draws again before its hashchange is handled.
+    window.history.replaceState(null, '', '/#/cases/knowledge/drafts')
+    rerender(<AIOpsPage route={was} me={admin} onToast={() => undefined} />)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(window.location.hash).toBe('#/cases/knowledge/drafts')
+    // Its change handled, the page draws its route and shows its new address.
+    rerender(<AIOpsPage route={parseHash('#/cases/knowledge/drafts')} me={admin} onToast={() => undefined} />)
+    await waitFor(() => expect(window.location.hash).toBe(withParams(parseHash('#/cases/knowledge/drafts'), {})))
+    expect(window.location.hash).toMatch(/^#\/aiops\/library\//)
   })
 
   it('says so to someone with nothing there', async () => {
@@ -225,12 +245,15 @@ describe('the known-issue editor (CS-13, CS-14)', () => {
 
   it('shows how often the agents still see it, and the cases closed as it (wave 6)', async () => {
     vi.mocked(issues.fetchKnownIssue).mockResolvedValue(known('KI-3', { status: 'resolved', stillPresent: { count: 4, last: '2026-11-06T06:00:00Z' }, cases: ['C-20', 'C-21'] }))
+    setRouteForTests('#/aiops/library/known/KI-3')
     render(<KnownDrawer id="KI-3" from={0} operator onClose={() => undefined} onSaved={() => undefined} />)
     const still = await screen.findByTestId('known-still-present')
     expect(still.textContent).toContain('×4')
     expect(still.textContent).toContain('the next run of each job that saw it checks again')
     const linked = screen.getByTestId('known-linked')
-    expect([...linked.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/aiops/inbox/case/20', '#/aiops/inbox/case/21'])
+    // Over the Library, which stays (MX-57).
+    expect([...linked.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/aiops/library/known/KI-3?peek=case%3A20', '#/aiops/library/known/KI-3?peek=case%3A21'])
+    setRouteForTests('#/')
   })
 
   it('lets someone who is not an operator read it and follow it, not edit it', async () => {
@@ -245,9 +268,9 @@ describe('the known-issue editor (CS-13, CS-14)', () => {
 })
 
 describe('the known issues table (wave 6g)', () => {
-  const opAccess: CasesAccess = { show: true, approver: true, operator: true, reporter: true, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'mycroft'] }
+  const opAccess: CasesAccess = { show: true, approver: true, operator: true, reporter: true, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'library'] }
   // As Mycroft hands it over: the sub-tab's path, and the show filter in the query.
-  const at = (q = '') => ({ ...parseHash('#/aiops/mycroft/known' + q), path: ['known'] })
+  const at = (q = '') => ({ ...parseHash('#/aiops/library/known' + q), path: ['known'] })
   const ids = () => screen.getAllByTestId(/^known-row-/).map((r) => r.getAttribute('data-testid')!.replace('known-row-', ''))
   const head = (col: string) => document.querySelector(`[data-testid="known-table"] button[data-col="${col}"]`)!
 

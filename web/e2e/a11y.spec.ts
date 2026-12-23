@@ -119,7 +119,21 @@ for (const theme of ['light', 'dark'] as const) {
   test(`the Phase 4 tabs meet WCAG 2.2 AA in the ${theme} theme`, async ({ page }) => {
     test.slow()
     await page.addInitScript((t) => window.localStorage.setItem('221b.theme', JSON.stringify(t)), theme)
-    for (const hash of ['#/', '#/fleets', '#/alerts', '#/networks', '#/access', '#/policies', '#/policies/netpol', '#/policies/pdb', '#/policies/quota', '#/policies/psa', '#/policies/webhooks']) {
+    for (const hash of [
+      '#/',
+      '#/fleets',
+      '#/observability/alerts',
+      '#/observability/anomalies',
+      '#/observability/activity',
+      '#/networks',
+      '#/access',
+      '#/policies',
+      '#/policies/netpol',
+      '#/policies/pdb',
+      '#/policies/quota',
+      '#/policies/psa',
+      '#/policies/webhooks',
+    ]) {
       await page.goto('/' + hash)
       await expect(page.getByTestId('cluster-state')).toHaveText('Connected')
       await expect(page.locator('.rk-gr, .rk-card').first()).toBeVisible()

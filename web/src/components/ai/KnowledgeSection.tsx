@@ -115,7 +115,7 @@ function credLine(v: KnowledgeView, s: KnowledgeSource, names: Record<string, st
  * links away and how many pages), and what people upload or note is not a
  * source to sync again but the Uploaded documents section after the table
  * (UploadedDocuments.tsx); focus 'added' or 'uploads' scrolls to it. What
- * a source holds, and what is excluded from it, is AIOps › Mycroft ›
+ * a source holds, and what is excluded from it, is AIOps › Library ›
  * Sources.
  */
 export function KnowledgeSection({ onToast, focus }: { onToast?: (msg: string) => void; focus?: string } = {}) {
@@ -330,7 +330,7 @@ export function KnowledgeSection({ onToast, focus }: { onToast?: (msg: string) =
         <p className="rk-fhint" style={{ margin: 0 }}>
           What each source holds, and what is excluded from it, is in{' '}
           <a className="rk-link" href={SOURCES_HREF} data-testid="knowledge-items-link">
-            AIOps › Mycroft › Sources
+            AIOps › Library › Sources
           </a>
           .
         </p>
@@ -373,7 +373,7 @@ export function KnowledgeSection({ onToast, focus }: { onToast?: (msg: string) =
 
 /**
  * The trust of the sources of uploads (KN-57), not rows of the Sources table: an uploaded document takes it
- * unless it has its own (KN-61), chosen at its upload or on its row in AIOps › Mycroft › Sources.
+ * unless it has its own (KN-61), chosen at its upload or on its row in AIOps › Library › Sources.
  */
 function UploadsTrust({ v, run, busy }: { v: KnowledgeView; run: (fn: () => Promise<unknown>, msg?: string) => Promise<void>; busy: boolean }) {
   const ups = (v.index?.sources ?? []).filter((x) => x.kind === 'upload')
@@ -381,7 +381,7 @@ function UploadsTrust({ v, run, busy }: { v: KnowledgeView; run: (fn: () => Prom
   return (
     <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap', fontSize: 12.5 }} data-testid="knowledge-uploads-trust">
       <span className="rk-fhint" style={{ flex: '1 1 260px' }}>
-        Uploaded documents and notes take the trust of their source, unless a document has its own, chosen at its upload or on its row in AIOps › Mycroft › Sources.
+        Uploaded documents and notes take the trust of their source, unless a document has its own, chosen at its upload or on its row in AIOps › Library › Sources.
       </span>
       {ups.map((x) => (
         <span key={x.id} style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
@@ -1154,7 +1154,7 @@ function WebFields({ s, put }: { s: KnowledgeSource; put: (p: Partial<KnowledgeS
         <Text label={`Page limit (1–${MAX_SITE_PAGES})`} type="number" value={String(s.pages ?? 20)} onChange={(x) => put({ pages: Number(x) })} width={150} testId="knowledge-web-pages" />
       </div>
       <span className="rk-fhint">
-        Only pages of the same site are read, one at a time; robots.txt and pages that ask not to be indexed are respected, and what is excluded in AIOps › Mycroft › Sources is neither read nor followed. The console reads the site from its
+        Only pages of the same site are read, one at a time; robots.txt and pages that ask not to be indexed are respected, and what is excluded in AIOps › Library › Sources is neither read nor followed. The console reads the site from its
         pod: with the network policy on, its host must be listed under the chart’s knowledge.egressCIDRs.
       </span>
     </>

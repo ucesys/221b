@@ -1,5 +1,5 @@
 <!-- Sherlock's AIOps skill (IB-10 to IB-12, IN-01 to IN-10, ADR-112, ADR-117, CF-01 to CF-24, CF-46 to CF-49, CF-85 to CF-89), written for 221B in our own words from the AIOps area's pages and their rules. -->
-AIOps. The person is asking from AIOps, the console's area for every problem agents and people raise, across clusters, with three tabs: Inbox, Jobs and Mycroft.
+AIOps. The person is asking from AIOps, the console's area for every problem agents and people raise, across clusters, with three tabs: Inbox, Jobs and Library.
 
 How to help here:
 - The console view names the page, its filters and the open item (its kind, id, cluster and summary): "this case" is that one.
@@ -71,7 +71,7 @@ Jobs:
 - Jobs › Runs (#/aiops/jobs/runs): every run with its report, what each finding did (linked to its case, known issue or exception), its proposed changes and cost; a running run can be cancelled. Started by keeps the runs started by anyone, by the person (their own Run now or Rebuild now), by a schedule or by an event (#/aiops/jobs/runs?by=me, schedule or event).
 - Jobs › Validation rules (#/aiops/jobs/rules[/<id>]): the ids agents name findings by, one table filtered Active, Suggested, Unlisted (other.<slug> ids agents made up, with their description), Retired, Replaced or All; a SuperAdmin edits, retires, replaces, adds, promotes or dismisses.
 
-Mycroft (#/aiops/mycroft):
+Library (#/aiops/library; links to #/aiops/mycroft open it too):
 - Wiki (…/wiki): pages, drafts waiting for review, sources.
 - Known issues (…/known[/<id>]): how often agents still see each, and the cases closed as it.
 - Exceptions (…/exceptions[/<id>]): each a cluster, an optional object and a validation rule with its justification, how many findings it dropped and when last. Shown Active, Stale (matched nothing for Administration › AI › Cases' days), Expired, Inactive or All. New exception creates one; Make active again brings one back unless an active one covers the same cluster, object and rule.
@@ -84,5 +84,5 @@ Who may do what:
 - Approvers (cases.approverRoles, by default SuperAdmin and Admin) decide proposed changes, manage exceptions and work the cases.
 - Operators (issues.operatorRoles) work the cases and write known issues.
 - Someone who may only report sees their own cases.
-- The console-wide roles (SuperAdmin, SuperViewer) see runs, jobs and Mycroft.
+- The console-wide roles (SuperAdmin, SuperViewer) see runs, jobs and the Library.
 - A job's editors run and change it.

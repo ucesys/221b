@@ -1002,3 +1002,62 @@ func TestACaseRetriedAfterAnIndexConflictKeepsItsNumber(t *testing.T) {
 		t.Fatalf("with an object left behind: C-%d, %v", r.Report.Number, err)
 	}
 }
+
+// slowRead is a store whose read of the settings, the last key a read of
+// the records asks for, waits once, when armed, after it has read them:
+// a read of the records that is slow to finish.
+type slowRead struct {
+	*kv.Memory
+	mu      sync.Mutex
+	armed   bool
+	reading chan struct{}
+	release chan struct{}
+}
+
+func (r *slowRead) LoadKey(ctx context.Context, key string) ([]byte, string, error) {
+	b, v, err := r.Memory.LoadKey(ctx, key)
+	r.mu.Lock()
+	hold := r.armed && key == ConfigKey
+	if hold {
+		r.armed = false
+	}
+	r.mu.Unlock()
+	if hold {
+		close(r.reading)
+		<-r.release
+	}
+	return b, v, err
+}
+
+// A read of the records that began before a save and ends after it does
+// not put what it read in place of what the save left: the case the
+// save made is found at once, not after the cache's two seconds
+// (e2e IN-01, where a case just made was "not found").
+func TestASlowReadDoesNotHideASave(t *testing.T) {
+	store := &slowRead{Memory: &kv.Memory{}, reading: make(chan struct{}), release: make(chan struct{})}
+	f := newFixture(t, Options{Backend: store, Cases: &kv.MemoryObjects{}})
+	if _, err := f.s.Submit(ctx, alice, Submission{Text: "problem one"}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.add(time.Minute)
+	store.mu.Lock()
+	store.armed = true
+	store.mu.Unlock()
+	done := make(chan error)
+	go func() {
+		_, err := f.s.Report(ctx, alice, 1)
+		done <- err
+	}()
+	<-store.reading
+	second, err := f.s.Submit(ctx, alice, Submission{Text: "problem two"})
+	if err != nil || second.Report.Number != 2 {
+		t.Fatalf("second: C-%d, %v", second.Report.Number, err)
+	}
+	close(store.release)
+	if err := <-done; err != nil {
+		t.Fatalf("C-1: %v", err)
+	}
+	if got, err := f.s.Report(ctx, alice, 2); err != nil || got.Text != "problem two" {
+		t.Fatalf("C-2 just after it was made reads %+v, %v", got, err)
+	}
+}

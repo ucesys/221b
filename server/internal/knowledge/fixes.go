@@ -62,8 +62,8 @@ const (
 	batchFixes = 4
 )
 
-// FixHref is a fix's drawer in AIOps › Mycroft › Fixes.
-func FixHref(id string) string { return "#/aiops/mycroft/fixes/" + url.PathEscape(id) }
+// FixHref is a fix's drawer in AIOps › Library › Fixes.
+func FixHref(id string) string { return "#/aiops/library/fixes/" + url.PathEscape(id) }
 
 // FixKey is how a page names a fix among its sources: the key of its item
 // in the source Fixes.

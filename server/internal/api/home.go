@@ -114,7 +114,9 @@ type homeAlerts struct {
 // connection's state, its nodes, what is requested and used of their CPU
 // and memory, its pods and its alerts, worked out from the views the
 // console already keeps and filtered, like everything else, by what the
-// person may see.
+// person may see. With ?attention=1 it adds the dashboard's sections
+// (homeattention.go, MX-59): the home page's strip shows the clusters, and
+// its sections what needs attention across them.
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	out := []homeCluster{}
 	for _, sum := range s.opts.Clusters.List() {
@@ -129,7 +131,14 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, h)
 	}
-	b, _ := json.Marshal(map[string]any{"clusters": out, "at": s.opts.Now().UTC()})
+	answer := map[string]any{"clusters": out, "at": s.opts.Now().UTC()}
+	// The dashboard's sections (MX-59), when asked: the home page asks for
+	// them, and anything that wants the clusters alone does not pay for
+	// them.
+	if yes(r, "attention") {
+		answer["attention"] = s.attention(r)
+	}
+	b, _ := json.Marshal(answer)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, b)
 }

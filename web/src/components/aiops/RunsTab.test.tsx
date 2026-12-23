@@ -70,6 +70,7 @@ describe('AIOps › Runs', () => {
   afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+    setRouteForTests('#/')
   })
 
   it('lists the runs with what started them, their result and cost', async () => {
@@ -184,6 +185,7 @@ describe('AIOps › Runs', () => {
         { id: '', title: 'Restart everything', error: 'names no case it resolves' },
       ],
     })
+    setRouteForTests('#/aiops/jobs/runs/run-12')
     render(<RunsTab route={route('run-12')} />)
     const detail = await screen.findByTestId('run-detail')
     const [filed, refused] = within(detail).getAllByTestId('run-proposal')
@@ -191,8 +193,9 @@ describe('AIOps › Runs', () => {
     expect(within(filed!).getByRole('link', { name: 'card-3 in the Inbox' }).getAttribute('href')).toBe('#/aiops/inbox/proposal/card-3')
     const links = within(filed!).getAllByTestId('run-proposal-resolves-link')
     expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['C-31', '#/aiops/inbox/case/31'],
-      ['KI-2', '#/aiops/mycroft/known/KI-2'],
+      // A case over Jobs, which stays (MX-57).
+      ['C-31', '#/aiops/jobs/runs/run-12?peek=case%3A31'],
+      ['KI-2', '#/aiops/library/known/KI-2'],
     ])
     expect(refused!.getAttribute('data-filed')).toBe('false')
     expect(within(refused!).getByTestId('run-proposal-error').textContent).toContain('not filed: names no case it resolves')
@@ -200,6 +203,7 @@ describe('AIOps › Runs', () => {
   })
 
   it('opens a run with its report, what its findings did, proposals and cost; no finding actions (wave 6)', async () => {
+    setRouteForTests('#/aiops/jobs/runs/run-12')
     render(<RunsTab route={route('run-12')} />)
     const detail = await screen.findByTestId('run-detail')
     expect(within(detail).getByTestId('run-report').textContent).toContain('runs out of memory')
@@ -207,10 +211,10 @@ describe('AIOps › Runs', () => {
     expect(within(detail).getByText(/trigger set by sam@example.com/)).toBeTruthy()
     expect(within(detail).getByTestId('run-cost').textContent).toBe('$0.31')
     expect(within(detail).getByTestId('run-proposals').textContent).toContain('Raise the memory limit of web')
-    expect(within(detail).getByTestId('run-ref').getAttribute('href')).toBe('#/c/prod/alerts')
+    expect(within(detail).getByTestId('run-ref').getAttribute('href')).toBe('#/observability/alerts?cluster=prod')
     expect(within(detail).getByTestId('run-routed-opened').textContent).toBe('1 new case')
     expect(within(detail).getByTestId('finding-run-12.1-routing').textContent).toContain('New case')
-    expect(within(detail).getByTestId('finding-run-12.1-routing-case').getAttribute('href')).toBe('#/aiops/inbox/case/31')
+    expect(within(detail).getByTestId('finding-run-12.1-routing-case').getAttribute('href')).toBe('#/aiops/jobs/runs/run-12?peek=case%3A31')
     expect(within(detail).getByText('pod.oom-killed')).toBeTruthy()
     // A finding is not decided on its own: no priority, New Case, Ignore or Reopen.
     expect(within(detail).queryByTestId('finding-run-12.1-priority')).toBeNull()
@@ -235,6 +239,7 @@ describe('AIOps › Runs', () => {
         { ...f, id: 'run-12.5', routing: 'invalid', case: undefined, invalidReason: 'the check "made.up" is not in the list' },
       ],
     })
+    setRouteForTests('#/aiops/jobs/runs/run-12')
     render(<RunsTab route={route('run-12')} />)
     const detail = await screen.findByTestId('run-detail')
     // A cause the agent could not confirm says so; a confirmed one, or a finding of before the field, says nothing (PM-J1d).
@@ -243,7 +248,7 @@ describe('AIOps › Runs', () => {
     expect(within(detail).getByTestId('run-routed').textContent).toContain('1 case reopened: the fix did not hold')
     expect(within(detail).getByTestId('run-routed-capped').textContent).toBe('3 over the cap of new cases')
     expect(within(detail).getByTestId('run-routed-verified').textContent).toBe('2 fixes verified')
-    expect([...within(detail).getByTestId('run-verified').querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/aiops/inbox/case/4', '#/aiops/inbox/case/5'])
+    expect([...within(detail).getByTestId('run-verified').querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/aiops/jobs/runs/run-12?peek=case%3A4', '#/aiops/jobs/runs/run-12?peek=case%3A5'])
     // Validation rules, by id, with what each means (build 14).
     expect(within(detail).getByTestId('run-new-checks').textContent).toBe('Validation rules new on this cluster: pod.oom-killed')
     expect(within(detail).getByTestId('run-new-checks').querySelector('span[title]')!.getAttribute('title')).toBe('a container was killed for memory')
@@ -254,9 +259,9 @@ describe('AIOps › Runs', () => {
         .getAllByTestId('run-finding')
         .map((el) => el.getAttribute('data-routing')),
     ).toEqual(['reopened', 'seen', 'known', 'excepted', 'invalid'])
-    expect(within(detail).getByTestId('finding-run-12.1-routing-case').getAttribute('href')).toBe('#/aiops/inbox/case/12')
-    expect(within(detail).getByTestId('finding-run-12.2-routing-known').getAttribute('href')).toBe('#/aiops/mycroft/known/KI-3')
-    expect(within(detail).getByTestId('finding-run-12.3-routing-exception').getAttribute('href')).toBe('#/aiops/mycroft/exceptions/EX-2')
+    expect(within(detail).getByTestId('finding-run-12.1-routing-case').getAttribute('href')).toBe('#/aiops/jobs/runs/run-12?peek=case%3A12')
+    expect(within(detail).getByTestId('finding-run-12.2-routing-known').getAttribute('href')).toBe('#/aiops/library/known/KI-3')
+    expect(within(detail).getByTestId('finding-run-12.3-routing-exception').getAttribute('href')).toBe('#/aiops/library/exceptions/EX-2')
     expect(within(detail).getByTestId('finding-run-12.4-new-check').textContent).toBe('new validation rule')
     expect(within(detail).getByTestId('finding-run-12.5-invalid').textContent).toContain('is not in the list')
   })

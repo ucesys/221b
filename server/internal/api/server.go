@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -42,6 +43,7 @@ import (
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/credentials"
 	"github.com/ucesys/221b/server/internal/db"
+	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/fixes"
 	"github.com/ucesys/221b/server/internal/fleets"
 	"github.com/ucesys/221b/server/internal/imagecheck"
@@ -53,13 +55,16 @@ import (
 	"github.com/ucesys/221b/server/internal/lessons"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/mail"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/nodes"
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/options"
+	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/settings"
 	"github.com/ucesys/221b/server/internal/sherlock"
+	"github.com/ucesys/221b/server/internal/signatures"
 	"github.com/ucesys/221b/server/internal/twoperson"
 	"github.com/ucesys/221b/server/internal/views"
 	"github.com/ucesys/221b/server/internal/watson"
@@ -98,6 +103,10 @@ type Cluster interface {
 	// CreateNamespace makes a namespace, as the person (Phase 10), or asks
 	// what Kubernetes would say (dry).
 	CreateNamespace(ctx context.Context, p kube.Person, name string, labels map[string]string, dry bool) error
+	// ApplyMetricsRole makes the Role and RoleBinding a metrics source
+	// needs, as the person (Phase 14, MX-02), or asks what Kubernetes
+	// would say (dry).
+	ApplyMetricsRole(ctx context.Context, p kube.Person, role *rbacv1.Role, binding *rbacv1.RoleBinding, dry bool) error
 }
 
 // Settings reads and changes the shared settings; *settings.Service
@@ -165,9 +174,24 @@ type Options struct {
 	// resolves every connection, the local one included.
 	Store    Store
 	Clusters Clusters
-	Auth     Auth
+	// AlertHistory is the history of alerts (MX-35), which the alerts'
+	// API answers from As of a moment; nil keeps none, and such a
+	// question is refused. AlertHistoryDays says how many days it keeps.
+	AlertHistory     AlertHistory
+	AlertHistoryDays func(ctx context.Context) (int, error)
+	Auth             Auth
 	// Audit records the settings changes; nil records nothing.
 	Audit *audit.Log
+	// Anomalies are the early warnings Lestrade raised (Phase 14 M2,
+	// anomalies.go); nil keeps none.
+	Anomalies Anomalies
+	// Timeline is Observability › Timeline (Phase 14 M3, timeline.go);
+	// nil serves none.
+	Timeline *TimelineOptions
+	// Observations are what Phase 14 M3 explains with: the anomalies and
+	// trends, the profiles, the statistics, the timeline (anomalies.go,
+	// metrictools.go).
+	Observations Observations
 	// SSH is the SSH tools' authority and pairings (Phase 11); nil leaves
 	// the tools off.
 	SSH SSHInfo
@@ -267,6 +291,10 @@ type Options struct {
 	// values and notes are hidden from Sherlock and the agents
 	// (sherlocktools.HideHelmOption), read for each request; nil hides them.
 	HideHelmSettings func(ctx context.Context) bool
+	// HideAppMetrics says whether the metric tools read only the
+	// catalogue's metrics (sherlocktools.HideAppMetricsOption, MX-08),
+	// read for each call; nil reads them all, as the option's default.
+	HideAppMetrics func(ctx context.Context) bool
 	// SecretsReveal lets an Admin or SuperAdmin see a Secret's values, one
 	// key at a time and audited (Phase 10, secrets.reveal); off, values
 	// are only ever written.
@@ -344,6 +372,29 @@ type Options struct {
 	// /api/v1/settings/email; nil leaves it out.
 	Mail *mail.Service
 	// --- end of Watson cards.
+	// --- Observability (Phase 14) ---
+	// Metrics are the clusters' metrics sources and the clients that ask
+	// them (MX-01, MX-03), served under /api/v1/admin/metrics/; nil leaves
+	// them out.
+	Metrics *metrics.Service
+	// MetricsScoper narrows a metrics query to what the request's person
+	// may see in a cluster (MX-06, promscope); nil: no query is sent, for
+	// the client sends none that has not passed one.
+	MetricsScoper func(r *http.Request, cluster string) (metrics.Scoper, error)
+	// EarlyWarnings keeps the namespaces watched and reads which
+	// signatures name which channels, for Administration › Observability ›
+	// Early warnings (Phase 14 M2, MX-36); nil keeps none.
+	EarlyWarnings earlywarnings.Repo
+	// Profiles are what Lestrade watches on each cluster: the profiles
+	// and the nightly passes (Phase 14 M3, MX-11, MX-36); nil keeps none.
+	Profiles profiles.Reader
+	// ProfileLimits reads the limits of the profiles' nightly pass
+	// (profiles.OptionGroup; MX-43); nil is the built-in ones.
+	ProfileLimits func(ctx context.Context) (profiles.Limits, error)
+	// Signatures are the early-warning rules (Phase 14 M2, MX-17 to
+	// MX-20), served under /api/v1/observability/signatures; nil leaves
+	// them out.
+	Signatures *signatures.Service
 }
 
 // Impersonation says how a person's name and groups are given to the API
@@ -434,6 +485,8 @@ type Server struct {
 	backups *backup.Registry
 	// setup is Getting started's (Phase 12).
 	setup setupState
+	// monitoring is Install monitoring's (Phase 14): its cards.
+	monitoring monitoringState
 	// star is the star banner's (CU-21).
 	star starState
 }
@@ -497,6 +550,12 @@ func New(o Options) *Server {
 	s.data("nodes/{name}", "node", s.node)
 	s.data("nodes/{name}/kubelet", "node-kubelet", s.nodeKubelet)
 	s.data("events", "events", s.events)
+	// The alerts of a cluster, now or As of a moment, and of every cluster
+	// the person may see (MX-35).
+	s.data("alerts", "alerts", s.getAlerts)
+	s.handle("GET /api/v1/observability/alerts", "alerts-all", s.getAllAlerts)
+	s.anomaliesRoutes() // Observability › Anomalies (Phase 14 M2)
+	s.timelineRoutes()  // Observability › Timeline (Phase 14 M3)
 	if o.Cluster != nil || o.Clusters != nil {
 		s.data("pods/{namespace}/{name}", "pod", s.pod)
 		s.data("pods/{namespace}/{name}/log", "pod-log", s.podLog)
@@ -556,6 +615,8 @@ func New(o Options) *Server {
 			s.handle("POST "+base+"sherlock/new", "sherlock-new", s.postSherlockNew)
 			s.handle("POST "+base+"sherlock/ui/{id}", "sherlock-ui", s.postSherlockUI)
 		}
+		// The charts of Sherlock's answers, read as the reader (Phase 14).
+		s.sherlockChartRoutes()
 		s.handle("GET /api/v1/sherlock/config", "sherlock-config", s.getSherlockConfig)
 		s.handle("GET /api/v1/sherlock/prompt", "sherlock-prompt", s.getSherlockPrompt)
 		s.handle("POST /api/v1/sherlock/test", "sherlock-test", s.postSherlockTest)
@@ -629,7 +690,7 @@ func New(o Options) *Server {
 	if o.Fixes != nil {
 		s.fixesRoutes()
 	}
-	// --- One search across Mycroft (Phase 12.1, KN-35) ---
+	// --- One search across the Library (Phase 12.1, KN-35) ---
 	if o.Knowledge != nil || o.Issues != nil || o.Lessons != nil || o.Fixes != nil {
 		s.mycroftSearchRoutes()
 	}
@@ -640,11 +701,26 @@ func New(o Options) *Server {
 	// --- Case work (Phase 12) ---
 	if o.Casework != nil {
 		s.caseworkRoutes()
+		s.caseEvidenceRoutes() // a case's evidence snapshot (Phase 14 M3, MX-28)
 	}
 	if o.Mail != nil {
 		s.mailRoutes()
 	}
 	// --- end of Watson cards.
+	// --- Observability (Phase 14): the metrics sources.
+	if o.Metrics != nil {
+		s.metricSourcesRoutes()
+		// The drawers' Metrics tabs (MX-09).
+		s.metricChartsRoutes()
+		s.monitoringRoutes()
+		if o.Credentials != nil {
+			o.Credentials.Register(s.metricCredentialUses)
+		}
+	}
+	s.earlyWarningsRoutes() // Administration › Observability › Early warnings (M2, MX-36)
+	if o.Signatures != nil {
+		s.signaturesRoutes()
+	}
 	// --- Getting started (Phase 12): the checklist, and Sherlock's setup
 	// skill reading it.
 	s.setupRoutes()

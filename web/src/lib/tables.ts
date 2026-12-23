@@ -153,6 +153,20 @@ export function setHighlight(table: string, row: object): void {
   for (const fn of highlightListeners) fn()
 }
 
+/**
+ * Where the highlighted row is in a table's rows, or -1. The row is the
+ * object the table showed when Sherlock marked it; a live table's rows are
+ * new objects whenever the cluster's list changes, so it is found again
+ * by the table's own key, and stays marked for its few seconds.
+ */
+export function highlightIndex<R>(rows: readonly R[], hl: Highlight | null, table: string | undefined, key?: (r: R) => string): number {
+  if (!hl || !table || hl.table !== table) return -1
+  const i = rows.indexOf(hl.row as R)
+  if (i >= 0 || !key) return i
+  const k = key(hl.row as R)
+  return rows.findIndex((r) => key(r) === k)
+}
+
 export function currentHighlight(): Highlight | null {
   return highlight
 }

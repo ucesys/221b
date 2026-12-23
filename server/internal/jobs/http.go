@@ -107,11 +107,28 @@ func failErr(w http.ResponseWriter, err error) {
 
 // mayEdit says whether the caller may change jobs.
 func (h *handler) mayEdit(ctx context.Context, c Caller) bool {
+	return h.s.MayEdit(ctx, c)
+}
+
+// MayEdit says whether the caller may change jobs: a SuperAdmin, or a role
+// Administration › AI › Jobs names.
+func (s *Service) MayEdit(ctx context.Context, c Caller) bool {
 	if c.Admin {
 		return true
 	}
-	set, err := h.s.Settings(ctx)
+	set, err := s.Settings(ctx)
 	return err == nil && set.MayEdit(false, c.Roles)
+}
+
+// mayRead says whether the caller sees AIOps › Jobs: who reads across
+// every namespace, who may change jobs, and who may approve proposed
+// changes.
+func mayRead(c Caller, mayEdit bool) bool { return c.Read || mayEdit || c.Approve }
+
+// MayRead says whether the caller sees AIOps › Jobs, its runs and what they
+// spend, as the API lets them (the home page asks it, MX-59).
+func (s *Service) MayRead(ctx context.Context, c Caller) bool {
+	return mayRead(c, s.MayEdit(ctx, c))
 }
 
 func (h *handler) wrap(f func(w http.ResponseWriter, r *http.Request, c Caller), change bool) http.HandlerFunc {
@@ -128,7 +145,7 @@ func (h *handler) wrap(f func(w http.ResponseWriter, r *http.Request, c Caller),
 		case change && !may:
 			fail(w, http.StatusForbidden, "Only a SuperAdmin, or a role Administration › AI › Jobs names, may change jobs.")
 			return
-		case !c.Read && !may && !c.Approve:
+		case !mayRead(c, may):
 			fail(w, http.StatusForbidden, "Jobs, runs and findings are for those who may see AIOps › Jobs.")
 			return
 		}
@@ -164,6 +181,11 @@ type KindView struct {
 	// AddMore that another job of it may be added (JR-07).
 	Task    bool `json:"task,omitempty"`
 	AddMore bool `json:"addMore,omitempty"`
+	// Badge is said beside its name: "no AI" for Lestrade (Kind.Badge).
+	Badge string `json:"badge,omitempty"`
+	// Lanes are the lanes its job may run (Kind.Lanes); none for a kind
+	// with none.
+	Lanes []string `json:"lanes,omitempty"`
 }
 
 // listView is AIOps › Jobs.
@@ -189,7 +211,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, c Caller) {
 		v.Jobs = []View{}
 	}
 	for _, k := range h.s.o.Kinds.Kinds() {
-		v.Kinds = append(v.Kinds, KindView{ID: k.ID, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, External: k.External != nil, Task: k.Task != "", AddMore: k.AddMore()})
+		v.Kinds = append(v.Kinds, KindView{ID: k.ID, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, External: k.External != nil, Task: k.Task != "", AddMore: k.AddMore(), Badge: k.Badge, Lanes: k.Lanes})
 	}
 	writeJSON(w, http.StatusOK, v)
 }

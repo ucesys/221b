@@ -22,6 +22,10 @@ describe('the words for processing capacity (owner-42)', () => {
         .forEach((line, i) => {
           // VCPU_LEGEND says what 1 vCPU is, so it names them.
           if (line.includes('export const VCPU_LEGEND')) return
+          // A count of a process's threads is no processing capacity: the
+          // least move of the leak test on it (MX-62, MX-63), as the
+          // server's own words test allows in detect_options.go.
+          if (line.includes("id: 'observability.detect_min_threads'")) return
           if (/\b(CPUs?|[Tt]hreads?|[Cc]ores)\b/.test(line)) found.push(`${path}:${i + 1}: ${line.trim()}`)
         })
     }

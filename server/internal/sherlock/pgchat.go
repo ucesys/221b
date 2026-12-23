@@ -20,8 +20,8 @@ import (
 // after the prefix. A message is a row of chat_messages. What is asked of
 // a message is a column: its number, role, text, note, status, error, who
 // asked, the agent, the model, the times, the cost and the token counts.
-// Its parts (the steps, references, view changes, things shown and
-// hand-overs) are one JSON value, as the owner decided on November 19,
+// Its parts (the steps, references, view changes, things shown,
+// hand-overs and charts) are one JSON value, as the owner decided on November 19,
 // 2026: a chat is read and written whole, never asked for by its parts,
 // and the parts change shape as Sherlock gains features. The packages
 // that keep such a chat (cards, casework) read and write it through here,
@@ -41,6 +41,10 @@ type msgParts struct {
 	View  []ViewChange `json:"view,omitempty"`
 	Show  []ViewShow   `json:"show,omitempty"`
 	Hands []*Hand      `json:"hands,omitempty"`
+	// The charts of its metric queries, each with the query as it ran
+	// (Phase 14), and how many more were not drawn.
+	Charts     []ChartRef `json:"charts,omitempty"`
+	ChartsLeft int        `json:"chartsLeft,omitempty"`
 }
 
 // A time as a column takes it: UTC, to the microsecond, which is what
@@ -61,8 +65,8 @@ func chatTimeOrNone(t *time.Time) *time.Time {
 // names them after the chat and the position.
 func msgRow(m Msg) []any {
 	var parts []byte
-	if len(m.Steps)+len(m.Refs)+len(m.View)+len(m.Show)+len(m.Hands) > 0 {
-		parts, _ = json.Marshal(msgParts{Steps: m.Steps, Refs: m.Refs, View: m.View, Show: m.Show, Hands: m.Hands})
+	if len(m.Steps)+len(m.Refs)+len(m.View)+len(m.Show)+len(m.Hands)+len(m.Charts)+m.ChartsLeft > 0 {
+		parts, _ = json.Marshal(msgParts{Steps: m.Steps, Refs: m.Refs, View: m.View, Show: m.Show, Hands: m.Hands, Charts: m.Charts, ChartsLeft: m.ChartsLeft})
 	}
 	var in *int
 	var u Usage
@@ -186,7 +190,7 @@ func readChats(ctx context.Context, q db.Querier, name, rest string, args ...any
 			if err := json.Unmarshal(parts, &p); err != nil {
 				return err
 			}
-			x.Steps, x.Refs, x.View, x.Show, x.Hands = p.Steps, p.Refs, p.View, p.Show, p.Hands
+			x.Steps, x.Refs, x.View, x.Show, x.Hands, x.Charts, x.ChartsLeft = p.Steps, p.Refs, p.View, p.Show, p.Hands, p.Charts, p.ChartsLeft
 		}
 		c := out[of]
 		c.Messages = append(c.Messages, x)

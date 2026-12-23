@@ -1,0 +1,47 @@
+{{- /*
+Metrics (Phase 14, MX-02): the one permission the console needs to read the
+Prometheus of its own cluster through the API server's service proxy. get
+on services/proxy, for the Service metrics.source names and no other, in
+that Service's namespace. Granted for every Service it would let the
+console reach anything in the cluster; a ClusterRole is never used for it.
+The resource name is the Service and its port exactly as the console
+writes them in the request's path (/api/v1/namespaces/<namespace>/services/
+<service>:<port>/proxy/...): the API server checks the name as written,
+not the Service it resolves to. get allows GET only; a POST through the
+proxy needs create, which is not granted. metrics.enabled off grants
+nothing, whatever the source says.
+*/ -}}
+{{- if ne (include "b221.shared" .) "only" }}
+{{- $src := include "b221.metricsSource" . | fromJson }}
+{{- if and .Values.rbac.create (include "b221.metricsOn" .) $src.service }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "b221.fullname" . }}-metrics
+  namespace: {{ $src.namespace | quote }}
+  labels:
+    {{- include "b221.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames: [{{ printf "%s:%s" $src.service $src.port | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "b221.fullname" . }}-metrics
+  namespace: {{ $src.namespace | quote }}
+  labels:
+    {{- include "b221.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "b221.fullname" . }}-metrics
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "b221.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace | quote }}
+{{- end }}
+{{- end }}

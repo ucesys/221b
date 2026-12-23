@@ -400,7 +400,30 @@ func (s *Service) RecordTest(ctx context.Context, id, model string, err error) e
 // ---------- agents ----------
 
 func (s *Service) settingsOf(snap snapshot, id string) AgentSettings {
-	return snap.agents.Agents[id]
+	if set, chosen := snap.agents.Agents[id]; chosen {
+		return set
+	}
+	return s.builtInSettings(snap, id)
+}
+
+// builtInSettings are an agent's settings in a new installation, until a
+// SuperAdmin saves some (after M3): an agent the catalog gives a tier
+// answers on that tier's model of its provider where the provider's
+// models have tiers (AI-45, AI-57), at its effort; every other agent on
+// its provider's default model at the model's own effort. Once saved, the
+// settings are what was saved, as the page showed them.
+func (s *Service) builtInSettings(snap snapshot, id string) AgentSettings {
+	info, ok := InfoOf(id)
+	if !ok || info.Tier == "" && info.Effort == "" {
+		return AgentSettings{}
+	}
+	set := AgentSettings{Effort: info.Effort}
+	if p, ok := s.provider(snap, ""); ok && info.Tier != "" {
+		if l := ladderOf(p); !l.Empty() {
+			set.Model = l.Of(info.Tier)
+		}
+	}
+	return set
 }
 
 // on says whether an agent is on, and works on a cluster ("" is any).
@@ -450,9 +473,14 @@ func autoPrice(model string, p Provider) sherlock.Model {
 // roster are the agents another may hand work to on a cluster: those on
 // and working there, but itself and Sherlock, which routes.
 func (s *Service) roster(snap snapshot, self, cluster string) []sherlock.RosterEntry {
+	// An agent that answers its job alone (Wiggins) hands nothing on, and
+	// is handed nothing.
+	if me, ok := InfoOf(self); ok && me.Alone {
+		return nil
+	}
 	var out []sherlock.RosterEntry
 	for _, info := range Catalog {
-		if info.ID == self || info.ID == Sherlock || !s.on(snap, info, cluster) {
+		if info.ID == self || info.ID == Sherlock || info.Alone || !s.on(snap, info, cluster) {
 			continue
 		}
 		p, ok := s.provider(snap, s.settingsOf(snap, info.ID).Provider)
@@ -496,6 +524,38 @@ func (s *Service) Agent(id string, q sherlock.Question) (sherlock.Agent, error) 
 		over = &draftText{house: house, notes: notes}
 	}
 	return s.resolve(snap, id, q.Key.Cluster, names, over, setup, id == Sherlock && q.Cases)
+}
+
+// AgentOn is an agent resolved for one question on another provider and
+// model than its own (after M3: the Anomaly triage job's second opinion,
+// asked in a pilot): its instructions, effort, caps and spend are its
+// own; its provider, model and price are those named. The model must be
+// one the provider offers its agents; the provider must answer.
+func (s *Service) AgentOn(id string, q sherlock.Question, provider, model string) (sherlock.Agent, error) {
+	snap := s.read(context.Background())
+	info, ok := InfoOf(id)
+	if !ok {
+		return sherlock.Agent{}, kindError{fmt.Sprintf("there is no agent %q", id), ErrNotFound}
+	}
+	p, ok := s.provider(snap, provider)
+	if !ok {
+		return sherlock.Agent{}, kindError{fmt.Sprintf("the provider %q is gone", provider), ErrUnusable}
+	}
+	if model == "" || model == auto.Auto {
+		model = modelOf(AgentSettings{}, p)
+	}
+	if !offers(p, model) {
+		return sherlock.Agent{}, kindError{fmt.Sprintf("%s does not offer %s to the agents", p.Name, model), ErrUnusable}
+	}
+	set := s.settingsOf(snap, id)
+	set.Provider, set.Model, set.FloorModel, set.ContextWindow = p.ID, model, "", 0
+	if set.Effort == auto.Auto {
+		set.Effort = info.Effort
+	}
+	other := snap
+	other.agents.Agents = cloneAgents(snap.agents.Agents)
+	other.agents.Agents[id] = set
+	return s.resolve(other, id, q.Key.Cluster, nil, nil, nil, false)
 }
 
 // draftText is instructions to resolve an agent with instead of those in
@@ -982,6 +1042,17 @@ type Overview struct {
 	// ClassifierOff why it is not used when one is chosen (AI-45).
 	Classifier    string `json:"classifier"`
 	ClassifierOff string `json:"classifierOff,omitempty"`
+}
+
+// Spend is what the agents spent this day and month, every agent's on every
+// provider together, as the ledger says now; false where there is no
+// engine to keep one. The home page reads it alone, not the whole overview
+// (MX-59).
+func (s *Service) Spend(ctx context.Context) (sherlock.Spend, bool) {
+	if s.engine == nil {
+		return sherlock.Spend{}, false
+	}
+	return s.engine.Ledger().Now(ctx), true
 }
 
 // View is the overview.
@@ -1532,4 +1603,41 @@ func (s *Service) testing(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.runs[id] != nil
+}
+
+// ModelChoice is a provider and the models it offers its agents, as a
+// job's second opinion may name them (after M3).
+type ModelChoice struct {
+	Provider     string   `json:"provider"`
+	ProviderName string   `json:"providerName"`
+	Models       []string `json:"models"`
+}
+
+// ModelChoices are the providers that can answer now, each with the models
+// it offers its agents: those chosen, or with none chosen its default
+// model, and on a provider of kind Anthropic Claude Haiku, Sonnet and Opus
+// 5.5 too.
+func (s *Service) ModelChoices(ctx context.Context) []ModelChoice {
+	snap := s.read(ctx)
+	list := snap.providers.List
+	if !snap.providers.DefaultRemoved {
+		list = append([]Provider{s.defaultProvider(snap)}, list...)
+	}
+	var out []ModelChoice
+	for _, p := range list {
+		if s.usable(p) != "" {
+			continue
+		}
+		c := ModelChoice{Provider: p.ID, ProviderName: p.Name}
+		offered, _ := offerOf(p)
+		def := modelOf(AgentSettings{}, p)
+		if !slices.ContainsFunc(offered, func(o auto.Offered) bool { return o.Model == def }) {
+			c.Models = append(c.Models, def)
+		}
+		for _, o := range offered {
+			c.Models = append(c.Models, o.Model)
+		}
+		out = append(out, c)
+	}
+	return out
 }

@@ -34,7 +34,7 @@
     padding-right: 5px;
   }
 }
-/* A column inside a column fills it: the Mycroft tab is one column
+/* A column inside a column fills it: the Library tab is one column
    (CF-55) and its sub-tabs' pages are columns too. */
 .cs-col .cs-col {
   width: 100%;

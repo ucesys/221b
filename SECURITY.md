@@ -28,9 +28,18 @@ Fixes go into a new patch release of the latest minor version. The previous mino
 
 | Version | Supported |
 |---|---|
-| The latest minor (0.12.x) | Yes |
-| The previous minor (0.11.x) | High and critical fixes, for three months after 0.12.0 (2026-11-11) |
+| The latest minor (0.15.x) | Yes |
+| The previous minor (0.14.x) | High and critical fixes, for three months after 0.15.0 (2026-12-22) |
 | Older | No |
+
+## The scan's exceptions
+
+Every image is scanned, and a high or critical finding fails the build, with a fix or without. The bundled database's image has a short list of findings allowed, each one finding in one package, until its fix is in: `hack/grype-db.yaml`, with why each is there. The console's image has none.
+
+| Since | Finding | Where | Why it is allowed | It goes when |
+|---|---|---|---|---|
+| 0.15.0 (2026-12-22) | GO-2026-7051 (CVE-2026-97044), high: IDNA conversion of a very long invalid hostname uses a lot of CPU | `golang.org/x/net` v0.62.0 in WAL-G v3.0.10 (`/usr/local/bin/wal-g`) | No WAL-G release has the fix (v0.64.0). WAL-G converts only the hostnames of its own settings. | A WAL-G release built with x/net v0.64.0 or later |
+| 0.15.0 (2026-12-22) | CVE-2026-146837, high: glibc's `catopen` loads a message catalog from a path in `LANG` | glibc 2.44 | Wolfi has no fixed package yet. The chart sets the pod's environment, so only someone who can change the pod spec could set `LANG`. | `make postgres-lock` after Wolfi ships the fix |
 
 ## Especially interesting
 

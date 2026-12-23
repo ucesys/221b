@@ -1,13 +1,15 @@
 // A link to the object a finding, case or proposed change is about, with
 // how long it has been running (Phase 12, IB-06, ADR-111): a Kubernetes
-// object opens its page in the Kubernetes area on its cluster, a host its
-// row in Automation › Nodes. The object is read live through the endpoints
+// object opens over the page you are on, read in its cluster (MX-58); a
+// namespace, a cluster-wide role and a host open the page that lists them,
+// a host its row in Automation › Nodes. The object is read live through the endpoints
 // its own drawer reads, kept for a short while for every link that names
 // it, and shows "gone" once it no longer exists.
 import { useEffect, useSyncExternalStore } from 'react'
 import { jsonHeaders, unauthorized } from '../../api/auth'
 import { fmtMinutes, minutesSince } from '../../lib/format'
 import { kindNameOf } from '../../lib/kinds'
+import { clusterObjectLink, kindPeek, type PeekAttrs } from '../../lib/peek'
 import { apiPath, clusterHref, type Tab } from '../../lib/router'
 
 /** An object as findings and cards name it: "namespace/kind/name" or "kind/name". */
@@ -106,6 +108,14 @@ export function objectHref(cluster: string, o: ObjectRef): string | null {
       return clusterHref(cluster, 'storage', [], { peek: `claim:${o.namespace}/${o.name}` })
   }
   return o.namespace ? at('namespaces', [o.namespace], `${o.kind}/${o.name}`) : null
+}
+
+/** The attributes of the object's link: over the page where it has a pane of its own (MX-58), else its page in its cluster. */
+export function objectLinkOf(cluster: string, o: ObjectRef): PeekAttrs | null {
+  const p = o.known && o.kind !== 'host' ? kindPeek(o.kind, o.namespace, o.name) : null
+  if (p) return clusterObjectLink(cluster, p)
+  const href = objectHref(cluster, o)
+  return href ? { href } : null
 }
 
 /** Where the object is read: the endpoint its drawer reads. Null for a host, which has no age here. */
@@ -243,14 +253,14 @@ export function ageText(kind: string, since: string, now: number): string {
  */
 export function ObjectLink({ cluster, resource, label }: { cluster: string; resource: string; label?: string }) {
   const o = parseResource(resource)
-  const href = o && cluster ? objectHref(cluster, o) : null
+  const link = o && cluster ? objectLinkOf(cluster, o) : null
   const api = o && cluster ? objectApi(cluster, o) : null
   const { value, now } = useObjectState(api)
   const text = label ?? resource
   return (
     <span className="cs-obj" data-testid="object-link" data-state={api ? value.state : 'text'}>
-      {href ? (
-        <a className="rk-link rk-mono" href={href} title={`Open ${o!.kind === 'host' ? 'the host' : o!.kind} ${o!.name} on ${cluster}`}>
+      {link ? (
+        <a className="rk-link rk-mono" {...link} title={`Open ${o!.kind === 'host' ? 'the host' : o!.kind} ${o!.name} on ${cluster}`}>
           {text}
         </a>
       ) : (

@@ -4,6 +4,7 @@
 
 import { unauthorized } from './auth'
 import type { CertPin, PresentedCert } from './certificates'
+import { serverTimes } from '../lib/format'
 
 export type CredentialKind = 'token' | 'userpass' | 'accesskey' | 'ssh' | 'githubapp' | 'clientcert' | 'oauth2' | 'none'
 export type SendMethod = 'bearer' | 'basic' | 'header' | 'query' | 'cookie'
@@ -132,7 +133,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   if (unauthorized(res)) throw new Error('Your session has ended; sign in again.')
   if (res.status === 204) return undefined as T
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!res.ok) throw new Error(data?.error || `The console answered ${res.status}.`)
+  if (!res.ok) throw new Error(serverTimes(data?.error) || `The console answered ${res.status}.`)
   return data as T
 }
 

@@ -1,4 +1,4 @@
-// AIOps › Mycroft › Exceptions (Phase 12, FX-06, MY-01; wave 6). An
+// AIOps › Library › Exceptions (Phase 12, FX-06, MY-01; wave 6). An
 // exception is an agent-found case someone closed as intended or
 // acceptable, with why and until when; while it is active the
 // agents stop reporting the same check on the same object, it counts the
@@ -27,7 +27,8 @@ import { useSorted, type SortCol } from '../../lib/useSorted'
 import { SortTh } from '../automation/SortTh'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { Drawer } from '../Drawer'
-import { caseHref, runHref } from './jobsRoute'
+import { caseLink } from '../../lib/peek'
+import { runHref } from './jobsRoute'
 import { NewExceptionDrawer } from './NewException'
 import { ObjectLink } from './ObjectLink'
 import { EmptyRow, MycroftPage, MycroftTable } from './MycroftPage'
@@ -124,7 +125,7 @@ export function exceptionsShown(list: AcceptedException[], show: Show, open = ''
 }
 
 /** Where a closed drawer goes back to. */
-const LIST = '#/aiops/mycroft/exceptions'
+const LIST = '#/aiops/library/exceptions'
 
 const time = (at?: string) => (at ? Date.parse(at) || null : null)
 /** When it last changed: older records have no updated, so when it was removed or made. */
@@ -477,7 +478,7 @@ function ExceptionDrawer({ e, may, now, onRemove, onReactivate, onClose }: { e: 
         {(e.case || (e.finding && e.run)) && (
           <Line label="From">
             {e.case ? (
-              <a className="rk-link" href={caseHref(e.case)} data-testid="exception-case">
+              <a className="rk-link" {...caseLink(e.case)} data-testid="exception-case">
                 case {e.case}
               </a>
             ) : null}

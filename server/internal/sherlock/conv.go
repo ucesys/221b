@@ -33,6 +33,9 @@ type ToolResult struct {
 	// Refs are the objects the result shows, which the answer may cite.
 	Refs  []Ref
 	Error bool
+	// Chart is the chart of a metric query over a window, which the answer
+	// draws under its text (Phase 14): never its samples.
+	Chart *ChartRef
 }
 
 // Step is one tool call, as shown under an answer.
@@ -75,6 +78,11 @@ type Msg struct {
 	// (Phase 12); Hands are the parts it handed to other agents.
 	Agent string  `json:"agent,omitempty"`
 	Hands []*Hand `json:"hands,omitempty"`
+	// Charts are the charts of its metric queries, the first MaxCharts,
+	// drawn under it as each reader may see them; ChartsLeft counts the
+	// queries after those, which are not drawn (Phase 14).
+	Charts     []ChartRef `json:"charts,omitempty"`
+	ChartsLeft int        `json:"chartsLeft,omitempty"`
 	// --- Effort and Auto (phase-13.1-ai, AI-48) ---
 	// Effort is the effort the answer ran at, "" for its model's default.
 	// Under Auto, PickBy says how it and the model were picked (classifier
@@ -161,6 +169,7 @@ func (c *Conversation) viewLocked() View {
 		cp.View = append([]ViewChange(nil), m.View...)
 		cp.Show = append([]ViewShow(nil), m.Show...)
 		cp.Hands = copyHands(m.Hands)
+		cp.Charts = viewCharts(m.Charts)
 		out[i] = &cp
 	}
 	return View{ID: c.ID, Messages: out, Busy: c.busy, Rev: c.rev}
@@ -368,7 +377,9 @@ func (s *Service) Ledger() *Ledger { return s.opts.Ledger }
 func (s *Service) Conversation(k Key) *Conversation {
 	s.mu.Lock()
 	if c := s.convs[k]; c != nil {
+		c.mu.Lock()
 		c.lastUsed = s.opts.Now()
+		c.mu.Unlock()
 		s.mu.Unlock()
 		return c
 	}
@@ -385,7 +396,9 @@ func (s *Service) Conversation(k Key) *Conversation {
 	} else {
 		s.convs[k] = c
 	}
+	c.mu.Lock()
 	c.lastUsed = s.opts.Now()
+	c.mu.Unlock()
 	return c
 }
 
@@ -455,6 +468,11 @@ type Question struct {
 	WindowSession string
 	// View is that window's view state when asked (P6U-03).
 	View string
+	// Zone is the time zone the person reads times in, by its name
+	// ("Europe/Paris"), as their browser picks it (MX-77): the prompt's
+	// time says it, so the answer gives times there. Empty, or a name
+	// the console does not know, says none.
+	Zone string
 	// ViewChanges offers the UI actions that change the view (P6U-14).
 	ViewChanges bool
 	// Commands is the sentence of the built-in instructions that says what
@@ -474,7 +492,7 @@ type Question struct {
 	Context string
 	// Exceptions says ask_knowledge may give the accepted exceptions the
 	// question matches (KN-32): the asker sees the cases, who read the
-	// exceptions in Mycroft › Exceptions, or a job whose answers stay
+	// exceptions in Library › Exceptions, or a job whose answers stay
 	// with them. Never for a reporter's question (the report triage);
 	// false gives none.
 	Exceptions bool
@@ -634,6 +652,15 @@ func (s *Service) CompleteMeasured(ctx context.Context, agent string, who audit.
 	if err != nil {
 		return Completion{}, err
 	}
+	return s.CompleteAgent(ctx, a, q, system, text)
+}
+
+// CompleteAgent is CompleteMeasured with the agent resolved already: a
+// job's step whose Auto the run's rules picked (PickRun, which leaves the
+// agent with no chooser), or an agent on another provider's model for one
+// question (a second opinion, after M3). q names the call for its audit
+// record: who asked, on what cluster, and its label as q.Text.
+func (s *Service) CompleteAgent(ctx context.Context, a Agent, q Question, system, text string) (Completion, error) {
 	if err := s.capsErr(ctx, &a); err != nil {
 		s.record(q, "", nil, Usage{}, 0, audit.OutcomeDenied, err.Error())
 		return Completion{}, err
@@ -820,8 +847,16 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 	// answer's, however the answer ends (sherlock#12).
 	lead := ""
 	finish := func(status, errText string) {
+		// The conversations lock is let go before the services is taken:
+		// Sweep takes the services and then each conversations, so holding
+		// both the other way round could leave the two waiting for ever.
 		c.mu.Lock()
-		defer c.mu.Unlock()
+		held := true
+		defer func() {
+			if held {
+				c.mu.Unlock()
+			}
+		}()
 		now := s.opts.Now()
 		text, cited := Cite(FixBlocks(withLead(lead, answerOr(ans.Text, ans.Note)), s.opts.CommandOK), c.known)
 		ans.Text, ans.Refs, ans.Note = text, cited, ""
@@ -848,6 +883,8 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		}
 		c.changedLocked()
 		done := *ans
+		c.mu.Unlock()
+		held = false
 		s.mu.Lock()
 		if status == "done" {
 			s.recent = append(s.recent, tr)
@@ -988,6 +1025,11 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		// A read of the view (view_state, which changes nothing) is a read
 		// like any other: the text before it stays a note, and it leaves
 		// the lead as it is (sherlock#13).
+		// Text before a round that changes the view and reads the cluster
+		// too is the lead as well, in place of any before it: a model that
+		// wrote its answer, then read once more as it opened the view, said
+		// after it only that the view could not be opened (MX-15's run of
+		// December 14, 2026).
 		onlyUI, changes := true, false
 		for _, b := range calls {
 			onlyUI = onlyUI && IsUITool(b.Name)
@@ -996,11 +1038,14 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			}
 		}
 		switch {
-		case !onlyUI:
-			lead = ""
+		case changes && strings.TrimSpace(ans.Text) != "" && !onlyUI:
+			lead = strings.TrimSpace(ans.Text)
 		case changes && strings.TrimSpace(ans.Text) != "":
 			lead = strings.TrimSpace(strings.TrimSpace(lead) + "\n\n" + strings.TrimSpace(ans.Text))
+		case !onlyUI:
+			lead = ""
 		}
+		ui.answered = strings.TrimSpace(lead) != ""
 		if ans.Text != "" {
 			ans.Note, ans.Text = ans.Text, ""
 		}
@@ -1040,6 +1085,9 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			}
 			c.mu.Lock()
 			c.known.Add(res.Refs...)
+			if !res.Error && !IsAgentTool(b.Name) && !IsUITool(b.Name) {
+				keepChart(ans, res.Chart)
+			}
 			if res.Error {
 				ans.Steps[start+i].Status = "failed"
 			} else {

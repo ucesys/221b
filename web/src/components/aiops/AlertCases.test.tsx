@@ -3,15 +3,18 @@
 // run and the case (CF-79); Administration › AI › Cases says when a critical alert
 // opens a case by itself (CF-78). Since CF-82 a job's acknowledgement may
 // say the alert was diagnosed as expected, or an exception covers it; since
-// CF-84 New Case names the alert by its reason.
+// CF-84 New Case names the alert by its reason. Since MX-57 a case opened
+// here, and every case link, opens over Alerts: the person stays there.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../api/casework'
 import type { AlertCovers } from '../../api/casework'
 import type { AlertRow } from '../../api/types'
-import { forgetSharedForTests } from '../../lib/cases'
+import { forgetSharedForTests, reloadShared } from '../../lib/cases'
+import { setRouteForTests } from '../../lib/router'
+import { onShowToast, type ToastMessage } from '../../lib/toast'
 import { CasesSettings } from '../CasesSettings'
-import { AlertAckTag, AlertCase } from './AlertReports'
+import { AlertAck, AlertCase, alertCoversKey } from './AlertReports'
 
 vi.mock('../../api/casework', async (original) => {
   const real = await original<typeof import('../../api/casework')>()
@@ -34,7 +37,11 @@ function works(may: boolean, covers: AlertCovers = COVERS) {
   vi.mocked(api.fetchAlertCovers).mockResolvedValue(covers)
 }
 
+/** Observability › Alerts with an alert's drawer open, where AlertCase is. */
+const ALERTS = '#/observability/alerts?open=prod%2Fpod%3Ashop%2Fweb-1'
+
 afterEach(() => {
+  setRouteForTests('#/')
   cleanup()
   vi.clearAllMocks()
   forgetSharedForTests()
@@ -43,10 +50,13 @@ afterEach(() => {
 describe('the case on an alert (CF-77)', () => {
   it('shows the newest open case that covers the alert by its object, with how many more, in place of New case', async () => {
     works(true)
+    setRouteForTests(ALERTS)
     render(<AlertCase row={row()} cluster="prod" />)
     const link = await screen.findByTestId('alert-case-link')
     expect(txt(link)).toBe('C-9+1')
-    expect(link.getAttribute('href')).toBe('#/aiops/inbox/case/9')
+    // Over Alerts, which stays as it is (MX-57).
+    expect(link.getAttribute('href')).toBe(`${ALERTS}&peek=case%3A9`)
+    expect(link.getAttribute('data-peek')).toBe('case:9')
     expect(link.getAttribute('data-case')).toBe('C-9')
     expect(link.getAttribute('title')).toContain('web-1 is down')
     expect(link.getAttribute('title')).toContain('1 more open case covers it too')
@@ -61,13 +71,33 @@ describe('the case on an alert (CF-77)', () => {
     expect(txt(link)).toBe('C-12')
   })
 
-  it('offers New case when no open case covers the alert', async () => {
+  it('offers New case when no open case covers the alert, and stays on Alerts once it is opened (MX-57)', async () => {
     works(true)
-    vi.mocked(api.createCase).mockResolvedValue({ id: 'C-13', number: 13 } as Awaited<ReturnType<typeof api.createCase>>)
+    vi.mocked(api.createCase).mockResolvedValue({ id: 'C-13', number: 13, title: 'n1 is not ready' })
+    // Read again once it is opened, the covers name it.
+    const named: AlertCovers = { objects: {}, alerts: { 'node:n1': [cover(13, 'n1 is not ready')] } }
+    vi.mocked(api.fetchAlertCovers).mockResolvedValueOnce(COVERS).mockResolvedValue(named)
+    window.location.hash = ALERTS
+    setRouteForTests(ALERTS)
+    const toasts: ToastMessage[] = []
+    const stop = onShowToast((m) => toasts.push(m))
     render(<AlertCase row={row({ key: 'node:n1', kind: 'node', name: 'n1', namespace: undefined })} cluster="prod" />)
     await waitFor(() => expect(api.fetchAlertCovers).toHaveBeenCalled())
     fireEvent.click(await screen.findByTestId('alert-new-case'))
     await waitFor(() => expect(api.createCase).toHaveBeenCalledWith({ fromAlert: expect.objectContaining({ cluster: 'prod', object: 'Node/n1', severity: 'critical' }) }))
+    // The page is the same; the toast and the button link the case, over it.
+    const link = await screen.findByTestId('alert-case-link')
+    expect(txt(link)).toBe('C-13')
+    expect(link.getAttribute('data-peek')).toBe('case:13')
+    expect(window.location.hash).toBe(ALERTS)
+    expect(toasts).toEqual([{ text: 'Case C-13 opened.', link: { label: 'Open C-13', href: `${ALERTS}&peek=case%3A13`, 'data-peek': 'case:13' } }])
+    stop()
+    await waitFor(() => expect(api.fetchAlertCovers).toHaveBeenCalledTimes(2))
+    expect(txt(screen.getByTestId('alert-case-link'))).toBe('C-13')
+    // Closed, the case no longer covers it: New case again, on the same page.
+    vi.mocked(api.fetchAlertCovers).mockResolvedValue({ objects: {}, alerts: {} })
+    reloadShared(alertCoversKey('prod'))
+    expect(await screen.findByTestId('alert-new-case')).toBeTruthy()
     expect(screen.queryByTestId('alert-case-link')).toBeNull()
   })
 
@@ -88,16 +118,20 @@ describe('the case on an alert (CF-77)', () => {
 
 describe('a job’s acknowledgement (CF-79)', () => {
   it('says the job and links its run and the case', () => {
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-7', case: 'C-3' }} />)
+    setRouteForTests(ALERTS)
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-7', case: 'C-3' }} />)
     const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toContain('Acknowledged by Alert diagnosis')
+    expect(txt(tag)).toContain('Acknowledged by the job Alert diagnosis at ')
+    expect(txt(tag)).toContain('Its run sent what it found to a case.')
+    expect(tag.getAttribute('data-tone')).toBe('warn')
     expect(tag.getAttribute('data-job')).toBe('true')
     expect(screen.getByTestId('alert-ack-run').getAttribute('href')).toBe('#/aiops/jobs/runs/run-7')
-    expect(screen.getByTestId('alert-ack-case').getAttribute('href')).toBe('#/aiops/inbox/case/3')
+    expect(screen.getByTestId('alert-ack-case').getAttribute('href')).toBe(`${ALERTS}&peek=case%3A3`)
+    expect(screen.getByTestId('alert-ack-case').getAttribute('data-peek')).toBe('case:3')
   })
 
   it('says a person’s as before, without links', () => {
-    render(<AlertAckTag ack={{ by: 'ann@corp.example', at: '2026-11-09T10:00:00Z' }} />)
+    render(<AlertAck ack={{ by: 'ann@corp.example', at: '2026-11-09T10:00:00Z' }} />)
     expect(txt(screen.getByTestId('alert-acked'))).toContain('Acknowledged by ann@corp.example')
     expect(screen.getByTestId('alert-acked').getAttribute('data-job')).toBeNull()
     expect(screen.queryByTestId('alert-ack-run')).toBeNull()
@@ -107,36 +141,38 @@ describe('a job’s acknowledgement (CF-79)', () => {
 
 describe('what a job concluded on, and the alert’s reason (CF-82, CF-84)', () => {
   it('says a job diagnosed the alert as expected, with the agent’s reason and its run', () => {
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-17', expected: true, why: 'r620-worker is annotated nodepower/status: asleep.' }} />)
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-17', expected: true, why: 'r620-worker is annotated nodepower/status: asleep.' }} />)
     const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toBe('Acknowledged by Alert diagnosis: expected — r620-worker is annotated nodepower/status: asleep., run-17')
+    expect(txt(tag)).toContain('Its run diagnosed the alert as expected, the system working as intended:')
+    expect(txt(screen.getByTestId('alert-ack-why'))).toBe('r620-worker is annotated nodepower/status: asleep.')
     expect(tag.getAttribute('data-variant')).toBe('expected')
-    expect(tag.getAttribute('title')).toContain('the system working as intended')
     expect(screen.getByTestId('alert-ack-run').getAttribute('href')).toBe('#/aiops/jobs/runs/run-17')
     expect(screen.queryByTestId('alert-ack-case')).toBeNull()
   })
 
   it('says expected without a reason for what was below the job’s lowest priority', () => {
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-18', expected: true }} />)
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-18', expected: true }} />)
     const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toBe('Acknowledged by Alert diagnosis: expected, run-18')
-    expect(tag.getAttribute('title')).toContain('below the job’s lowest priority')
+    expect(txt(tag)).toContain('diagnosed the alert as expected: what it found is below the job’s lowest priority.')
+    expect(screen.queryByTestId('alert-ack-why')).toBeNull()
   })
 
-  it('cuts a long reason, whole in the hover', () => {
-    const why = 'x'.repeat(150)
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-18', expected: true, why }} />)
-    const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toContain('x'.repeat(99) + '…')
-    expect(tag.getAttribute('title')).toContain(why)
+  it('says a long reason whole, over as many lines as it has (MX-44)', () => {
+    const why = 'The first node sleeps at night. '.repeat(20) + '\nThe second never does.'
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-18', expected: true, why }} />)
+    const said = screen.getByTestId('alert-ack-why')
+    expect(said.textContent).toBe(why)
+    expect(said.style.whiteSpace).toBe('pre-wrap')
+    expect(said.style.textOverflow).toBe('')
+    expect(txt(screen.getByTestId('alert-acked'))).not.toContain('…')
   })
 
   it('says an exception covers what the job found, linking it', () => {
-    render(<AlertAckTag ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-19', exception: 'EX-3' }} />)
+    render(<AlertAck ack={{ by: 'Alert diagnosis', at: '2026-11-09T10:00:00Z', run: 'run-19', exception: 'EX-3' }} />)
     const tag = screen.getByTestId('alert-acked')
-    expect(txt(tag)).toBe('Acknowledged by Alert diagnosis: covered by EX-3, run-19')
+    expect(txt(tag)).toContain('An exception covers what its run found, so no case was opened.')
     expect(tag.getAttribute('data-variant')).toBe('exception')
-    expect(screen.getByTestId('alert-ack-exception').getAttribute('href')).toBe('#/aiops/mycroft/exceptions/EX-3')
+    expect(screen.getByTestId('alert-ack-exception').getAttribute('href')).toBe('#/aiops/library/exceptions/EX-3')
   })
 
   it('opens New case named by the alert’s reason, with its key', async () => {

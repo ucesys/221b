@@ -18,7 +18,7 @@ import (
 	"github.com/ucesys/221b/server/internal/live"
 )
 
-// --- The objects New exception suggests (Mycroft › Exceptions) ---
+// --- The objects New exception suggests (Library › Exceptions) ---
 //
 // GET /api/v1/aiops/objects?cluster=<id>&q=<text>&limit=20 suggests the
 // objects a new exception may be on as someone types: first those the

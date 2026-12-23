@@ -12,28 +12,28 @@ describe('who sees Cases (CS-01, CS-02, ADR-88)', () => {
   it('offers a SuperAdmin who operates every tab', () => {
     const a = casesAccess(me({ admin: true, roles: ['superAdmin'] }), im({ report: true, operator: true, admin: true }))
     expect(a).toMatchObject({ show: true, approver: true, operator: true, reporter: true, console: true })
-    expect(a.tabs).toEqual(['inbox', 'jobs', 'mycroft'])
+    expect(a.tabs).toEqual(['inbox', 'jobs', 'library'])
   })
 
-  it('offers an operator who is no SuperAdmin the Inbox and Mycroft', () => {
-    expect(casesAccess(me({ roles: ['admin'] }), im({ report: true, operator: true })).tabs).toEqual(['inbox', 'mycroft'])
+  it('offers an operator who is no SuperAdmin the Inbox and the Library', () => {
+    expect(casesAccess(me({ roles: ['admin'] }), im({ report: true, operator: true })).tabs).toEqual(['inbox', 'library'])
   })
 
   it('offers someone who may only report the Inbox, for their own cases, and the known issues', () => {
     const a = casesAccess(me(), im({ report: true }))
-    expect(a.tabs).toEqual(['inbox', 'mycroft'])
+    expect(a.tabs).toEqual(['inbox', 'library'])
     expect(a.approver).toBe(false)
   })
 
   it('reads Reporter among the roles /api/v1/me sends (web-api#9)', () => {
     // Me.roles is typed with Reporter: before, this did not compile.
-    expect(casesAccess(me({ roles: ['viewer', 'reporter'] }), im({ report: true })).tabs).toEqual(['inbox', 'mycroft'])
+    expect(casesAccess(me({ roles: ['viewer', 'reporter'] }), im({ report: true })).tabs).toEqual(['inbox', 'library'])
   })
 
   it('offers nothing to someone with nothing there, and nothing while the issue service is off but to SuperAdmins', () => {
     expect(casesAccess(me(), im()).show).toBe(false)
     expect(casesAccess(me(), null).show).toBe(false)
-    expect(casesAccess(me({ admin: true, roles: ['superAdmin'] }), null).tabs).toEqual(['inbox', 'jobs', 'mycroft'])
+    expect(casesAccess(me({ admin: true, roles: ['superAdmin'] }), null).tabs).toEqual(['inbox', 'jobs', 'library'])
     expect(casesAccess(null, null).show).toBe(false)
   })
 

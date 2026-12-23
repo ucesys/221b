@@ -1,0 +1,2 @@
+# A store that started two hours before the zero and holds nothing older, though it keeps fifteen days: a window of six hours begins four hours before its data.
+started 2h

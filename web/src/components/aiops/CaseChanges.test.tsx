@@ -10,6 +10,7 @@ import { CaseDrawer } from './CaseDrawer'
 import { caseRow, INBOX_COLUMNS, proposalRow, type RowContext } from './inboxRows'
 import { ProposalDrawer } from './ProposalDrawer'
 import { resolvedHref } from './ProposalLinks'
+import { setRouteForTests } from '../../lib/router'
 
 vi.mock('../../api/casework', async (original) => ({
   ...(await original<typeof import('../../api/casework')>()),
@@ -81,6 +82,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setRouteForTests('#/')
   cleanup()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -91,19 +93,21 @@ afterEach(() => {
 describe('a proposed change names what it resolves (CF-25)', () => {
   it('links a case to its drawer and a known issue to Mycroft', () => {
     expect(resolvedHref('C-12')).toBe('#/aiops/inbox/case/12')
-    expect(resolvedHref('ki-3')).toBe('#/aiops/mycroft/known/KI-3')
+    expect(resolvedHref('ki-3')).toBe('#/aiops/library/known/KI-3')
     expect(resolvedHref('run-7')).toBeNull()
   })
 
   it('shows "Resolves C-12, KI-3" in the proposal drawer, each linked, and says when a chat’s change names none', async () => {
     const p = card({ resolves: ['C-12', 'KI-3'], resolvesBy: { 'C-12': 'agent', 'KI-3': 'Ann' } })
     vi.mocked(cards.fetchProposal).mockResolvedValue(p)
+    // In the Inbox, a case opens in the Inbox's own drawer (MX-57).
+    setRouteForTests('#/aiops/inbox/proposal/p-1')
     render(<ProposalDrawer id="p-1" initial={p} onClose={() => undefined} />)
     const row = await screen.findByTestId('proposal-resolves')
     const links = within(row).getAllByTestId('resolves-link')
     expect(links.map(txt)).toEqual(['C-12', 'KI-3'])
     expect(links[0]!.getAttribute('href')).toBe('#/aiops/inbox/case/12')
-    expect(links[1]!.getAttribute('href')).toBe('#/aiops/mycroft/known/KI-3')
+    expect(links[1]!.getAttribute('href')).toBe('#/aiops/library/known/KI-3')
     expect(links[1]!.getAttribute('title')).toBe('Linked by Ann')
     cleanup()
 
@@ -118,6 +122,7 @@ describe('a proposed change names what it resolves (CF-25)', () => {
     expect(row.resolves).toEqual(['C-12', 'KI-3'])
     expect(row.words).toContain('KI-3')
     const title = INBOX_COLUMNS.find((c) => c.id === 'title')!
+    setRouteForTests('#/aiops/inbox')
     render(<>{title.cell(row, NOW)}</>)
     const cell = screen.getByTestId('inbox-row-resolves')
     expect(txt(cell)).toBe('Resolves C-12, KI-3')
@@ -125,7 +130,7 @@ describe('a proposed change names what it resolves (CF-25)', () => {
       within(cell)
         .getAllByRole('link')
         .map((a) => a.getAttribute('href')),
-    ).toEqual(['#/aiops/inbox/case/12', '#/aiops/mycroft/known/KI-3'])
+    ).toEqual(['#/aiops/inbox/case/12', '#/aiops/library/known/KI-3'])
     expect(title.export(row, NOW)).toContainEqual({ head: 'Title', cell: 'Add a default-deny policy to analytics (resolves C-12, KI-3)' })
     // A change that names nothing shows nothing more.
     expect(proposalRow(card()).resolves).toBeUndefined()

@@ -183,7 +183,11 @@ test('a proposed change someone else approved first is refused with who and when
   const row = page.locator('[data-inbox-row="proposal:PC-900"]')
   await expect(row).toHaveAttribute('aria-label', /^Proposed change PC-900: /)
   const obj = row.getByTestId('object-link')
-  await expect(obj.locator('a')).toHaveAttribute('href', `#/pods?open=${encodeURIComponent(pod)}`)
+  // It opens over the Inbox as its address is (MX-58), and its address opens the same in a new tab.
+  const [ns, name] = pod.split('/') as [string, string]
+  const peek = `peek=pod%3A${encodeURIComponent(ns)}%2F${encodeURIComponent(name)}`
+  await expect(obj.locator('a')).toHaveAttribute('data-peek', `pod:${pod}`)
+  await expect(obj.locator('a')).toHaveAttribute('href', `#/aiops/inbox?kind=proposals&${peek}`)
   await expect(obj.getByTestId('object-age')).toHaveText(/^running \d+/)
   await row.locator('[role=rowheader]').click()
   await expect(page).toHaveURL(/#\/aiops\/inbox\/proposal\/PC-900$/)
@@ -196,10 +200,15 @@ test('a proposed change someone else approved first is refused with who and when
   await expect(drawer.getByTestId('proposal-state')).toHaveText('Approved, running')
   await expect(drawer.getByTestId('proposal-approve')).toHaveCount(0)
   await expect(drawer.getByTestId('proposal-run-watson')).toHaveCount(0)
-  // The object opens on its page in the Kubernetes area.
+  // The object opens over the Inbox, and closed, the Inbox is as it was (MX-58).
   await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/#\/aiops\/inbox$/)
   await obj.locator('a').click()
-  await expect(page).toHaveURL(new RegExp(`#/pods\\?open=${encodeURIComponent(pod).replace(/[.]/g, '\\.')}`))
+  await expect(page).toHaveURL(new RegExp(`#/aiops/inbox\\?${peek}$`))
+  await expect(page.getByTestId('pod-panel')).toContainText(name)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/#\/aiops\/inbox$/)
+  await expect(row).toBeVisible()
 })
 
 test('the area’s addresses of before the rename, #/cases/…, open their new place under #/aiops/… (CF-104)', async ({ page }) => {
@@ -218,7 +227,7 @@ test('the area’s addresses of before the rename, #/cases/…, open their new p
   await expect(page.getByTestId('case-drawer')).toContainText(`C-${n}`)
   // A known issue, as a Confluence page linked it.
   await page.goto(`/#/cases/known/${kiId}`)
-  await expect(page).toHaveURL(new RegExp(`#/aiops/mycroft/known/${kiId}$`))
+  await expect(page).toHaveURL(new RegExp(`#/aiops/library/known/${kiId}$`))
   await expect(page.getByTestId('known-drawer')).toBeVisible()
   // A proposed change, as a notification linked it.
   await page.goto('/#/cases/inbox?proposal=PC-900')
@@ -267,10 +276,17 @@ test('the bell stands for what waits in the Inbox, in every area, and opens it; 
     await page.goto('/' + hash)
     const bell = page.getByTestId('inbox-bell')
     await expect(bell).toBeVisible()
-    // Right of Live, the first of the icons (CF-41); no yellow i beside it.
-    const [b, l] = [await bell.boundingBox(), await page.getByTestId('live').boundingBox()]
-    expect(l!.x).toBeLessThan(b!.x)
-    expect(await bell.evaluate((el) => el.previousElementSibling?.getAttribute('data-testid'))).toBe('live')
+    // Right of Live and its time zone (MX-77), the first of the icons (CF-41); no yellow i beside it.
+    const [b, l, z] = [await bell.boundingBox(), await page.getByTestId('live').boundingBox(), await page.getByTestId('time-zone').boundingBox()]
+    expect(l!.x).toBeLessThan(z!.x)
+    expect(z!.x).toBeLessThan(b!.x)
+    expect(
+      await bell.evaluate((el) => {
+        const zone = el.previousElementSibling
+        const named = zone?.getAttribute('data-testid') ?? (zone?.querySelector('[data-testid="time-zone"]') ? 'time-zone' : null)
+        return [named, zone?.previousElementSibling?.getAttribute('data-testid')]
+      }),
+    ).toEqual(['time-zone', 'live'])
     await expect(page.getByTestId('admin-flag')).toHaveCount(0)
     // Its colour says what waits; it carries no number.
     await expect(bell).toHaveAttribute('data-state', /^(p01|waiting|none)$/)
@@ -280,12 +296,12 @@ test('the bell stands for what waits in the Inbox, in every area, and opens it; 
   await page.getByTestId('inbox-bell').click()
   await expect(page).toHaveURL(/#\/aiops\/inbox$/)
   // The simulator has alerts going on: the Inbox says how many, and opens
-  // the Alerts tab. A kind cluster has none.
+  // Observability › Alerts on the cluster (MX-34). A kind cluster has none.
   if (inKind) return
   const link = page.getByTestId('inbox-alerts')
   await expect(link).toHaveText(/^\d+ alerts? now$/)
   await link.click()
-  await expect(page).toHaveURL(/#\/alerts/)
+  await expect(page).toHaveURL(/#\/observability\/alerts\?cluster=local$/)
 })
 
 test('a page asked of Mycroft that fails is in the Inbox, with a link to ask again, until it is dismissed (owner-38)', async ({ page }) => {
@@ -343,7 +359,7 @@ test('a page asked of Mycroft that fails is in the Inbox, with a link to ask aga
       .getByRole('button', { name: /^Close/ })
       .last()
       .click()
-    await expect(page).toHaveURL(/#\/aiops\/mycroft\/sources\/added$/)
+    await expect(page).toHaveURL(/#\/aiops\/library\/sources\/added$/)
     // Dismissed, it is gone, and stays gone.
     await page.goto(`/#/aiops/inbox/knowledge/${id}`)
     await page.getByTestId('failed-page-dismiss').click()
@@ -370,9 +386,13 @@ test('Sherlock is in the dock over Cases and is told the page and the item open;
   const input = page.getByTestId('sherlock-input')
   await expect(input).toBeVisible({ timeout: 15_000 })
   await cluster.resetClaude()
-  await input.fill('What does this change do?')
+  // Earlier specs, or an earlier try, may have left answers in this
+  // conversation, finished: wait for the answer to this question.
+  const question = `What does this change do? (${Date.now()})`
+  await input.fill(question)
   await input.press('Enter')
-  await expect(page.getByTestId('sherlock-answer').last()).toHaveAttribute('data-status', /done|stopped|failed/, { timeout: 30_000 })
+  const answer = page.getByTestId('sherlock-dock').locator(`[data-testid=sherlock-question]:has-text("${question}") + [data-testid=sherlock-answer]`)
+  await expect(answer).toHaveAttribute('data-status', /done|stopped|failed/, { timeout: 30_000 })
   const sent = (await cluster.claudeRequests()).join('\n')
   // The Cases skill (AIOps), and the view: the Inbox, with the change open.
   expect(sent).toContain('AIOps. The person is asking from AIOps')

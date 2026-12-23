@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -110,11 +111,14 @@ type AlertUser struct {
 
 // AlertRow is one object with alerts.
 type AlertRow struct {
-	Key        string `json:"key"`
-	Kind       string `json:"kind"`
-	Severity   string `json:"severity"`
-	Name       string `json:"name"`
-	Namespace  string `json:"namespace,omitempty"`
+	Key       string `json:"key"`
+	Kind      string `json:"kind"`
+	Severity  string `json:"severity"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace,omitempty"`
+	// UID is the object's, so that the history of alerts tells an object
+	// from another of the same name made after it (MX-35).
+	UID        string `json:"uid,omitempty"`
 	Status     string `json:"status"`
 	StatusTone string `json:"statusTone"`
 
@@ -193,6 +197,75 @@ func AlertFingerprint(r AlertRow) string {
 	}
 	sort.Strings(titles)
 	return strings.Join(append(parts, titles...), "|")
+}
+
+// MaxAlertMessage is how long what an alert says in one line may be, in
+// bytes: what the alert jobs start on and the history keeps.
+const MaxAlertMessage = 500
+
+// AlertSummary is what an alert says in one line: its reason and its
+// message, from what the row has. The alert jobs start on it (JB-11) and
+// the history of alerts keeps it (MX-35), so both say the same.
+func AlertSummary(r AlertRow) (reason, message string) {
+	reason = firstSaid(r.Waiting, r.LastReason)
+	message = firstSaid(r.WaitingMessage, r.Why, r.LastMessage)
+	if r.Kind == AlertNode && len(r.Problems) > 0 {
+		reason, message = firstSaid(reason, r.Problems[0].Title), firstSaid(message, r.Problems[0].Summary)
+	}
+	if reason == "" && len(r.Events) > 0 {
+		reason, message = r.Events[0].Reason, firstSaid(message, r.Events[0].Message)
+	}
+	return reason, cutText(message, MaxAlertMessage)
+}
+
+// AlertFromPods says whether a claim's alert, or what it says, comes from
+// the pods that mount the claim: someone who may not list them would not
+// see the alert, or would not see that (check-21). Only a claim's alert
+// can.
+func AlertFromPods(r AlertRow) bool {
+	if r.Kind != AlertPVC {
+		return false
+	}
+	cut := r
+	if !cut.CutPods() || cut.Severity == SevRecovered {
+		return true
+	}
+	// A claim's alert says what its newest event says (AlertSummary).
+	return len(r.Events) > 0 && r.Events[0].Pod != ""
+}
+
+// AlertRank orders severities: a failed pod and an error 2, a pending pod
+// and a warning 1, anything else 0.
+func AlertRank(severity string) int {
+	switch severity {
+	case SevFailed, SevError:
+		return 2
+	case SevPending, SevWarning:
+		return 1
+	}
+	return 0
+}
+
+// firstSaid is the first of the texts that says something, trimmed.
+func firstSaid(texts ...string) string {
+	for _, s := range texts {
+		if s = strings.TrimSpace(s); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// cutText cuts a text to at most max bytes, at a character's edge.
+func cutText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	s = s[:max]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 // AlertKey is a row's key.
@@ -325,7 +398,7 @@ func podAlert(src Source, p *corev1.Pod, now time.Time, grace time.Duration) (Al
 		sev = SevPending
 	}
 	a := AlertRow{
-		Key: AlertKey(AlertPod, p.Namespace, p.Name), Kind: AlertPod, Name: p.Name, Namespace: p.Namespace,
+		Key: AlertKey(AlertPod, p.Namespace, p.Name), Kind: AlertPod, Name: p.Name, Namespace: p.Namespace, UID: string(p.UID),
 		Status: row.Status, StatusTone: row.Tone, Node: p.Spec.NodeName, Release: row.Release,
 		Ready: row.Ready, Total: row.Total, Restarts: row.Restarts, Started: row.Started, Events: events,
 	}
@@ -471,7 +544,7 @@ func nodeAlert(src Source, n *corev1.Node, now time.Time) (AlertRow, bool) {
 	nr := nodes.BuildRow(n, pods, nil, nil, now)
 	events := warnings(src, string(n.UID), n.Name)
 	a := AlertRow{
-		Key: AlertKey(AlertNode, "", n.Name), Kind: AlertNode, Name: n.Name,
+		Key: AlertKey(AlertNode, "", n.Name), Kind: AlertNode, Name: n.Name, UID: string(n.UID),
 		Status: nr.Status, StatusTone: nr.Tone, IP: nr.InternalIP, Zone: nr.Zone, Pool: NodePool(n.Labels), Role: "worker",
 	}
 	if IsControlPlane(n.Labels) {
@@ -596,7 +669,7 @@ func namesVolume(message, name string) bool {
 func claimAlert(src Source, c *corev1.PersistentVolumeClaim, now time.Time) (AlertRow, bool) {
 	events := warnings(src, string(c.UID))
 	pv := c.Spec.VolumeName
-	a := AlertRow{Key: AlertKey(AlertPVC, c.Namespace, c.Name), Kind: AlertPVC, Name: c.Name, Namespace: c.Namespace, Volume: pv, Release: objectRelease(c)}
+	a := AlertRow{Key: AlertKey(AlertPVC, c.Namespace, c.Name), Kind: AlertPVC, Name: c.Name, Namespace: c.Namespace, UID: string(c.UID), Volume: pv, Release: objectRelease(c)}
 	if c.Spec.StorageClassName != nil {
 		a.StorageClass = *c.Spec.StorageClassName
 	}

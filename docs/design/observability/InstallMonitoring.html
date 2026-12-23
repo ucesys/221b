@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Install monitoring · dialog</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="max-width: 640px; margin: 0 auto; background: #fff; min-height: 100vh; display: flex; flex-direction: column">
+<div style="padding: 18px 24px; border-bottom: 1px solid #e1e4e8"><div class="dim">Administration › Observability › Metrics sources</div><h1>Install monitoring on lab</h1></div>
+<div style="padding: 18px 24px; display: flex; flex-direction: column; gap: 16px">
+<p style="margin: 0; padding: 10px 12px; border-radius: 8px; background: #e4edfb; color: #1f5dbd"><b>lab has no Prometheus.</b> This installs one as a Helm release of its own. It is not part of 221B: Apps upgrades and removes it, and upgrading 221B does not touch it.</p>
+<div><h2>What is installed</h2>
+<ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px">
+<li style="display: flex; gap: 8px; align-items: baseline"><span class="pill ok" style="flex: none; min-width: 24px; text-align: center">On</span><span><b>Prometheus server</b> <span class="dim">one instance, with a volume</span></span></li>
+<li style="display: flex; gap: 8px; align-items: baseline"><span class="pill ok" style="flex: none; min-width: 24px; text-align: center">On</span><span><b>node exporter</b> <span class="dim">on every node: CPU, memory, disks, network</span></span></li>
+<li style="display: flex; gap: 8px; align-items: baseline"><span class="pill ok" style="flex: none; min-width: 24px; text-align: center">On</span><span><b>kube-state-metrics</b> <span class="dim">what Kubernetes says of pods, workloads and nodes</span></span></li>
+<li style="display: flex; gap: 8px; align-items: baseline"><span class="pill mut" style="flex: none; min-width: 24px; text-align: center">Off</span><span><b>Alertmanager</b> <span class="dim">221B raises and tells by itself</span></span></li>
+<li style="display: flex; gap: 8px; align-items: baseline"><span class="pill mut" style="flex: none; min-width: 24px; text-align: center">Off</span><span><b>Pushgateway</b> <span class="dim">nothing here pushes</span></span></li>
+</ul></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<label>Namespace<input style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 100%; box-sizing: border-box" class="mono" value="monitoring"></label>
+<label>Release<input style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 100%; box-sizing: border-box" class="mono" value="prometheus"></label>
+<label>Keep data for<select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 100%; box-sizing: border-box"><option>15 days</option><option>7 days</option><option>30 days</option></select></label>
+<label>Volume size<input style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 100%; box-sizing: border-box" class="mono" value="20Gi"></label>
+<label style="grid-column: 1 / -1">Storage class<select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 100%; box-sizing: border-box"><option>longhorn (default)</option><option>local-path</option></select></label>
+</div>
+<dl><dt>Chart</dt><dd><span class="mono">oci://ghcr.io/prometheus-community/charts/prometheus</span> · version <span class="mono">31.0.2</span>, the one this release of 221B was tested with</dd>
+<dt>Images</dt><dd>The chart&#39;s own, unchanged. 221B builds none. <a href="#top">Use a mirror</a></dd>
+<dt>Permission</dt><dd>The console&#39;s account may read the new Service, and nothing else. It is created with the approver&#39;s rights.</dd></dl>
+<details open><summary style="cursor: pointer; font-weight: 600; margin-bottom: 8px">Values</summary>
+<pre class="mono" style="margin: 0; padding: 12px; background: #f7f8fa; border: 1px solid #e1e4e8; border-radius: 8px; overflow-x: auto">alertmanager:
+  enabled: false
+prometheus-pushgateway:
+  enabled: false
+kube-state-metrics:
+  enabled: true
+prometheus-node-exporter:
+  enabled: true
+server:
+  retention: 15d
+  persistentVolume:
+    size: 20Gi
+    storageClass: longhorn
+extraManifests:
+  # the console's one permission, in the same release
+  - |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: 221b-metrics
+    rules:
+    - apiGroups: [""]
+      resources: ["services/proxy"]
+      resourceNames: ["prometheus-server:80"]
+      verbs: ["get"]
+  - |
+    # and a RoleBinding of it to the account this connection uses</pre></details>
+<p class="dim" style="margin: 0">Nothing is installed until the card is approved: one person here, two on a production cluster. When it is done the source is found and tested, and Getting started&#39;s Metrics step ticks itself.</p>
+</div>
+<div style="margin-top: auto; padding: 14px 24px; border-top: 1px solid #e1e4e8; display: flex; flex-wrap: wrap; gap: 10px">
+<button class="btn">Copy the values</button><span style="margin-left: auto"></span><a class="btn" href="AdminObservability.html">Cancel</a><a class="btn pri" href="InstallCard.html">Propose to Watson</a>
+</div>
+</div>
+</body>
+</html>

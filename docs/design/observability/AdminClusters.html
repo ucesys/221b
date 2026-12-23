@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Administration · Clusters</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="min-height: 100vh">
+<div style="min-height: 100vh">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster: lakehouse-prod">lakehouse-prod v1.37.1</button>
+<nav class="seg" aria-label="Areas" style="margin: 8px 0"><a href="#top">Kubernetes</a><a href="#top">Automation</a><a href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<span class="meta">
+<a class="gs" href="GettingStarted.html" aria-label="Getting started: 7 of 10 steps done. Next: Fleets. Opens the steps." title="Getting started: 7 of 10 steps done. Next: Fleets." style="margin-right: 18px"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2l1.3 1.3L5.6 3M2 9.2l1.3 1.3L5.6 8M8.5 4.5H14M8.5 9.5H14M8.5 13H14"/><circle cx="3.7" cy="13" r="1.1"/></svg><span>7 of 10</span></a>
+<span class="dim" style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap" title="Refreshed 4 seconds ago"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="#d5dae0" stroke-width="2"/><path d="M8 2a6 6 0 0 1 5.2 9" stroke="#0a6e69" stroke-width="2" stroke-linecap="round"/></svg>Live</span>
+<a class="ib" href="#top" aria-label="Inbox: nothing waits for you"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1.2H3l1-1.2ZM6.6 14a1.5 1.5 0 0 0 2.8 0"/></svg></a>
+<a class="ib on" href="AdminClusters.html" aria-label="Administration" aria-current="page"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="1.9"/><circle cx="8" cy="8" r="4.3"/><path d="M8 1.6v2.1M8 12.3v2.1M1.6 8h2.1M12.3 8h2.1M3.5 3.5 5 5M11 11l1.5 1.5M3.5 12.5 5 11M11 5l1.5-1.5"/></svg></a>
+<span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span>
+</span>
+</header>
+<main style="padding: 24px 24px 40px; max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 18px"><a class="btn" href="Home.html">Back</a><h1 style="font-size: 20px">Administration</h1><nav aria-label="Administration" style="display: flex; flex-wrap: wrap; gap: 20px"><a class="tab" href="#top" style="padding: 6px 2px">Auth</a><a class="tab on" href="AdminClusters.html" aria-current="page" style="padding: 6px 2px">Clusters</a><a class="tab" href="#top" style="padding: 6px 2px">AI</a><a class="tab" href="#top" style="padding: 6px 2px">Credentials</a><a class="tab" href="GettingStarted.html" style="padding: 6px 2px">Settings</a><a class="tab" href="AdminObservability.html" style="padding: 6px 2px">Observability</a><a class="tab" href="#top" style="padding: 6px 2px">Toolbox</a><a class="tab" href="#top" style="padding: 6px 2px">Backup</a></nav></div>
+<div class="card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px"><h2 style="font-size:15px;margin:0">Clusters</h2><span class="dim">4 connections</span><span style="flex:1 1 auto"></span><button class="btn pri">Add a cluster</button></div>
+<p class="dim" style="margin:0">The clusters this console manages, and how it reaches each. Each one’s own page has its last test and its health.</p>
+<div class="box card"><table aria-label="Clusters"><thead><tr><th>Name</th><th>Environment</th><th>API server</th><th>State</th><th>Last seen</th><th>Sign-in</th><th>Access</th><th>Last tested</th><th><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Edit</span></th></tr></thead><tbody><tr><td><a class="mono" href="#top"><b>lakehouse-prod</b></a> <span class="dim">(this console’s own)</span></td><td><span class="pill err">Production</span></td><td class="mono" style="font-size:12px">https://kubernetes.default.svc</td><td><span class="pill ok">Connected</span></td><td>Connected 12 days ago</td><td>In-cluster service account</td><td>Read and change</td><td>3 hours ago</td><td style="text-align:right;white-space:nowrap"><a class="btn" href="#top">Open</a> <button class="btn">Edit</button></td></tr><tr><td><a class="mono" href="#top"><b>lakehouse-staging</b></a></td><td><span class="pill warn">Staging</span></td><td class="mono" style="font-size:12px">https://staging.example:6443</td><td><span class="pill ok">Connected</span></td><td>Connected 2 days ago</td><td>Token<div class="dim" style="font-size:12px">expires in 6 days</div></td><td>Read and change</td><td>2 days ago</td><td style="text-align:right;white-space:nowrap"><a class="btn" href="#top">Open</a> <button class="btn">Edit</button></td></tr><tr><td><a class="mono" href="#top"><b>edge-dev</b></a></td><td><span class="pill info">Development</span></td><td class="mono" style="font-size:12px">https://edge-dev.example:6443</td><td><span class="pill ok">Connected</span></td><td>Connected 5 hours ago</td><td>Kubeconfig</td><td>Read only</td><td>5 hours ago</td><td style="text-align:right;white-space:nowrap"><a class="btn" href="#top">Open</a> <button class="btn">Edit</button></td></tr><tr><td><a class="mono" href="#top"><b>lab</b></a></td><td><span class="pill mut">Other</span></td><td class="mono" style="font-size:12px">https://lab.example:6443</td><td><span class="pill err">Can’t connect</span></td><td>Since 40 minutes ago</td><td>Client certificate</td><td>Read only</td><td>40 minutes ago</td><td style="text-align:right;white-space:nowrap"><a class="btn" href="#top">Open</a> <button class="btn">Edit</button></td></tr></tbody></table></div>
+<p class="dim" style="margin:0">Add a cluster and Edit open the connection editor over this page, as they did on the home page: the address, the certificate, the sign-in and what the console may do, with its test in five steps. Anyone else sees the same list with neither, and the line <i>A SuperAdmin adds and edits them.</i> The cluster menu in the top bar keeps its own Add a cluster.</p>
+</div>
+</main>
+</div>
+</body>
+</html>

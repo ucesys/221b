@@ -161,8 +161,9 @@ test('the audit’s proposed change resolves the case its finding went to: the r
   const row = detail.getByTestId('run-proposal').filter({ hasText: p!.title }).first()
   await expect(row).toHaveAttribute('data-filed', 'true')
   await expect(row.getByTestId('run-proposal-resolves')).toContainText(caseId)
+  // It opens over the run, which stays (MX-57).
   await row.getByTestId('run-proposal-resolves-link').filter({ hasText: caseId }).click()
-  await expect(page).toHaveURL(new RegExp(`#/aiops/inbox/case/${caseNumber}$`))
+  await expect(page).toHaveURL(new RegExp(`#/aiops/jobs/runs/${run.id}\\?peek=case%3A${caseNumber}$`))
 
   // The case lists the change, named by the agent, linked to its drawer.
   const drawer = page.getByTestId('case-drawer')

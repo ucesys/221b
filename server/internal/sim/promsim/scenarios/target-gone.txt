@@ -1,0 +1,13 @@
+# A target that stops being scraped: the node exporter of the third of four nodes (192.0.2.13) stops answering at the zero; up is 0 from then on and its series end.
+history 2h
+meta node_load1 gauge 1m load average.
+alert TargetDown for=1m severity=warning summary="A target is down." : up{job="node-exporter"} == 0
+load 30s
+  up{job="node-exporter", instance="192.0.2.11:9100", namespace="monitoring", pod="kube-prometheus-stack-prometheus-node-exporter-n1", service="kube-prometheus-stack-prometheus-node-exporter", endpoint="http-metrics", container="node-exporter"} 1x299
+  node_load1{job="node-exporter", instance="192.0.2.11:9100", namespace="monitoring", pod="kube-prometheus-stack-prometheus-node-exporter-n1", service="kube-prometheus-stack-prometheus-node-exporter", endpoint="http-metrics", container="node-exporter"} 0.6x299
+  up{job="node-exporter", instance="192.0.2.12:9100", namespace="monitoring", pod="kube-prometheus-stack-prometheus-node-exporter-n2", service="kube-prometheus-stack-prometheus-node-exporter", endpoint="http-metrics", container="node-exporter"} 1x299
+  node_load1{job="node-exporter", instance="192.0.2.12:9100", namespace="monitoring", pod="kube-prometheus-stack-prometheus-node-exporter-n2", service="kube-prometheus-stack-prometheus-node-exporter", endpoint="http-metrics", container="node-exporter"} 0.7x299
+  up{job="node-exporter", instance="192.0.2.13:9100", namespace="monitoring", pod="kube-prometheus-stack-prometheus-node-exporter-n3", service="kube-prometheus-stack-prometheus-node-exporter", endpoint="http-metrics", container="node-exporter"} 1x239 0x59
+  node_load1{job="node-exporter", instance="192.0.2.13:9100", namespace="monitoring", pod="kube-prometheus-stack-prometheus-node-exporter-n3", service="kube-prometheus-stack-prometheus-node-exporter", endpoint="http-metrics", container="node-exporter"} 0.8x239 stale _x59
+  up{job="node-exporter", instance="192.0.2.14:9100", namespace="monitoring", pod="kube-prometheus-stack-prometheus-node-exporter-n4", service="kube-prometheus-stack-prometheus-node-exporter", endpoint="http-metrics", container="node-exporter"} 1x299
+  node_load1{job="node-exporter", instance="192.0.2.14:9100", namespace="monitoring", pod="kube-prometheus-stack-prometheus-node-exporter-n4", service="kube-prometheus-stack-prometheus-node-exporter", endpoint="http-metrics", container="node-exporter"} 0.9x299

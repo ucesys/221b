@@ -68,7 +68,7 @@ func registerCaseworkBackup(r *backup.Registry, svc *casework.Service) {
 		return
 	}
 	r.Register(backup.Part{Name: "casework", Label: "Cases", Order: 260,
-		How:     "are added where missing: each case's ConfigMap whole, its record, analyses, proposed changes, fix, RCA, history and drafts; a case here stays as it is; Administration › AI › Cases are replaced",
+		How:     "are added where missing: each case's ConfigMap whole, its record, analyses, proposed changes, fix, RCA, history and drafts, and the snapshot of its evidence; a case here stays as it is; Administration › AI › Cases are replaced",
 		LeftOut: []string{"the cases' analysis runs (a history in the jobs' runs; analyze a case again for a new one)", "the analyses under way"},
 		Export: func(ctx context.Context, env *backup.Env) (any, error) {
 			x, err := svc.Export(ctx)
@@ -168,7 +168,7 @@ func (w *wiring) wireCasework(ctx context.Context) error {
 	// cluster; the exceptions go stale after Administration › AI › Cases' days.
 	caseSvc.SetLessons(lessonsSvc)
 	lessonsSvc.SetStaleDays(caseSvc.StaleDays)
-	// Mycroft › Exceptions names each exception's cluster, and New
+	// Library › Exceptions names each exception's cluster, and New
 	// exception offers the connected clusters with the validation rules
 	// seen on each (build 14).
 	lessonsSvc.SetClusters(caseSvc.ClusterList, caseSvc.ChecksSeen)

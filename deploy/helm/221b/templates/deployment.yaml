@@ -274,6 +274,22 @@ spec:
             {{- end }}
             - name: KUBELET_STATS
               value: {{ .Values.kubeletStats | quote }}
+            # Metrics (Phase 14, MX-02, MX-04): false, the console asks no
+            # cluster for metrics. With metrics.source, the Prometheus
+            # Service of this cluster, which the console asks through the
+            # API server's service proxy as <service>:<port>, the name the
+            # chart's Role grants (templates/metrics.yaml).
+            {{- $metricsSource := include "b221.metricsSource" . | fromJson }}
+            - name: METRICS_ENABLED
+              value: {{ include "b221.metricsOn" . | eq "true" | toString | quote }}
+            {{- if and (include "b221.metricsOn" .) $metricsSource.service }}
+            - name: METRICS_SOURCE_NAMESPACE
+              value: {{ $metricsSource.namespace | quote }}
+            - name: METRICS_SOURCE_SERVICE
+              value: {{ $metricsSource.service | quote }}
+            - name: METRICS_SOURCE_PORT
+              value: {{ $metricsSource.port | quote }}
+            {{- end }}
             # Whether Secrets are read at all (key names and sizes, TLS
             # certificates' names and validity, and Helm release records;
             # never values). Off hides the Helm tab.

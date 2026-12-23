@@ -21,6 +21,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/ucesys/221b/server/internal/access"
+	"github.com/ucesys/221b/server/internal/alerthistory"
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/apps"
 	"github.com/ucesys/221b/server/internal/audit"
@@ -33,6 +34,7 @@ import (
 	"github.com/ucesys/221b/server/internal/config"
 	"github.com/ucesys/221b/server/internal/credentials"
 	"github.com/ucesys/221b/server/internal/db"
+	"github.com/ucesys/221b/server/internal/earlywarnings"
 	"github.com/ucesys/221b/server/internal/fixes"
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/knowledge"
@@ -40,13 +42,16 @@ import (
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/leader"
 	"github.com/ucesys/221b/server/internal/lessons"
+	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/mail"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/nodessh"
 	"github.com/ucesys/221b/server/internal/options"
 	"github.com/ucesys/221b/server/internal/sessions"
 	"github.com/ucesys/221b/server/internal/settings"
 	"github.com/ucesys/221b/server/internal/sherlock"
+	"github.com/ucesys/221b/server/internal/signatures"
 	"github.com/ucesys/221b/server/internal/toolbox"
 	"github.com/ucesys/221b/server/internal/twoperson"
 	"github.com/ucesys/221b/server/internal/version"
@@ -126,6 +131,13 @@ type wiring struct {
 	// starts.
 	refused string
 
+	// metricsSvc is the clusters' metrics sources (observability.go).
+	metricsSvc *metrics.Service
+	// earlyWarnings keeps the namespaces watched (earlywarnings.go, M2).
+	earlyWarnings earlywarnings.Repo
+	// signatures are the early-warning rules (signatures.go, Phase 14 M2).
+	signatures *signatures.Service
+
 	// The settings and what is kept beside them (settings.go): spendBackend
 	// is their store, in the database.
 	shared       *settings.Service
@@ -157,6 +169,25 @@ type wiring struct {
 	// sessionRecords are the ended sessions' records, which the backup
 	// reads and merges into.
 	sessionRecords sessions.Archive
+
+	// The history of alerts (alerthistory.go, MX-35) and its days.
+	alertHistory     *alerthistory.PG
+	alertHistoryDays func(ctx context.Context) (int, error)
+	// alertHistoryEvery is how often the recorder looks; 0 is its 30 s (a
+	// test sets it).
+	alertHistoryEvery time.Duration
+	// planned knows of the changes under way (planned.go, MX-14).
+	planned plannedChanges
+	// Lestrade, the watch, and its store (lestrade.go, Phase 14 M2).
+	lestrade *lestradeWiring
+	// lestradeReady is the watch once made, for the judge's answers, which
+	// come from another goroutine (lestrade.go, Phase 14 M3).
+	lestradeReady atomic.Pointer[lestrade.Watch]
+	// explain is M3's snapshot, cases of anomalies and trends, and judge
+	// (verdicts.go).
+	explain *explainWiring
+	// The Timeline and the cluster's own alerts (timeline.go, Phase 14 M3).
+	timelineW *timelineWiring
 
 	// The jobs, the cases, Mycroft's knowledge and the proposed changes.
 	jobsW            *jobsWiring
@@ -323,6 +354,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireCredentials(ctx); err != nil {
 		return err
 	}
+	w.wireMetrics() // Observability (Phase 14)
 	if err := w.wireHelmRepos(); err != nil {
 		return err
 	}
@@ -336,6 +368,8 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireJobs(ctx); err != nil {
 		return err
 	}
+	w.wireAlertHistory()
+	w.wireSignatures(ctx) // Observability › Signatures (Phase 14 M2)
 	if err := w.wireIssues(ctx); err != nil {
 		return err
 	}
@@ -345,6 +379,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireCards(ctx); err != nil {
 		return err
 	}
+	w.wireEarlyWarnings() // Observability M2: the channels' and the namespaces' settings
 	if err := w.wireCasework(ctx); err != nil {
 		return err
 	}
@@ -353,6 +388,10 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	if err := w.wireBackups(ctx); err != nil {
 		return err
 	}
+	w.wirePlanned()     // the changes under way, which Lestrade asks (Phase 14 M2)
+	w.wireVerdicts(ctx) // the case snapshot and the AI judge (Phase 14 M3)
+	w.wireLestrade(ctx) // Lestrade, the watch (Phase 14 M2)
+	w.wireTimeline(ctx) // the Timeline and the cluster's own alerts (Phase 14 M3)
 	if err := w.wireAPI(); err != nil {
 		return err
 	}
@@ -364,6 +403,9 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	// leader.
 	w.jobsW.svc.SetAgents(agentRunner{ai: w.aiSvc.Service, engine: w.sherlockSvc, handler: w.handler, auth: w.authSvc})
 	go w.jobsW.svc.Run(ctx)
+	// The history of alerts is kept whether or not an alert job is on.
+	w.startAlertHistory(ctx)
+	w.startPlanned(ctx)
 	// The deployed roles are compared with the shipped ones every five
 	// minutes, for the Permissions page, the audit log and rbac.enforce;
 	// on the leader only, and at once when a replica becomes it.

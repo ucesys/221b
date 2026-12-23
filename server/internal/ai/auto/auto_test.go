@@ -25,6 +25,7 @@ func TestRulesPickFromWhatStartedTheRunAI45(t *testing.T) {
 		{"alert", RunInput{Trigger: "event", Event: "alert", CasePriority: -1}, Medium, Sonnet, Standard, "an alert", "", "an alert"},
 		{"report", RunInput{Trigger: "event", Event: "report", CasePriority: -1}, Medium, Sonnet, Standard, "a problem report", "", "a problem report"},
 		{"source", RunInput{Trigger: "event", Event: "source", CasePriority: -1}, Low, Haiku, Light, "a knowledge source changed", "", "a knowledge source changed"},
+		{"anomaly", RunInput{Trigger: "event", Event: "anomaly", CasePriority: -1}, Low, Haiku, Light, "an anomaly to triage", "", "an anomaly to triage"},
 		{"digest", RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1}, Low, Haiku, Light, "a daily digest", "on its schedule", "a daily digest, on its schedule"},
 		{"digest on production", RunInput{Trigger: "schedule", Kind: "daily-digest", CasePriority: -1, Production: true}, Low, Sonnet, Standard, "a daily digest of a production cluster", "on its schedule", "a daily digest of a production cluster, on its schedule"},
 		{"audit", RunInput{Trigger: "schedule", Kind: "nightly-audit", CasePriority: -1}, Medium, Sonnet, Standard, "a nightly audit", "on its schedule", "a nightly audit, on its schedule"},

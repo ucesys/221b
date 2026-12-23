@@ -153,6 +153,7 @@ func TestEveryKindOfWorkHasOneOwner(t *testing.T) {
 		ScriptReviewer:   {"Advise; never approve or rewrite."},
 		Mycroft:          {"Live state is not yours."},
 		Summarizer:       {"Do not diagnose."},
+		Wiggins:          {"Do not diagnose.", "You have no tools and read nothing else."},
 	}
 	for id, wants := range ends {
 		core := Core(id, false)
@@ -206,7 +207,8 @@ func TestInstructionsStayShort(t *testing.T) {
 	for _, info := range Catalog {
 		var roster []sherlock.RosterEntry
 		for _, other := range Catalog {
-			if other.ID != info.ID && other.ID != Sherlock {
+			// An agent that answers its job alone is in no list (roster).
+			if other.ID != info.ID && other.ID != Sherlock && !other.Alone && !info.Alone {
 				roster = append(roster, sherlock.RosterEntry{ID: other.ID, Name: other.Name, Purpose: other.Purpose})
 			}
 		}

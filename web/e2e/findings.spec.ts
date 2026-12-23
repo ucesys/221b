@@ -169,10 +169,10 @@ test('a run’s finding becomes a case; the next run of the same problem joins i
   const after = await getCase(page, f.case!)
   expect(after.seen?.count ?? 0).toBeGreaterThan(before.seen?.count ?? 0)
 
-  // The case's link opens its drawer in the Inbox, with the check and how often it was seen.
+  // The case's link opens its drawer over the run (MX-57), with the check and how often it was seen.
   await page.goto(`/#/aiops/jobs/runs/${second.id}`)
   await page.getByTestId(`finding-${again!.id}-routing-case`).click()
-  await expect(page).toHaveURL(new RegExp(`#/aiops/inbox/case/${after.number}$`))
+  await expect(page).toHaveURL(new RegExp(`#/aiops/jobs/runs/${second.id}\\?peek=case%3A${after.number}$`))
   const drawer = page.getByTestId('case-drawer')
   await expect(drawer.getByTestId('case-source-kind')).toHaveText('Agent')
   await expect(drawer.getByTestId('case-key')).toContainText(f.key?.check ?? '')
@@ -204,7 +204,7 @@ test('closed as an exception with a reason: the next run leaves the finding out 
   await drawer.getByTestId('case-exception-save').click()
   await expect(drawer.getByTestId('case-status')).toHaveText('Closed: exception')
   const link = drawer.getByTestId('case-closed-exception')
-  await expect(link).toHaveAttribute('href', /^#\/aiops\/mycroft\/exceptions\/EX-\d+$/)
+  await expect(link).toHaveAttribute('href', /^#\/aiops\/library\/exceptions\/EX-\d+$/)
   const exId = ((await link.textContent()) ?? '').trim()
 
   // The next run leaves it out, and the exception counts the match.
@@ -219,8 +219,8 @@ test('closed as an exception with a reason: the next run leaves the finding out 
   expect(exception.matches ?? 0).toBeGreaterThan(0)
   expect(exception.lastMatched).toBeTruthy()
 
-  // Mycroft › Exceptions shows how often it matched.
-  await page.goto(`/#/aiops/mycroft/exceptions/${exId}`)
+  // Library › Exceptions shows how often it matched.
+  await page.goto(`/#/aiops/library/exceptions/${exId}`)
   const card = page.locator(`[data-testid="exception"][data-id="${exId}"]`)
   await expect(card.getByTestId('exception-matches')).toContainText(/\d+ times?/)
 
@@ -259,8 +259,8 @@ test('closed as a known issue made from it: the next run records the problem on 
   expect(known.title).toBe(title)
   expect(known.stillPresent?.count ?? 0).toBeGreaterThan(0)
   expect(known.cases ?? []).toContain(c.id)
-  // Mycroft › Known issues shows it still seen, and the case closed as it.
-  await page.goto(`/#/aiops/mycroft/known/${kiId}`)
+  // Library › Known issues shows it still seen, and the case closed as it.
+  await page.goto(`/#/aiops/library/known/${kiId}`)
   await expect(page.getByTestId('known-still-present')).toContainText('×')
   await expect(page.getByTestId('known-linked')).toContainText(c.id)
 })

@@ -1,7 +1,7 @@
 // Validation rules (Phase 12, ADR-138): AIOps › Jobs › Validation rules
 // (in Mycroft until CF-89, whose old addresses lead there) lists the check
 // ids the agents name their findings by, built-in and added, as a table
-// as wide as the Mycroft tables; a SuperAdmin
+// as wide as the Library tables; a SuperAdmin
 // adds a rule, edits its meaning, retires it and makes it active again,
 // replaces one by another (the old id an alias of the new), and deletes a
 // rule added that nothing holds. Since CF-85 it is one table: the ids
@@ -111,7 +111,7 @@ test.afterAll(async ({ browser }) => {
   await page.close()
 })
 
-test('the validation rules are a table as wide as the Mycroft tables in Jobs, filtered by state and job, each opening in a drawer (ADR-138, CF-89)', async ({ page }) => {
+test('the validation rules are a table as wide as the Library tables in Jobs, filtered by state and job, each opening in a drawer (ADR-138, CF-89)', async ({ page }) => {
   // The old Mycroft address leads to Jobs › Validation rules, and says so in the address.
   await page.goto('/#/aiops/jobs/rules')
   await expect(page).toHaveURL(/#\/aiops\/jobs\/rules$/)

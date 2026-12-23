@@ -146,7 +146,7 @@ describe('Administration › AI › Knowledge › Uploaded documents', () => {
     const impact = await screen.findByTestId('source-impact')
     expect(calls.some((c) => c.url === '/api/v1/knowledge/uploads/added/note%20Backups.md' && c.init?.method === 'DELETE')).toBe(true)
     expect(within(impact).getByTestId('source-impact-pages').textContent).toBe('Backup policy')
-    expect(within(impact).getByTestId('source-impact-review').getAttribute('href')).toBe('#/aiops/mycroft/wiki?pages=pages%2Fpractice%2Fbackup.md')
+    expect(within(impact).getByTestId('source-impact-review').getAttribute('href')).toBe('#/aiops/library/wiki?pages=pages%2Fpractice%2Fbackup.md')
     fireEvent.click(within(impact).getByTestId('source-impact-rewrite'))
     expect((await within(impact).findByTestId('source-impact-sent')).textContent).toContain('Mycroft rewrites 1 page')
     expect(body('/api/v1/knowledge/rewrite')).toEqual([{ pages: ['pages/practice/backup.md'], title: 'Backups', why: 'removed' }])

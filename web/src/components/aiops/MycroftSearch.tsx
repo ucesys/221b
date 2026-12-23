@@ -1,4 +1,4 @@
-// One search across AIOps › Mycroft (Phase 12.1, KN-35): a box beside the
+// One search across AIOps › Library (Phase 12.1, KN-35): a box beside the
 // sub-tabs that searches the wiki's approved pages, the sources' excerpts,
 // the known issues, the fixes and the accepted exceptions together, as the
 // person may read them (GET /api/v1/aiops/mycroft/search). While it holds
@@ -41,7 +41,7 @@ export function findHref(h: FindHit): string {
     case 'exception':
       return h.id ? exceptionHref(h.id) : ''
     default:
-      // An excerpt opens its address; one with none (a note, an uploaded document) its source in Mycroft › Sources, by its item key '<source>:<id>' (web-api#13).
+      // An excerpt opens its address; one with none (a note, an uploaded document) its source in Library › Sources, by its item key '<source>:<id>' (web-api#13).
       return h.url || (h.source ? sourceHref(h.source.split(':')[0]!) : SOURCES_HREF)
   }
 }
@@ -64,7 +64,7 @@ export interface MycroftFind {
   onKey: (e: KeyboardEvent<HTMLInputElement>) => void
 }
 
-const errorText = (e: unknown) => (e instanceof CallError && e.status === 403 ? 'Your roles let you search nothing in Mycroft.' : e instanceof Error ? e.message : String(e))
+const errorText = (e: unknown) => (e instanceof CallError && e.status === 403 ? 'Your roles let you search nothing in the Library.' : e instanceof Error ? e.message : String(e))
 
 /** The Mycroft search: its query, the kind chosen, the results and the keyboard. */
 export function useMycroftFind(): MycroftFind {
@@ -150,7 +150,7 @@ const optionId = (i: number) => `mycroft-find-${i}`
 export function MycroftSearchBox({ find }: { find: MycroftFind }): JSX.Element {
   return (
     <label className="rk-field" style={{ flex: '0 1 380px', minWidth: 220 }}>
-      <span className="rk-sr">Search Mycroft</span>
+      <span className="rk-sr">Search the Library</span>
       <input
         type="search"
         role="combobox"

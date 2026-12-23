@@ -236,6 +236,9 @@ type consoleOptions struct {
 	// wait shortens the two minutes a start waits for its database.
 	wait time.Duration
 	args []string
+	// alertEvery shortens the 30 seconds between the looks of the history
+	// of alerts.
+	alertEvery time.Duration
 }
 
 // localUsers writes the chart's local accounts: one SuperAdmin. Her
@@ -289,7 +292,7 @@ func (c *simCluster) start(t *testing.T, o consoleOptions) *console {
 	serving := make(chan struct{})
 	go func() {
 		con.done <- serve(ctx, args, &hooks{logs: con.logs, audit: con.audit,
-			wiring: func(w *wiring) { w.databaseWait = o.wait },
+			wiring: func(w *wiring) { w.databaseWait, w.alertHistoryEvery = o.wait, o.alertEvery },
 			serving: func(w *wiring, addr string) {
 				con.w, con.url = w, "http://"+addr
 				close(serving)
@@ -461,6 +464,12 @@ func counts(tables map[string]string, but ...string) map[string]string {
 		}
 	}
 	return out
+}
+
+// rowCount reads the count a table's entry of tables starts with.
+func rowCount(v string) int {
+	n, _ := strconv.Atoi(strings.SplitN(v, " ", 2)[0])
+	return n
 }
 
 // differ names the keys two maps differ at.
@@ -723,6 +732,54 @@ func settled(t *testing.T, c *simCluster, cfg db.Config) {
 	t.Fatal("the console's records did not stand still in a minute")
 }
 
+// migrated waits up to 45 seconds for a scope of the settings to record a
+// one-time migration done (Settings.Migrated).
+func migrated(t *testing.T, cfg db.Config, scope, migration string) {
+	t.Helper()
+	d := dbtest.OpenConfig(t, cfg)
+	for deadline := time.Now().Add(45 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		var done bool
+		err := d.Pool().QueryRow(context.Background(), `SELECT COALESCE(value->'migrated' ? $2, false) FROM settings WHERE scope = $1`, scope, migration).Scan(&done)
+		if err == nil && done {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the settings' %s did not record the migration %q in 45 seconds (%v)", scope, migration, err)
+		}
+	}
+}
+
+// rowsOf is a table's rows, each as JSON cut at 300 characters, for a
+// failure to say which changed. The credentials' rows are left out: their
+// count says enough.
+func rowsOf(t *testing.T, cfg db.Config, table string) string {
+	t.Helper()
+	if table == "credentials" {
+		return "(not shown)"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	dsn := fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=disable", cfg.Host, cfg.Port, cfg.User, cfg.Name)
+	if cfg.PasswordFile != "" {
+		b, _ := os.ReadFile(cfg.PasswordFile)
+		dsn += " password=" + strings.TrimSpace(string(b))
+	}
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	rows, err := conn.Query(ctx, `SELECT left(row_to_json(x)::text, 300) FROM `+pgx.Identifier{table}.Sanitize()+` x ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(out, "\n")
+}
+
 // holdingText names the tables with a row that holds text in any column.
 func holdingText(t *testing.T, cfg db.Config, text string) map[string]int {
 	t.Helper()
@@ -760,10 +817,20 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 	}
 	resp.Body.Close()
 	settled(t, c, direct)
+	// The first start does its one-time work before it stops: the web
+	// pages added in Mycroft become web sites once the wiki has been read,
+	// at the start or at the knowledge jobs' next turn 30 seconds on (KN-46),
+	// and a start stopped before that left it to the start that followed,
+	// which then changed the settings (CI, December 23, 2026).
+	migrated(t, direct, "knowledge", "web-sites")
 	if err := first.stop(); err != nil {
 		t.Fatal(err)
 	}
 	held, records := tables(t, direct), c.records(t)
+	heldRows := map[string]string{}
+	for _, table := range unchangedByAStart {
+		heldRows[table] = rowsOf(t, direct, table)
+	}
 	if held["credentials"] == "" || !strings.HasPrefix(held["credentials"], "2 ") || strings.HasPrefix(held["clusters"], "0 ") {
 		t.Fatalf("the first start kept other records: %v", held)
 	}
@@ -795,13 +862,24 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 	if err := again.stop(); err != nil {
 		t.Error(err)
 	}
-	if got := differ(counts(held, "audit_events"), counts(tables(t, direct), "audit_events")); len(got) > 0 {
+	// Every start sweeps the history of alerts, and keeps the sweep, as it
+	// keeps its audit events: those two logs of what it did grow. So may
+	// the history itself, with the alerts a start saw: its recorder looks
+	// at once and then every 30 seconds, while it leads and its cluster
+	// has listed everything, so whether a start records an alert before
+	// it is stopped depends on how long it ran (on CI the start that
+	// followed did and the first did not). The history loses no row.
+	logs := []string{"audit_events", "alert_history_sweeps", "alert_history"}
+	after := tables(t, direct)
+	if got := differ(counts(held, logs...), counts(after, logs...)); len(got) > 0 {
 		t.Errorf("the tables' rows after the start that followed (before, after): %v", got)
 	}
-	after := tables(t, direct)
+	if n, m := rowCount(held["alert_history"]), rowCount(after["alert_history"]); m < n {
+		t.Errorf("the history of alerts lost rows over the starts: %d, then %d", n, m)
+	}
 	for _, table := range unchangedByAStart {
 		if held[table] != after[table] {
-			t.Errorf("%s changed over a start that gave up and the start that followed: %s, then %s", table, held[table], after[table])
+			t.Errorf("%s changed over a start that gave up and the start that followed: %s, then %s\nbefore:\n%s\nafter:\n%s", table, held[table], after[table], heldRows[table], rowsOf(t, direct, table))
 		}
 	}
 	// The session key's Secret and the accounts' are the two a start may

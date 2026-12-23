@@ -50,7 +50,6 @@ import {
   NO_VALIDATION_HINT,
   NO_VALIDATION_WHEN,
   applyOffer,
-  caseHref,
   caseNumber,
   caseShownStatus,
   caseStage,
@@ -101,8 +100,9 @@ import { exceptionHref } from '../../api/lessons'
 import { LiveContext } from '../../api/live'
 import { alertKeyOf, isActive } from '../../lib/alerts'
 import { useAIOpsItem } from '../../lib/aiopsItem'
-import { fmtAge, fmtClock, fmtTs } from '../../lib/format'
-import { clusterHref, useRoute, aiHref } from '../../lib/router'
+import { caseLink } from '../../lib/peek'
+import { dateInputValue, fmtAge, fmtClock, fmtTs } from '../../lib/format'
+import { alertsHref, useRoute, aiHref } from '../../lib/router'
 import { openWatson } from '../../lib/watsonFill'
 import { Drawer } from '../Drawer'
 import { Select } from '../Select'
@@ -111,6 +111,7 @@ import { runHref } from './jobsRoute'
 import { useRunNames } from './runNames'
 import { CaseChanges, Verification } from './CaseChanges'
 import { CaseCommands, CaseTroubleshoot, type CaseRun } from './CaseTroubleshoot'
+import { CaseEvidence } from './CaseEvidence'
 import { RunInWatson } from '../Sherlock'
 import { ConflictDialog, InPlace, useConflict, type ConflictChoice } from './InPlace'
 import { NewCaseDrawer, prefillOf } from './NewCase'
@@ -160,16 +161,13 @@ const isOutcome = (v: string | undefined): v is Outcome => !!v && (CLOSE_ORDER a
 
 const minutes = (m: number) => (m <= 0 ? 'none' : m % 1440 === 0 ? `${m / 1440} d` : m % 60 === 0 ? `${m / 60} h` : `${m} min`)
 
-/** Today in the browser, as a date input reads it. */
-function today(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+/** Today in the picked zone (MX-77), as a date input reads it. */
+const today = () => dateInputValue()
 
-/** A case named "C-12", linked to its drawer. */
+/** A case named "C-12", linked to its drawer: in the Inbox, or over the page where this drawer is open over another (MX-57). */
 export function CaseLink({ id, testId }: { id: string; testId?: string }) {
   return (
-    <a className="rk-link rk-mono" href={caseHref(id)} data-testid={testId}>
+    <a className="rk-link rk-mono" {...caseLink(id)} data-testid={testId}>
       {/^c-/i.test(id) ? id.toUpperCase() : `C-${id}`}
     </a>
   )
@@ -659,7 +657,7 @@ function AlertSource({ c }: { c: Case }) {
       {c.cluster && name && (
         <>
           {' · '}
-          <a className="rk-link" href={clusterHref(c.cluster, 'alerts', [], { q: name })} title={`Open the Alerts tab of ${c.clusterName || c.cluster}, filtered to ${name}`} data-testid="case-alert-link">
+          <a className="rk-link" href={alertsHref(c.cluster, { q: name })} title={`Open Observability › Alerts on ${c.clusterName || c.cluster}, filtered to ${name}`} data-testid="case-alert-link">
             on the Alerts tab
           </a>
         </>
@@ -804,7 +802,7 @@ function Closed({ c }: { c: Case }) {
           <a className="rk-link rk-mono" href={fixHref(c.fix)} data-testid="case-saved-fix">
             {c.fix}
           </a>{' '}
-          in Mycroft › Fixes.
+          in Library › Fixes.
         </span>
       )}
       {c.outcome === 'fix' && (
@@ -878,7 +876,7 @@ function CaseBody({
         </div>
       )}
       {c.suggestException && open && (
-        <div className="rk-callout" data-tone="warn" data-testid="case-suggest-exception" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="rk-callout" data-tone="warn" data-testid="case-suggest-exception" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 300px' }}>This validation rule was closed as no action needed three times. If it is acceptable here, an exception stops the agents reporting it.</span>
           {c.mayChange && allowed.has('exception') && (
             <button className="rk-btn" data-size="sm" disabled={busy} onClick={() => onCloseAs('exception')} data-testid="case-suggest-exception-open">
@@ -890,7 +888,7 @@ function CaseBody({
 
       {c.mergeSuggestion && open && (
         // The analysis says it has the same cause as another open case (CF-118): one click merges it (CF-119).
-        <div className="rk-callout" data-testid="case-merge-suggestion" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="rk-callout" data-testid="case-merge-suggestion" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 300px' }}>
             <strong>Same cause.</strong> The analysis says this case has the same cause as <CaseLink id={c.mergeSuggestion.id} /> {c.mergeSuggestion.title}. Merging closes this one and moves its alerts there.
           </span>
@@ -1044,6 +1042,8 @@ function CaseBody({
       <Links c={c} />
 
       <Signals c={c} />
+
+      <CaseEvidence caseId={c.id} />
 
       {(c.detail || c.pruned || (edit && !report)) && (
         <Sec title={report ? 'In their words' : 'Detail'}>
@@ -1851,7 +1851,7 @@ function FixFields({ c, busy, text, onText, rca, onRCA, onDrafted, onCancel, act
       <label className="cs-inline" style={{ alignItems: 'flex-start', color: 'var(--fg)' }}>
         <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} data-testid="case-save-fix" />
         <span>
-          Save fix <span className="tb-hint">It becomes a fix in Mycroft › Fixes, given to the agents for the cases like it.</span>
+          Save fix <span className="tb-hint">It becomes a fix in Library › Fixes, given to the agents for the cases like it.</span>
         </span>
       </label>
       <FormButtons busy={busy || drafting} ready={ready} label="Close as fixed" testId="case-fix-save" onCancel={onCancel} onSave={save} err={err} />
@@ -2109,7 +2109,7 @@ function ExceptionFields({ c, busy, onCancel, act, err, onDone }: FormProps) {
       <span className="tb-hint" style={{ fontSize: 12.5 }}>
         The agents stop reporting {k ? <span className="rk-mono">{k.check}</span> : 'this validation rule'}
         {k ? (k.object ? ` on ${k.object}` : ' cluster-wide') : ''}
-        {k?.cluster ? ` in ${k.cluster}` : ''}. Mycroft › Exceptions lists it, with how often it matched; it can be removed there.
+        {k?.cluster ? ` in ${k.cluster}` : ''}. Library › Exceptions lists it, with how often it matched; it can be removed there.
       </span>
       <label className="cs-lbl">
         Justification (required)

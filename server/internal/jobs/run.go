@@ -771,7 +771,9 @@ func (s *Service) file(ctx context.Context, j Job, k Kind, r Run, ev *Event, at 
 		}
 		if p.Condition.Kind == "" {
 			p.Condition.Kind = "none"
-			if ev != nil && ev.Kind == EventAlert {
+			// An early warning's key names no row of the Alerts tab, and what it
+			// predicts may never fire: its proposals wait on no alert.
+			if ev != nil && ev.Kind == EventAlert && strings.HasPrefix(ev.Key, "alert:") {
 				p.Condition = Condition{Kind: "alert-firing", Args: map[string]any{"cluster": ev.Cluster, "key": strings.TrimPrefix(ev.Key, "alert:"+ev.Cluster+"/")}}
 			}
 		}
@@ -984,12 +986,12 @@ func (s *Service) Tick(ctx context.Context) {
 			continue
 		}
 		status, why := "", ""
-		loc := sc.Location()
+		// In UTC, which the console shows in the zone the person picked (MX-83).
 		switch {
 		case !run:
-			status, why = StatusMissed, fmt.Sprintf("missed: the console was not running at %s, and a run more than %s late is not made; the next is %s", due.In(loc).Format("2 Jan 15:04 MST"), grace.Round(time.Minute), sc.Next(now).In(loc).Format("2 Jan 15:04 MST"))
+			status, why = StatusMissed, fmt.Sprintf("missed: the console was not running at %s, and a run more than %s late is not made; the next is %s", RunStamp(due), grace.Round(time.Minute), RunStamp(sc.Next(now)))
 		case s.busy(j.ID) && j.SkipOverlap:
-			status, why = StatusSkipped, fmt.Sprintf("skipped: the run before %s was still going", due.In(loc).Format("2 Jan 15:04 MST"))
+			status, why = StatusSkipped, fmt.Sprintf("skipped: the run before %s was still going", RunStamp(due))
 		}
 		claimed, err := s.claim(ctx, j.ID, due)
 		if err != nil || !claimed {
@@ -1085,7 +1087,9 @@ func takes(j Job, k Kind, ev Event) bool {
 	if ev.JobKind != "" && ev.JobKind != k.ID {
 		return false
 	}
-	if ev.Kind == EventAlert && j.When.Severity == SeverityError && ev.Severity != SeverityError {
+	// A run a person asked for by a click takes any severity (Diagnose
+	// on an anomaly, after M3).
+	if ev.Kind == EventAlert && j.When.Severity == SeverityError && ev.Severity != SeverityError && !ev.Asked {
 		return false
 	}
 	return true
@@ -1094,7 +1098,7 @@ func takes(j Job, k Kind, ev Event) bool {
 // repeat takes an event in as a repeat of the run it started, when one did
 // within the window (JB-11): that run's repeats count, nothing new runs.
 func (s *Service) repeat(ctx context.Context, j Job, ev Event) (Run, bool) {
-	if ev.Key == "" {
+	if ev.Key == "" || ev.Asked {
 		return Run{}, false
 	}
 	now := s.o.Now().UTC()
@@ -1303,22 +1307,25 @@ func (s *Service) watchAlerts(ctx context.Context, rec jobsRecord, read func() [
 		s.armed[c] = ok
 	}
 	s.mu.Unlock()
-	loc, err := time.LoadLocation(s.o.TimeZone)
-	if err != nil {
-		loc = time.UTC
-	}
 	slices.SortFunc(fire, func(a, b Alert) int { return strings.Compare(a.Cluster+"/"+a.Key, b.Cluster+"/"+b.Key) })
 	for _, a := range fire {
 		what := a.Reason
 		if what == "" {
 			what = a.Status
 		}
-		label := fmt.Sprintf("Alert %s on %s at %s", what, a.Object(), s.o.Now().In(loc).Format("15:04"))
+		label := fmt.Sprintf("Alert %s on %s at %s", what, a.Object(), s.o.Now().UTC().Format("15:04 UTC"))
 		if name := s.clusterName(a.Cluster); name != "" && len(s.clusters()) > 1 {
 			label += " (" + name + ")"
 		}
 		s.fire(rec, Event{Kind: EventAlert, Cluster: a.Cluster, Key: "alert:" + a.Cluster + "/" + a.Key, Label: label, Severity: a.Severity, Ref: "alert:" + a.Cluster + "/" + a.Key, Data: a})
 	}
+}
+
+// RunStamp says a run's moment as its note says it: the day and time in
+// UTC, "21 Dec 09:00 UTC", which the console shows in the zone the person
+// picked (MX-83).
+func RunStamp(t time.Time) string {
+	return t.UTC().Format("2 Jan 15:04 UTC")
 }
 
 // ---------- runs and findings ----------

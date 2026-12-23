@@ -9,7 +9,8 @@ import { NetworksTab } from './components/NetworksTab'
 import { PeekPane } from './components/PeekPane'
 import { PoliciesTab } from './components/PoliciesTab'
 import { StorageTab } from './components/StorageTab'
-import { AlertsTab } from './components/AlertsTab'
+// --- Observability (Phase 14, MX-33) ---
+import { ObservabilityPage } from './components/observability/ObservabilityPage'
 import { Banners } from './components/Banners'
 import { DatabaseBanner } from './components/DatabaseBanner'
 import { ClusterEditor } from './components/ClusterEditor'
@@ -26,19 +27,22 @@ import { AdminPageView } from './components/AdminPage'
 import { TipLayer } from './components/TipLayer'
 import { LoadingMessage } from './components/Loading'
 import { Toast } from './components/Toast'
+import { objectOver, peekClickHash } from './lib/peek'
+import { onShowToast, type ToastMessage } from './lib/toast'
 import { TopBar, type Theme } from './components/TopBar'
 import { StarPrompt } from './components/StarPrompt'
 import { alertBannersShown, badgeOf, badgeOfCount, bannersOf, tabTone } from './lib/alerts'
 import { aiopsTabOf, alertsOn, areaOf } from './lib/alertsShown'
 import { casesAccess, useIssueMe, useIssueMeSettled } from './lib/cases'
 import { usePref } from './lib/prefs'
+import { useZone } from './lib/zone'
 import { accessBadge } from './lib/rbac'
 import { findings as policyFindings, flagOf as policyFlag, modelOf as policyModel } from './lib/policies'
-import { apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, href, LOCAL, navigate, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
+import { alertsHref, apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, LOCAL, navigate, OBSERVABILITY_TABS, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
 import { askSherlock, useSherlock } from './api/sherlock'
 import { askedText, sendToWatson, useWatson, WatsonError, watsonShows, type Send, type WatsonItem } from './api/watson'
 import { canPopOut, clusterTroubleshootQuestion, focusPopup, onPop, opensHere, popOut, post, reviewQuestion, usePopped, WINDOW_VIEWS, type Pane } from './lib/sherlock'
-import { openTarget, SherlockContext, SherlockPane } from './components/Sherlock'
+import { SherlockContext, SherlockPane } from './components/Sherlock'
 import { Dock, PoppedOutFab, type DockMode } from './components/Dock'
 import { autoRunReads, WatsonContext, watsonOff, WatsonPane } from './components/Watson'
 import { askContext, useUIControl } from './lib/uiWindow'
@@ -163,8 +167,10 @@ type Editing = string | null | undefined
 
 function Shell() {
   const live = useLiveMeta()
-  // Every date and time follows the format the settings carry.
+  // Every date and time follows the format the settings carry,
+  // in the zone the top bar picks: a new zone draws every page again (MX-77).
   setTimeFormat(live.settings?.timeFormat)
+  useZone()
   // Show costs (CF-40): every dollar amount follows the setting the settings carry.
   const showCostsSetting = live.settings?.showCosts
   useEffect(() => {
@@ -178,8 +184,10 @@ function Shell() {
   const { clusters, loaded: clustersLoaded } = useClusters()
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [editing, setEditing] = useState<Editing>(undefined)
-  const [toast, setToast] = useState('')
+  const [toast, setToast] = useState<string | ToastMessage>('')
   const clearToast = useCallback(() => setToast(''), [])
+  // A toast with a link, from deep in a page (MX-57).
+  useEffect(() => onShowToast(setToast), [])
   const closeEditor = useCallback(() => setEditing(undefined), [])
 
   const changeTheme = (t: Theme) => {
@@ -191,17 +199,40 @@ function Shell() {
   const editOrig = editing ? clusters.find((c) => c.id === editing) : undefined
   // A cluster whose connection could not even start has no data: its page
   // says why. One that is not there at all gets the same page's notice.
-  const view = route.view === 'home' ? 'home' : route.view === 'admin' ? 'admin' : route.view === 'aiops' ? 'aiops' : route.view === 'cluster' || (clustersLoaded && (!summary || summary.state === 'failed')) ? 'cluster' : 'tabs'
+  const view =
+    route.view === 'home'
+      ? 'home'
+      : route.view === 'admin'
+        ? 'admin'
+        : route.view === 'aiops'
+          ? 'aiops'
+          : route.view === 'observability'
+            ? 'observability'
+            : route.view === 'cluster' || (clustersLoaded && (!summary || summary.state === 'failed'))
+              ? 'cluster'
+              : 'tabs'
   // The Helm tab needs Secrets; with them off it is not offered.
   const tab = route.tab === 'helm' && live.cluster?.secrets === 'off' ? FIRST_TAB : route.tab
-  const tabLabel = TABS.find((t) => t.id === tab)?.label ?? 'Alerts'
+  const tabLabel = TABS.find((t) => t.id === tab)?.label ?? 'Nodes'
+  const obsLabel = OBSERVABILITY_TABS.find((t) => t.id === route.path[0])?.label ?? 'Alerts'
   const clusterName = summary?.name ?? live.cluster?.name ?? ''
 
   useEffect(() => {
-    document.title = view === 'home' ? 'Clusters · 221B' : view === 'admin' ? 'Administration · 221B' : view === 'aiops' ? 'AIOps · 221B' : clusterName ? `${clusterName} · ${view === 'cluster' ? 'Connection' : tabLabel} · 221B` : '221B'
+    document.title =
+      view === 'home'
+        ? 'Home · 221B'
+        : view === 'admin'
+          ? 'Administration · 221B'
+          : view === 'aiops'
+            ? 'AIOps · 221B'
+            : view === 'observability'
+              ? `${obsLabel} · Observability · 221B`
+              : clusterName
+                ? `${clusterName} · ${view === 'cluster' ? 'Connection' : tabLabel} · 221B`
+                : '221B'
     document.documentElement.style.colorScheme = theme
     document.body.style.background = theme === 'dark' ? '#0D1013' : '#F2F3F5'
-  }, [clusterName, tabLabel, theme, view])
+  }, [clusterName, tabLabel, theme, view, obsLabel])
 
   const onSaved = (c: ClusterSummary, added: boolean) => {
     setEditing(undefined)
@@ -314,7 +345,9 @@ function Shell() {
         if (m.type !== 'open') return
         const here = currentRoute()
         if (!opensHere(m, WINDOW_ID, here.cluster)) return
-        const hash = m.cluster === here.cluster && here.view === 'tabs' ? openTarget(m.target) : 'peek' in m.target ? clusterHref(m.cluster, FIRST_TAB, [], { peek: m.target.peek }) : m.target.href
+        // Over the page, as a link in the page opens it (MX-58), on a page that spans clusters in the object's.
+        const over = here.view !== 'cluster' && (m.cluster === here.cluster || here.view === 'observability' || here.view === 'aiops')
+        const hash = 'peek' in m.target ? (over ? peekClickHash(m.target.peek, m.cluster) : clusterHref(m.cluster, FIRST_TAB, [], { peek: m.target.peek })) : m.target.href
         if (hash) navigate(hash)
         window.focus()
       }),
@@ -323,7 +356,7 @@ function Shell() {
   const [sherlockFill, setSherlockFill] = useState('')
   const sherlockApi = {
     // Sherlock in Cases (IB-10): its pages may ask too.
-    available: !!sherlock.status?.available && (view === 'tabs' || view === 'aiops'),
+    available: !!sherlock.status?.available && (view === 'tabs' || view === 'aiops' || view === 'observability'),
     ask: (q: string, over?: boolean) => {
       const away = popped
       if (!away && (over || dock.mode === 'min')) setDock({ ...dock, mode: over ? 'max' : 'open', pane: 'sherlock' })
@@ -397,10 +430,14 @@ function Shell() {
   // and close the answer's stream. It follows once the answer is done, and
   // a move after Sherlock's own navigation is Sherlock's (web-lib#10).
   const answering = useAnswering()
+  // Nor while an object is open over the page: its link moved the address
+  // to the object's cluster, where it is read (MX-58). Closed, the dock
+  // goes back to the item's.
+  const peekedObject = objectOver(route.params)
   useEffect(() => {
-    if (answering || !itemCluster || itemCluster === route.cluster || !clusters.some((c) => c.id === itemCluster)) return
+    if (answering || peekedObject || !itemCluster || itemCluster === route.cluster || !clusters.some((c) => c.id === itemCluster)) return
     followUp(() => navigate(withParams({ ...currentRoute(), cluster: itemCluster }, {}), true))
-  }, [answering, itemCluster, route.cluster, clusters])
+  }, [answering, peekedObject, itemCluster, route.cluster, clusters])
   // Open in Watson: Watson's pane on that cluster, the command in its box.
   const [watsonFill, setWatsonFill] = useState<WatsonFill | null>(null)
   useEffect(
@@ -585,7 +622,7 @@ function Shell() {
             <DatabaseBanner />
             {/* Star 221B on GitHub (CU-21): every SuperAdmin, until they tick Never show again; the server says whom it asks. */}
             {me?.admin && <StarPrompt />}
-            {view !== 'home' && view !== 'admin' && view !== 'aiops' && (
+            {view !== 'home' && view !== 'admin' && view !== 'aiops' && view !== 'observability' && (
               <Banners
                 cluster={live.cluster}
                 stream={live.stream}
@@ -594,13 +631,15 @@ function Shell() {
                 pageHref={view === 'tabs' ? clusterPageHref(route.cluster) : undefined}
                 accessError={live.accessError}
                 alerts={view === 'tabs' && tab !== 'alerts' && alertBannersShown(live.settings) ? bannersOf(alerts.rows, now) : []}
-                alertsHref={href('alerts')}
+                alertsHref={alertsHref(route.cluster)}
               />
             )}
             {view === 'home' ? (
-              <HomePage me={me} onAdd={() => setEditing(null)} onEdit={(id) => setEditing(id)} />
+              <HomePage me={me} now={now} />
             ) : view === 'admin' ? (
-              <AdminPageView route={route} me={me} now={now} cluster={live.cluster} onToast={setToast} settings={live.settings} refreshedAt={live.refreshedAt} />
+              <AdminPageView route={route} me={me} now={now} cluster={live.cluster} onToast={setToast} settings={live.settings} refreshedAt={live.refreshedAt} onEditCluster={setEditing} />
+            ) : view === 'observability' ? (
+              <ObservabilityPage route={route} me={me} now={now} onToast={setToast} />
             ) : view === 'aiops' ? (
               <AIOpsPage route={route} me={me} onToast={setToast} alerts={counts.alerts} clusterName={live.cluster?.name} />
             ) : view === 'cluster' ? (
@@ -618,7 +657,6 @@ function Shell() {
                 {tab === 'nodes' && <NodesTab {...common} me={me} />}
                 {tab === 'fleets' && <FleetsTab {...common} me={me} />}
                 {isAutomationTab(tab) && <AutomationTab {...common} me={me} />}
-                {tab === 'alerts' && <AlertsTab {...common} />}
                 {tab === 'pods' && <PodsTab {...common} />}
                 {tab === 'namespaces' && <NamespacesTab {...common} />}
                 {tab === 'services' && <ServicesTab {...common} />}
@@ -701,7 +739,8 @@ function Shell() {
               />
             )}
             {popped && <PoppedOutFab onFocus={() => focusPopup()} onDock={() => post({ type: 'close' })} />}
-            {view === 'tabs' && <PeekPane route={route} cluster={live.cluster} now={now} onToast={setToast} />}
+            {/* Over every page since MX-57 and MX-58: a case or an object opens over the page you are on. */}
+            {view !== 'cluster' && <PeekPane route={route} cluster={live.cluster} now={now} onToast={setToast} clusterName={(c) => clusters.find((x) => x.id === c)?.name ?? c} />}
             {popped && <ViewAnnouncer />}
             {editing === null && <ClusterEditor key="+" orig={null} now={now} onClose={closeEditor} onSaved={onSaved} onRemoved={onRemoved} />}
             {editing && editOrig && <ClusterEditor key={editing} orig={editOrig} now={now} onClose={closeEditor} onSaved={onSaved} onRemoved={onRemoved} />}

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// --- AIOps › Mycroft › Sources lists sources, not files (phase-13.1-ai, KN-50, MY-13) ---
+// --- AIOps › Library › Sources lists sources, not files (phase-13.1-ai, KN-50, MY-13) ---
 //
 // The page lists one row a source: its name and kind, how many items it
 // holds (with how many failed or are excluded), on or off, and when its
@@ -31,7 +31,7 @@ type SourceSync struct {
 	Every bool `json:"every,omitempty"`
 }
 
-// SourceSummary is a source as AIOps › Mycroft › Sources lists it.
+// SourceSummary is a source as AIOps › Library › Sources lists it.
 type SourceSummary struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`

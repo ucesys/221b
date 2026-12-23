@@ -4,7 +4,7 @@ import { Loading } from './Loading'
 import type { ClusterInfo, ObjectDetails, ObjectRow, PodView } from '../api/types'
 import { Tone } from '../columns/cells'
 import { POD_COLUMNS, podLabel, podTerms } from '../columns/pods'
-import { fMem, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
+import { fMem, fmtAge, fmtTs, serverTimes, nWord } from '../lib/format'
 import { hiddenText, hides } from '../lib/hidden'
 import { kindNameOf, WORKLOAD_KINDS } from '../lib/kinds'
 import { apiPath, href, navigate } from '../lib/router'
@@ -21,10 +21,13 @@ import { ObjectSections } from './ObjectSections'
 import { ScrollBox, Table, TR } from './Table'
 import { YamlView } from './YamlView'
 import { Paged } from './Paged'
+import { MetricsTab } from './MetricsTab'
 
 interface Props {
   /** The kind as the rows carry it: "Deployment". */
   kind: string
+  /** The tab it opens on (a chart's object opens on Metrics); Details otherwise. */
+  tab?: 'metrics'
   namespace: string
   name: string
   /** The row from the table, for the header while the details load. */
@@ -39,7 +42,7 @@ interface Props {
   onToast: (msg: string) => void
 }
 
-type DrawerTabId = 'details' | 'pods' | 'events' | 'yaml'
+type DrawerTabId = 'details' | 'metrics' | 'pods' | 'events' | 'yaml'
 
 function fBytes(n: number): string {
   return n < 1024 ? `${n} B` : fMem(n)
@@ -51,9 +54,9 @@ function fBytes(n: number): string {
  * pods a workload runs, its events and its YAML. Opening a pod or an owner
  * from here opens that object's drawer in place.
  */
-export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now, linkTo, onClose, onToast }: Props) {
+export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now, linkTo, onClose, onToast, tab: opensOn }: Props) {
   const kindName = kindNameOf(kind)
-  const [tab, setTab] = useState<DrawerTabId>('details')
+  const [tab, setTab] = useState<DrawerTabId>(opensOn ?? 'details')
   const details = useDetails<ObjectDetails>(apiPath(`objects/${encodeURIComponent(kindName)}/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`))
   const d = details.data
   const deleted = (gone || details.gone) && !details.forbidden
@@ -70,13 +73,15 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
 
   const tabs = [
     { id: 'details', label: 'Details' },
+    // A workload's charts (MX-09): its kind names its pods.
+    ...(WORKLOAD_KINDS.has(kind) ? [{ id: 'metrics', label: 'Metrics' }] : []),
     ...(workload ? [{ id: 'pods', label: 'Pods', count: podsHidden ? undefined : d?.pods.length }] : []),
     { id: 'events', label: 'Events', count: eventsHidden ? undefined : d?.events.length },
     { id: 'yaml', label: 'YAML' },
   ]
 
   const facts: [string, string][] = [
-    ...(d?.facts ?? []).map((f) => [f.label, localTimes(f.value)] as [string, string]),
+    ...(d?.facts ?? []).map((f) => [f.label, serverTimes(f.value)] as [string, string]),
     ['Namespace', ns],
     ...(head ? ([['Created', `${fmtTs(head.created)} · ${fmtAge(head.created, now)} ago`]] as [string, string][]) : []),
     ...(d
@@ -292,6 +297,7 @@ export function ObjectPanel({ kind, namespace: ns, name, row, gone, cluster, now
           <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }}>Pods whose owners lead to this {kind}, through its ReplicaSets or Jobs. Click a pod for its containers, events and logs.</p>
         </>
       )}
+      {tab === 'metrics' && WORKLOAD_KINDS.has(kind) && <MetricsTab kind="workload" workloadKind={kindName} namespace={ns} name={name} />}
       {d && tab === 'events' && <EventsTable events={d.events} now={now} hidden={eventsHidden} />}
       {tab === 'yaml' && !deleted && <YamlView kind={kindName} namespace={ns} name={name} onToast={onToast} />}
       {tab === 'yaml' && deleted && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>The {kind} is gone, so there is no YAML to read.</p>}

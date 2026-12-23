@@ -3,9 +3,11 @@ import { ageText, AUTH_LABELS, CA_LABELS, ClusterError, credText, envOf, expiryT
 import { Loading } from './Loading'
 import type { Me } from '../api/types'
 import { fmtTs } from '../lib/format'
-import { HOME, type Route } from '../lib/router'
+import { adminHref, type Route } from '../lib/router'
 import { ErrorIcon, WarnIcon } from './Icons'
 import { TestSteps } from './TestSteps'
+import { useHome } from '../api/home'
+import { ClusterCard } from './ClusterCard'
 
 interface Props {
   route: Route
@@ -30,12 +32,15 @@ export function clusterFacts(c: ClusterSummary, now: number): [string, string, s
 
 /**
  * A cluster's own page (P3-07): its connection as the console sees it,
- * with the state, the last test and the way to fix it. Everyone can read
- * it; administrators edit and test from here.
+ * with the state, the last test and the way to fix it, and since MX-59 its
+ * health and use, the card the home page had. Everyone can read it;
+ * administrators edit and test from here.
  */
 export function ClusterPage({ route, me, now, onEdit }: Props) {
   const { clusters, loaded, error } = useClusters()
   const c = clusters.find((x) => x.id === route.cluster)
+  // Its health and use, the card the home page had (MX-59).
+  const health = useHome().clusters.find((x) => x.id === route.cluster)
   const [test, setTest] = useState<TestResult | null>(null)
   const [testing, setTesting] = useState(false)
   const [testErr, setTestErr] = useState('')
@@ -62,8 +67,8 @@ export function ClusterPage({ route, me, now, onEdit }: Props) {
           {loaded ? <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{`No cluster named “${route.cluster}”`}</h1> : <Loading />}
           {loaded && <p style={{ margin: 0, maxWidth: '60ch', fontSize: 13, color: 'var(--fg2)' }}>{error ? error : 'It may have been removed, or the link may be from another console.'}</p>}
           {loaded && (
-            <a className="rk-btn" href={HOME} style={{ height: 32 }}>
-              Back to every cluster
+            <a className="rk-btn" href={adminHref('clusters')} style={{ height: 32 }}>
+              See every cluster
             </a>
           )}
         </section>
@@ -147,6 +152,7 @@ export function ClusterPage({ route, me, now, onEdit }: Props) {
             ))}
           </dl>
         </section>
+        {health && <ClusterCard c={health} onItsPage />}
         {(shownTest || testing || testErr) && (
           <section className="rk-card" aria-label="Connection test" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

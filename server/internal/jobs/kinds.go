@@ -25,6 +25,10 @@ const (
 	KindBackup = "backup-s3"
 	// KindCase is the case analysis job's (package casework).
 	KindCase = "case-analysis"
+	// KindAnomalyTriage is Wiggins' triage of each confirmed anomaly, and
+	// the AI judge's questions on metrics (after M3, the owner, December
+	// 16, 2026). KindTriage is Case triage, another job.
+	KindAnomalyTriage = "anomaly-triage"
 )
 
 // The agents' ids (package ai's).
@@ -32,6 +36,7 @@ const (
 	agentAuditor        = "auditor"
 	agentTroubleshooter = "troubleshooter"
 	agentSummarizer     = "summarizer"
+	agentWiggins        = "wiggins"
 )
 
 // --- Jobs and findings, round 2 (Phase 12, wave 5) ---
@@ -73,11 +78,25 @@ func (s *Service) RegisterBuiltins() {
 		Task:     AlertTask,
 		Reads:    "The alert as the Alerts tab shows it, then on its cluster, read-only: the object, its events, its logs and what it depends on. Run now diagnoses at most three alerts firing now.",
 		Proposes: ProposesFindings,
-		Default:  When{Event: EventAlert, Severity: SeverityWarning},
+		Default:  When{Event: EventAlert, Severity: DefaultSeverity},
 		Budget:   Budget{RunUSD: 2, DayUSD: 10},
 		Events:   []string{EventAlert},
 		Checks:   AlertChecks,
 		Run:      s.runAlert})
+	s.o.Kinds.Register(Kind{ID: KindAnomalyTriage, Label: "Anomaly triage", Agent: agentWiggins, AgentName: "Wiggins", Order: 31,
+		Does: "Says of each confirmed anomaly whether it is worth a case, and answers the AI judge's questions on metrics",
+		Reads: "Nothing of its own: one call with no tools. It is given, quoted as data, the anomaly's sentence and finding, its chart thinned to about 60 points, the changes, events and alerts on its object and node, " +
+			"the other anomalies there, the matching known issues and accepted exceptions, and what was decided on the same check before (the last 5), in about 6,000 tokens at most.",
+		Proposes: "A verdict on each anomaly: case, watch or dismiss, with why. In Pilot it is only recorded. In Live a case is opened for case (with the anomaly's evidence, at the priority it suggests, P3 when none), " +
+			"the anomaly stays listed with its note for watch, and is dismissed with the reason for dismiss. No finding and no proposed change.",
+		Default:       When{Event: EventAnomaly},
+		Budget:        Budget{RunUSD: 0.05, DayUSD: 1},
+		Events:        []string{EventAnomaly},
+		NoFindings:    true,
+		Single:        true,
+		Modes:         true,
+		SecondOpinion: true,
+		Run:           s.runTriage})
 	s.o.Kinds.Register(Kind{ID: KindDigest, Label: "Daily digest", Agent: agentSummarizer, AgentName: "Summarizer", Order: 60,
 		Does:        "What changed in the last 24 hours, from the audit log and the runs",
 		Task:        DigestTask,

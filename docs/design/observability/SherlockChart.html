@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sherlock's answer · its chart</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div id="top" style="max-width: 1000px; margin: 0 auto; background: #fff; min-height: 100vh; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid #e1e4e8"><span style="display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 11px; background: #0a6e69; color: #fff; flex: none"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg></span><b style="font-size: 14px">Sherlock</b><span class="dim">Answers questions about lakehouse-prod</span><a class="btn" href="#top" style="margin-left: auto; min-height: 28px">New chat</a></div>
+<div style="padding: 18px 16px 28px; display: flex; flex-direction: column; gap: 14px">
+<div style="align-self: flex-end; background: #e1f0ee; border-radius: 12px; padding: 8px 12px; font-size: 13.5px">Why did executor-3 of analytics restart?</div>
+<div style="display: flex; align-items: center; gap: 8px"><span style="display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 11px; background: #0a6e69; color: #fff; flex: none"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg></span><b>Sherlock</b></div>
+<div style="display: flex; flex-direction: column; gap: 3px; font-size: 12px" class="dim">
+<span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#19703a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3 3 7-7"/></svg> Query the metrics: <span class="mono">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</span> over 40m</span>
+<span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#19703a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3 3 7-7"/></svg> Read pod analytics/executor-3</span></div>
+<p style="margin: 0; font-size: 13.5px; max-width: 700px"><a href="PodMetrics.html">analytics/executor-3</a> dropped one connection on the fabric network at 14:00:10 and restarted at 14:12, twelve minutes later: the chart shows its counter going from 0 to 1, and back to 0 with the new container. The other five executors dropped none in the window. This is what the signature <span class="mono">analytics.fabric-drop</span> warns of: one drop is followed by the loss of an executor in about 80% of cases.</p>
+<section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">pod analytics/executor-3 · Dec 4, 13:40 to 14:20 · a point every 10 s</span><span class="mono dim" style="margin-left: auto">0</span></div><svg viewBox="0 0 920 170" role="img" aria-label="fabric_connection_drops_total from 0 to 1, last 0.">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M36 146.0H910" stroke="#c9cfd6"/>
+<text x="30" y="149.5" font-size="10.5" fill="#5b636e" text-anchor="end">0</text>
+<path d="M36 20.0H910" stroke="#eceef1"/>
+<text x="30" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end">1</text>
+<text x="36.0" y="162" font-size="10.5" fill="#5b636e" text-anchor="start">13:40</text>
+<text x="254.5" y="162" font-size="10.5" fill="#5b636e" text-anchor="middle">13:50</text>
+<text x="473.0" y="162" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<text x="691.5" y="162" font-size="10.5" fill="#5b636e" text-anchor="middle">14:10</text>
+<text x="910.0" y="162" font-size="10.5" fill="#5b636e" text-anchor="end">14:20</text>
+<polyline points="36.0,146.0 39.6,146.0 43.3,146.0 46.9,146.0 50.6,146.0 54.2,146.0 57.9,146.0 61.5,146.0 65.1,146.0 68.8,146.0 72.4,146.0 76.1,146.0 79.7,146.0 83.3,146.0 87.0,146.0 90.6,146.0 94.3,146.0 97.9,146.0 101.5,146.0 105.2,146.0 108.8,146.0 112.5,146.0 116.1,146.0 119.8,146.0 123.4,146.0 127.0,146.0 130.7,146.0 134.3,146.0 138.0,146.0 141.6,146.0 145.2,146.0 148.9,146.0 152.5,146.0 156.2,146.0 159.8,146.0 163.5,146.0 167.1,146.0 170.7,146.0 174.4,146.0 178.0,146.0 181.7,146.0 185.3,146.0 188.9,146.0 192.6,146.0 196.2,146.0 199.9,146.0 203.5,146.0 207.2,146.0 210.8,146.0 214.4,146.0 218.1,146.0 221.7,146.0 225.4,146.0 229.0,146.0 232.7,146.0 236.3,146.0 239.9,146.0 243.6,146.0 247.2,146.0 250.9,146.0 254.5,146.0 258.1,146.0 261.8,146.0 265.4,146.0 269.1,146.0 272.7,146.0 276.4,146.0 280.0,146.0 283.6,146.0 287.3,146.0 290.9,146.0 294.6,146.0 298.2,146.0 301.8,146.0 305.5,146.0 309.1,146.0 312.8,146.0 316.4,146.0 320.1,146.0 323.7,146.0 327.3,146.0 331.0,146.0 334.6,146.0 338.3,146.0 341.9,146.0 345.5,146.0 349.2,146.0 352.8,146.0 356.5,146.0 360.1,146.0 363.8,146.0 367.4,146.0 371.0,146.0 374.7,146.0 378.3,146.0 382.0,146.0 385.6,146.0 389.2,146.0 392.9,146.0 396.5,146.0 400.2,146.0 403.8,146.0 407.4,146.0 411.1,146.0 414.7,146.0 418.4,146.0 422.0,146.0 425.7,146.0 429.3,146.0 432.9,146.0 436.6,146.0 440.2,146.0 443.9,146.0 447.5,146.0 451.1,146.0 454.8,146.0 458.4,146.0 462.1,146.0 465.7,146.0 469.4,146.0 473.0,146.0 476.6,146.0 480.3,20.0 483.9,20.0 487.6,20.0 491.2,20.0 494.9,20.0 498.5,20.0 502.1,20.0 505.8,20.0 509.4,20.0 513.1,20.0 516.7,20.0 520.3,20.0 524.0,20.0 527.6,20.0 531.3,20.0 534.9,20.0 538.5,20.0 542.2,20.0 545.8,20.0 549.5,20.0 553.1,20.0 556.8,20.0 560.4,20.0 564.0,20.0 567.7,20.0 571.3,20.0 575.0,20.0 578.6,20.0 582.2,20.0 585.9,20.0 589.5,20.0 593.2,20.0 596.8,20.0 600.5,20.0 604.1,20.0 607.7,20.0 611.4,20.0 615.0,20.0 618.7,20.0 622.3,20.0 626.0,20.0 629.6,20.0 633.2,20.0 636.9,20.0 640.5,20.0 644.2,20.0 647.8,20.0 651.4,20.0 655.1,20.0 658.7,20.0 662.4,20.0 666.0,20.0 669.6,20.0 673.3,20.0 676.9,20.0 680.6,20.0 684.2,20.0 687.9,20.0 691.5,20.0 695.1,20.0 698.8,20.0 702.4,20.0 706.1,20.0 709.7,20.0 713.4,20.0 717.0,20.0 720.6,20.0 724.3,20.0 727.9,20.0 731.6,20.0" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+<polyline points="757.0,146.0 760.7,146.0 764.3,146.0 768.0,146.0 771.6,146.0 775.3,146.0 778.9,146.0 782.5,146.0 786.2,146.0 789.8,146.0 793.5,146.0 797.1,146.0 800.8,146.0 804.4,146.0 808.0,146.0 811.7,146.0 815.3,146.0 819.0,146.0 822.6,146.0 826.2,146.0 829.9,146.0 833.5,146.0 837.2,146.0 840.8,146.0 844.5,146.0 848.1,146.0 851.7,146.0 855.4,146.0 859.0,146.0 862.7,146.0 866.3,146.0 869.9,146.0 873.6,146.0 877.2,146.0 880.9,146.0 884.5,146.0 888.1,146.0 891.8,146.0 895.4,146.0 899.1,146.0 902.7,146.0 906.4,146.0 910.0,146.0" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+</svg><div class="lg"><span><span class="sw" style="border-color: #0a6e69"></span>value</span></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><a class="btn" href="PodMetrics.html" style="min-height: 28px">Open pod analytics/executor-3 →</a><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section>
+<span class="dim" style="font-size: 12px">claude-opus-5-5 · 6.2 s · $0.04</span>
+<p style="margin: 6px 0 0" class="dim">Each <span class="mono">query_metrics</span> call of an answer over a window draws a chart under its text, the first four of an answer, with the drawers' chart: the metric, the object on a line of its own, the window and its step, the newest value, the legend, the values behind it, the query as Sherlock wrote it and a link to the object's Metrics tab. The answer keeps the query and its window, never the values; each reader's browser asks for the series when the chart comes into view, read as that reader. Below, the states a chart of an answer can be in, as the drawers' (MetricsStates) are.</p>
+<h2 style="font-size: 14px; margin: 6px 0 0">Its states</h2>
+<div class="st-l"><span class="num" style="background: #13161b; color: #fff">1</span><b>The store cannot be reached</b></div>
+<div class="grid2"><section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">pod analytics/executor-3 · Dec 4, 13:40 to 14:20 · a point every 10 s</span></div><svg viewBox="0 0 460 120" role="img" aria-label="lakehouse-prod&#x27;s metrics source cannot be reached">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30 96.0H450" stroke="#c9cfd6"/>
+<text x="24" y="99.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<path d="M30 20.0H450" stroke="#eceef1"/>
+<text x="24" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<text x="30.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="start">13:40</text>
+<text x="135.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">13:50</text>
+<text x="240.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<text x="345.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:10</text>
+<text x="450.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="end">14:20</text>
+<text x="230.0" y="54.0" font-size="12" fill="#b52c22" text-anchor="middle">lakehouse-prod&#x27;s metrics source cannot be reached</text>
+<text x="230.0" y="71.0" font-size="11" fill="#5b636e" text-anchor="middle">dial tcp 192.0.2.9:9090: connect: connection refused</text>
+</svg><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><a class="btn" href="#top" style="min-height: 28px; margin-left: auto">Try again</a><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section><section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">pod analytics/executor-3 · Dec 4, 13:40 to 14:20 · a point every 10 s</span></div><svg viewBox="0 0 460 120" role="img" aria-label="The query failed">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30 96.0H450" stroke="#c9cfd6"/>
+<text x="24" y="99.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<path d="M30 20.0H450" stroke="#eceef1"/>
+<text x="24" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<text x="30.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="start">13:40</text>
+<text x="135.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">13:50</text>
+<text x="240.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<text x="345.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:10</text>
+<text x="450.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="end">14:20</text>
+<text x="230.0" y="54.0" font-size="12" fill="#b52c22" text-anchor="middle">The query failed</text>
+<text x="230.0" y="71.0" font-size="11" fill="#5b636e" text-anchor="middle">the metrics store answered 503: Service Unavailable</text>
+</svg><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><a class="btn" href="#top" style="min-height: 28px; margin-left: auto">Try again</a><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section></div>
+<div class="st-l"><span class="num" style="background: #13161b; color: #fff">2</span><b>Nothing matched</b></div>
+<div class="grid2"><section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">pod analytics/executor-3 · Dec 4, 13:40 to 14:20 · a point every 10 s</span></div><svg viewBox="0 0 460 120" role="img" aria-label="No series matched">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30 96.0H450" stroke="#c9cfd6"/>
+<text x="24" y="99.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<path d="M30 20.0H450" stroke="#eceef1"/>
+<text x="24" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<text x="30.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="start">13:40</text>
+<text x="135.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">13:50</text>
+<text x="240.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<text x="345.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:10</text>
+<text x="450.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="end">14:20</text>
+<text x="230.0" y="46.0" font-size="12" fill="#3f4651" text-anchor="middle">No series matched</text>
+<text x="230.0" y="63.0" font-size="11" fill="#5b636e" text-anchor="middle">fabric_connection_drops_total</text>
+<text x="230.0" y="79.0" font-size="11" fill="#5b636e" text-anchor="middle">In this window, or of what you may see.</text>
+</svg><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><a class="btn" href="PodMetrics.html" style="min-height: 28px">Open pod analytics/executor-3 →</a><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section><section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">pod analytics/executor-3 · Dec 4, 13:40 to 14:20, read after a restart</span></div><svg viewBox="0 0 460 120" role="img" aria-label="This window is before the store’s data">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30 96.0H450" stroke="#c9cfd6"/>
+<text x="24" y="99.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<path d="M30 20.0H450" stroke="#eceef1"/>
+<text x="24" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<text x="30.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="start">13:40</text>
+<text x="135.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">13:50</text>
+<text x="240.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<text x="345.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:10</text>
+<text x="450.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="end">14:20</text>
+<text x="230.0" y="54.0" font-size="12" fill="#3f4651" text-anchor="middle">This window is before the store’s data</text>
+<text x="230.0" y="71.0" font-size="11" fill="#5b636e" text-anchor="middle">It holds nothing before 14:31: Prometheus started at 14:30</text>
+</svg><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><a class="btn" href="PodMetrics.html" style="min-height: 28px">Open pod analytics/executor-3 →</a><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section></div>
+<div class="st-l"><span class="num" style="background: #13161b; color: #fff">3</span><b>The reader may not see its series, and metrics off</b></div>
+<div class="grid2"><section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">pod analytics/executor-3 · Dec 4, 13:40 to 14:20 · a point every 10 s</span></div><svg viewBox="0 0 460 120" role="img" aria-label="You may not see these series">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30 96.0H450" stroke="#c9cfd6"/>
+<text x="24" y="99.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<path d="M30 20.0H450" stroke="#eceef1"/>
+<text x="24" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<text x="30.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="start">13:40</text>
+<text x="135.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">13:50</text>
+<text x="240.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<text x="345.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:10</text>
+<text x="450.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="end">14:20</text>
+<text x="230.0" y="54.0" font-size="12" fill="#3f4651" text-anchor="middle">You may not see these series</text>
+<text x="230.0" y="71.0" font-size="11" fill="#5b636e" text-anchor="middle">You may not see the namespace analytics</text>
+</svg><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section><section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">pod analytics/executor-3 · Dec 4, 13:40 to 14:20 · a point every 10 s</span></div><svg viewBox="0 0 460 120" role="img" aria-label="Metrics are off in this console">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M30 96.0H450" stroke="#c9cfd6"/>
+<text x="24" y="99.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<path d="M30 20.0H450" stroke="#eceef1"/>
+<text x="24" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end"></text>
+<text x="30.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="start">13:40</text>
+<text x="135.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">13:50</text>
+<text x="240.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<text x="345.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="middle">14:10</text>
+<text x="450.0" y="112" font-size="10.5" fill="#5b636e" text-anchor="end">14:20</text>
+<text x="230.0" y="54.0" font-size="12" fill="#3f4651" text-anchor="middle">Metrics are off in this console</text>
+<text x="230.0" y="71.0" font-size="11" fill="#5b636e" text-anchor="middle">Its chart sets metrics.enabled to false: nothing is asked</text>
+</svg><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section></div>
+<div class="st-l"><span class="num" style="background: #13161b; color: #fff">4</span><b>Waiting on a store that has just started, and the span before its data</b></div>
+<div class="grid2"><section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">namespace analytics · Dec 4, 14:00 to 14:30 · a point every 8 s</span></div><div style="display: flex; flex-direction: column; gap: 8px"><div style="height: 80px; border-radius: 6px; background: #f2f3f5"></div><span class="dim"><b style="display: block; font-weight: 500; color: #3f4651">Prometheus started 40 s ago</b>Rates draw from its second scrape, within about 4 min of its start.</span></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><a class="btn" href="PodMetrics.html" style="min-height: 28px">Open pod analytics/executor-3 →</a><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section><section class="card ch" aria-label="fabric_connection_drops_total"><div class="chh"><h3 class="h3" style="text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #13161b">fabric_connection_drops_total</h3><span class="dim">pod analytics/executor-3 · Dec 4, 13:40 to 14:20 · a point every 10 s</span><span class="mono dim" style="margin-left: auto">0</span></div><svg viewBox="0 0 460 150" role="img" aria-label="Nothing is held before 14:02: Prometheus started at 14:01.">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f7f8fa"/><path d="M0 0V6" stroke="#e1e4e8" stroke-width="2"/></pattern></defs>
+<path d="M36 126.0H450" stroke="#c9cfd6"/>
+<text x="30" y="129.5" font-size="10.5" fill="#5b636e" text-anchor="end">0</text>
+<path d="M36 20.0H450" stroke="#eceef1"/>
+<text x="30" y="23.5" font-size="10.5" fill="#5b636e" text-anchor="end">1</text>
+<text x="36.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="start">13:40</text>
+<text x="139.5" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">13:50</text>
+<text x="243.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">14:00</text>
+<text x="346.5" y="142" font-size="10.5" fill="#5b636e" text-anchor="middle">14:10</text>
+<text x="450.0" y="142" font-size="10.5" fill="#5b636e" text-anchor="end">14:20</text>
+<rect x="36" y="20" width="227.7" height="106" fill="url(#hatch)"/>
+<polyline points="263.7,126.0 265.4,126.0 267.1,126.0 268.9,126.0 270.6,126.0 272.3,126.0 274.0,126.0 275.8,126.0 277.5,126.0 279.2,126.0 281.0,126.0 282.7,126.0 284.4,126.0 286.1,126.0 287.8,126.0 289.6,126.0 291.3,126.0 293.0,126.0 294.8,126.0 296.5,126.0 298.2,126.0 299.9,126.0 301.7,126.0 303.4,126.0 305.1,126.0 306.8,126.0 308.6,126.0 310.3,126.0 312.0,126.0 313.7,126.0 315.5,126.0 317.2,126.0 318.9,126.0 320.6,126.0 322.3,126.0 324.1,126.0 325.8,126.0 327.5,126.0 329.2,126.0 331.0,126.0 332.7,126.0 334.4,126.0 336.1,126.0 337.9,126.0 339.6,126.0 341.3,126.0 343.1,126.0 344.8,126.0 346.5,126.0 348.2,126.0 349.9,126.0 351.7,126.0 353.4,126.0 355.1,126.0 356.9,126.0 358.6,126.0 360.3,126.0 362.0,126.0 363.8,126.0 365.5,126.0 367.2,126.0 368.9,126.0 370.7,126.0 372.4,126.0 374.1,126.0 375.8,126.0 377.5,126.0 379.3,126.0 381.0,126.0 382.7,126.0 384.4,126.0 386.2,126.0 387.9,126.0 389.6,126.0 391.3,126.0 393.1,126.0 394.8,126.0 396.5,126.0 398.2,126.0 400.0,126.0 401.7,126.0 403.4,126.0 405.2,126.0 406.9,126.0 408.6,126.0 410.3,126.0 412.1,126.0 413.8,126.0 415.5,126.0 417.2,126.0 419.0,126.0 420.7,126.0 422.4,126.0 424.1,126.0 425.8,126.0 427.6,126.0 429.3,126.0 431.0,126.0 432.8,126.0 434.5,126.0 436.2,126.0 437.9,126.0 439.6,126.0 441.4,126.0 443.1,126.0 444.8,126.0 446.6,126.0 448.3,126.0 450.0,126.0" fill="none" stroke="#0a6e69" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="149.9" y="76.0" font-size="11" fill="#3f4651" text-anchor="middle">before 14:02: Prometheus started at 14:01</text>
+</svg><div class="lg"><span><span class="sw" style="border-color: #0a6e69"></span>value</span></div><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px"><a class="btn" href="PodMetrics.html" style="min-height: 28px">Open pod analytics/executor-3 →</a><details style="min-width: 0; flex: 1 1 200px"><summary class="dim" style="cursor: pointer">The query</summary><code class="mono" style="display: block; margin-top: 4px; font-size: 11.5px; color: #3f4651">fabric_connection_drops_total{namespace=&quot;analytics&quot;, pod=&quot;executor-3&quot;}</code></details></div></section></div>
+<p class="dim" style="margin: 0">The figures drawn here are examples. The time limit, the caps and the queries in flight are those of MX-07: a chart cut off, waiting for a free slot or cut to the caps says so as the drawers' do.</p>
+</div>
+</div>
+</body>
+</html>

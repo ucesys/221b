@@ -22,7 +22,7 @@ func names(ms []ObjectMatch) []string {
 	return out
 }
 
-// The New exception form's suggestions (Mycroft › Exceptions): the
+// The New exception form's suggestions (Library › Exceptions): the
 // objects the console keeps, by name and kind in any case, the exact
 // match first, then those that start with what was typed, then those in a
 // namespace that does, then the rest; at most the limit; events and the

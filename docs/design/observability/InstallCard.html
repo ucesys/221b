@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Watson · the card for Install monitoring</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div class="term" style="max-width: 760px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column">
+<div style="padding: 10px 16px; border-bottom: 1px solid #2a323c; display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><b>Watson</b><span class="td">lab · v1.34.2</span><span class="ttag" style="margin-left: auto">1 card waits for you</span></div>
+<div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+<div class="td">Ada Admin asked for this in Administration › Observability › Metrics sources, at 10:42.</div>
+<div class="appr">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px"><strong class="tw">Waiting for your approval</strong><span class="ttag">Changes the cluster</span><span class="td">From Install monitoring</span><span class="td" style="margin-left: auto">lapses in 9m</span></div>
+<pre>helm upgrade --install prometheus oci://ghcr.io/prometheus-community/charts/prometheus --version 31.0.2 --namespace monitoring --create-namespace --values 221b-monitoring.yaml</pre>
+<p>Installs Prometheus, node exporter and kube-state-metrics on lab as a release of its own, and lets the console read it. Alertmanager and the Pushgateway are off.</p>
+<p class="td">Acts on namespace monitoring (new), release prometheus (new)</p>
+<ul>
+<li>Prometheus server: one Deployment, a 20Gi volume of class longhorn, 15 days kept</li>
+<li>node exporter: one DaemonSet, on all 6 nodes; it reads each host&#39;s /proc and /sys</li>
+<li>kube-state-metrics: one Deployment</li>
+<li>ClusterRoles that read every namespace, for Prometheus and kube-state-metrics</li>
+<li>Role and RoleBinding 221b-metrics: the console&#39;s account may get services/proxy of prometheus-server, and nothing else</li>
+</ul>
+<details style="margin-top: 10px"><summary>What it creates</summary></details>
+<details open style="margin-top: 6px"><summary>Server dry run: nothing changed, no error</summary>
+<pre class="td">namespace/monitoring created (server dry run)
+serviceaccount/prometheus-server created (server dry run)
+persistentvolumeclaim/prometheus-server created (server dry run)
+deployment.apps/prometheus-server created (server dry run)
+daemonset.apps/prometheus-prometheus-node-exporter created (server dry run)
+deployment.apps/prometheus-kube-state-metrics created (server dry run)
+role.rbac.authorization.k8s.io/221b-metrics created (server dry run)
+rolebinding.rbac.authorization.k8s.io/221b-metrics created (server dry run)
+and the Services, ConfigMaps and ClusterRoles of the three</pre></details>
+<div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px"><button class="tbtn pri">Approve and run</button><button class="tbtn">Edit</button><button class="tbtn">Discard</button></div>
+</div>
+</div>
+</div>
+</body>
+</html>

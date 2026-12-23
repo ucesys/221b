@@ -442,6 +442,12 @@ func TestIdleAndLimitAndKeep(t *testing.T) {
 
 	s2, _ := m.Start(Cluster{ID: "c1"}, Request{Tool: toolbox.ToolShell, Namespace: "web", Pod: "api-1"}, alice(), "", "")
 	waitState(t, m, s2.ID, StateLive)
+	// The shell's prompt is activity: it must be in before the clock
+	// moves, or it lands after and the session is not idle yet.
+	v, replay, _ := m.Attach(s2.ID, alice(), false)
+	if !strings.Contains(string(replay), "$ ") {
+		read(t, v, "$ ")
+	}
 	c.add(11 * time.Minute)
 	m.sweep()
 	if got := waitState(t, m, s2.ID, StateEnded); got.EndedBy != EndIdle {

@@ -33,7 +33,7 @@ const migrationScope = "credentials-migration"
 
 // pointAtCredentials are the tables with a key to credentials: a row one
 // of them points at is kept when its credential is removed.
-var pointAtCredentials = []string{"applications", "knowledge_sources", "repositories"}
+var pointAtCredentials = []string{"applications", "knowledge_sources", "metric_sources", "repositories"}
 
 // credRow is a row of credentials.
 type credRow struct {

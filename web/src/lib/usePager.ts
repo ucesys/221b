@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { clampPage, DEFAULT_PAGE_KEYS, DEFAULT_PAGE_SIZE, groupsOnPage, pageCount, pageOf, pageParams, pageRange, PAGER_KEYS, parsePage, parseSize, showsPager, type PageKeys, type PageSize } from './pager'
 import { currentRoute, navigate, useRoute, withParams, type View } from './router'
-import { currentHighlight, onHighlight, tableOfRows } from './tables'
+import { currentHighlight, highlightIndex, onHighlight, tableOfRows } from './tables'
 
 export interface Pager {
   /** The page on screen, from 1, within the pages there are. */
@@ -17,7 +17,7 @@ export interface Pager {
 }
 
 /** The views whose address withParams rewrites; a table elsewhere keeps its page to itself. */
-const ADDRESS_VIEWS = new Set<View>(['tabs', 'admin', 'aiops', 'home'])
+const ADDRESS_VIEWS = new Set<View>(['tabs', 'admin', 'aiops', 'observability', 'home'])
 
 /** Address keys that open something over the table rather than filter it: changing them keeps the page. */
 const NOT_FILTERS = new Set(['open', 'peek', 'ask'])
@@ -157,7 +157,7 @@ export function usePagedRows<R>(rows: R[], { pageKeys = DEFAULT_PAGE_KEYS, filte
   useOpenedRow(rows, rowKey, selected, pager)
   const hl = useSyncExternalStore(onHighlight, currentHighlight, () => null)
   const table = tableOfRows.get(rows as object)
-  const hlIndex = hl && table && hl.table === table ? rows.indexOf(hl.row as R) : -1
+  const hlIndex = highlightIndex(rows, hl, table, rowKey ?? undefined)
   const hlSeq = hlIndex >= 0 ? hl!.seq : 0
   useEffect(() => {
     if (hlSeq) pager.setPage(pageOf(hlIndex, pager.size))

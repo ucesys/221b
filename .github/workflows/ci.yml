@@ -34,7 +34,7 @@ defaults:
     shell: bash
 
 env:
-  GO_VERSION: '1.26.9'
+  GO_VERSION: '1.26.12'
   NODE_VERSION: '24'
   HELM_VERSION: 'v4.3.0'
   IMAGE: ghcr.io/ucesys/221b
@@ -47,9 +47,11 @@ jobs:
   go:
     name: Go
     runs-on: ubuntu-24.04
-    # 0.13.2's race-detector suite takes about 26 minutes and the API's
-    # tests over the database about 20: 45 cancelled the job.
-    timeout-minutes: 75
+    # The race-detector suite takes about 25 minutes, internal/api alone up
+    # to 30 on a slow machine (make test-go allows a package 45), and the
+    # tests over the database about 24: with the setup, 52 minutes on
+    # December 22, 2026, and up to about 80 with the suite's whole 45.
+    timeout-minutes: 95
     # The repositories' tests run against a PostgreSQL (Phase 13, DB-16);
     # without TEST_DATABASE they are skipped, as on a laptop. A service
     # cannot read hack/base-images.env, so the pin is written here, and
@@ -133,12 +135,17 @@ jobs:
         run: hack/annotate.sh "Browser app" "$RUNNER_TEMP/ci.log"
 
   browsers:
-    # Each browser's suite runs in three shards, one job each: serially a
-    # browser took 25 to 43 minutes. Every shard starts its own simulator
-    # and console, so shards share no state. The job has room for both steps'
+    # Each browser's suite runs in four shards, one job each: serially a
+    # browser took 25 to 43 minutes. Playwright's own --shard cuts the specs
+    # in their order by count, and the slowest come first (a11y, alerts,
+    # anomalies, automation): its first shard took 17 to 25 of its step's 25
+    # minutes and WebKit's ran out of them (December 22, 2026).
+    # hack/e2e-shard.py gives each shard whole specs balanced by the minutes
+    # they took in WebKit (web/e2e/minutes.json), about 14 each. Every shard
+    # starts its own simulator and console, so shards share no state. The job has room for both steps'
     # own limits: a slow mirror once held the browser's packages back 29
     # minutes, and the cancelled job held back the release's image.
-    name: Browser tests (${{ matrix.name }} ${{ matrix.shard }}/3)
+    name: Browser tests (${{ matrix.name }} ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Firefox's page loads stall in CI, failing a different test each run:
@@ -162,7 +169,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
         include:
           - browser: chromium
             name: Chromium
@@ -199,9 +206,11 @@ jobs:
         timeout-minutes: 25
         env:
           E2E_BROWSERS: ${{ matrix.browser }}
-          E2E_ARGS: --shard=${{ matrix.shard }}/3
           DEV_DATABASE: 127.0.0.1:55432
-        run: make e2e-sim 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+        run: |
+          E2E_ARGS=$(hack/e2e-shard.py ${{ matrix.shard }} 4)
+          echo "Shard ${{ matrix.shard }} of 4: $E2E_ARGS"
+          E2E_ARGS="$E2E_ARGS" make e2e-sim 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
       - name: Report
         if: failure()
         run: |
@@ -209,13 +218,19 @@ jobs:
           hack/annotate.sh "Browser test failures" "$RUNNER_TEMP/failures.log" 14000
           hack/annotate.sh "Browser tests" "$RUNNER_TEMP/ci.log" 4000
           hack/annotate.sh "Server log" bin/e2e-server.log 2000
-      - name: The console's goroutines when the tests ended
+      # What a failed run leaves to read: each failed test's trace (in the
+      # report), the console's whole log, and its goroutines at the end.
+      - name: The report, the console's log and its goroutines
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-goroutines-${{ matrix.browser }}-${{ matrix.shard }}
-          path: bin/e2e-goroutines.log
+          name: e2e-failure-${{ matrix.browser }}-${{ matrix.shard }}
+          path: |
+            web/playwright-report
+            bin/e2e-server.log
+            bin/e2e-goroutines.log
           if-no-files-found: ignore
+          retention-days: 7
 
   # Outside contributors sign off each commit (Developer Certificate of
   # Origin, CONTRIBUTING.md); this repository's own branches are the
@@ -368,7 +383,8 @@ jobs:
           set +e
           "$GRYPE" "docker:$IMAGE:ci" --fail-on high -o table -o "json=$RUNNER_TEMP/grype.json" 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
           code=${PIPESTATUS[0]}
-          "$GRYPE" "docker:$DB_IMAGE:ci" --fail-on high -o table -o "json=$RUNNER_TEMP/grype-db.json" 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
+          # The database's image with its exceptions, each one finding (hack/grype-db.yaml).
+          "$GRYPE" "docker:$DB_IMAGE:ci" -c hack/grype-db.yaml --fail-on high -o table -o "json=$RUNNER_TEMP/grype-db.json" 2>&1 | tee -a "$RUNNER_TEMP/ci.log"
           dbcode=${PIPESTATUS[0]}
           set -e
           for f in grype grype-db; do
@@ -453,7 +469,12 @@ jobs:
         if: failure()
         with:
           name: playwright-report-${{ matrix.k8s }}
-          path: web/playwright-report
+          # The cluster's diagnostics too, whole: the annotation shows its
+          # last 3000 bytes, and the audit log in it says which command
+          # changed what (a worker left cordoned, December 22, 2026).
+          path: |
+            web/playwright-report
+            bin/e2e/diagnostics.log
           retention-days: 7
 
   # Two replicas in kind, losing a follower and then the leader: the

@@ -1,10 +1,14 @@
 // What the home page says about each cluster: its health in a word, and
-// how much of its vCPU, memory and pod room is taken.
+// how much of its vCPU, memory and pod room is taken; and since MX-59 how
+// its dashboard words and links what needs attention.
 
-import type { HomeCluster, HomeUse } from '../api/home'
+import type { HomeCluster, HomeItem, HomeObject, HomeSection, HomeSpend, HomeUse } from '../api/home'
 import type { Tone } from '../api/types'
 import { stateOf } from '../api/clusters'
-import { fMem, fVCPU, pct, pctTxt } from './format'
+import { usd } from '../api/sherlock'
+import { fMem, fVCPU, nWord, pct, pctTxt } from './format'
+import { clusterObjectLink, type Peek, type PeekAttrs } from './peek'
+import { aiopsHref, clusterHref, LOCAL, observabilityHref } from './router'
 
 export interface Health {
   tone: Tone
@@ -133,4 +137,138 @@ export function podLine(c: HomeCluster): UseLine {
   const p = pct(held, c.pods.capacity)
   const done = c.pods.completed ? `; ${c.pods.completed} completed, which take no slot` : ''
   return { label: 'Pods', reqPct: 0, usePct: p, useTone: tone(p), text: `${held} of ${c.pods.capacity} (${pctTxt(p)})`, tip: `Pods: ${held} on nodes that take ${c.pods.capacity}; ${c.pods.running} running${done}` }
+}
+
+// ---- The dashboard (MX-59) ----
+
+/** The one line a cluster's tile says when it is not healthy: a connection's state and why, or its first reason. */
+export function stripReason(c: HomeCluster): string {
+  const h = healthOf(c)
+  if (h.tone === 'ok') return ''
+  if (c.state !== 'connected') return c.message ? `${h.text}: ${c.message}` : h.text
+  return h.reasons[0]?.text ?? h.text
+}
+
+/**
+ * The pane an object opens over the page: its own for a pod, a Service, a
+ * node and a claim, the object pane for any other kind in a namespace;
+ * null for what has no pane (a Helm release, a namespace, the cluster).
+ */
+export function peekOfObject(o: HomeObject): Peek | null {
+  const ns = o.namespace ?? ''
+  switch (o.kind) {
+    case 'Node':
+      return { kind: 'node', name: o.name }
+    case 'Pod':
+      return ns ? { kind: 'pod', namespace: ns, name: o.name } : null
+    case 'Service':
+      return ns ? { kind: 'service', namespace: ns, name: o.name } : null
+    case 'PersistentVolumeClaim':
+      return ns ? { kind: 'claim', namespace: ns, name: o.name } : null
+    case 'HelmRelease':
+    case 'Namespace':
+    case 'Cluster':
+      return null
+  }
+  return ns ? { kind: 'object', type: o.kind, namespace: ns, name: o.name } : null
+}
+
+/** Where an object opens on its own cluster's tabs, for one the peek cannot open over the page. */
+function objectTabHref(cluster: string, o: HomeObject): string {
+  const ns = o.namespace ?? ''
+  if (o.kind === 'Node') return clusterHref(cluster, 'nodes', [], { open: o.name })
+  if (o.kind === 'HelmRelease' && ns) return clusterHref(cluster, 'helm', [ns, o.name])
+  if (o.kind === 'Namespace') return clusterHref(cluster, 'namespaces', [o.name])
+  return clusterHref(cluster, 'namespaces', [ns], { open: `${o.kind}/${o.name}` })
+}
+
+/**
+ * The link of an item's object (MX-58, MX-59): over Home, in the object's
+ * own cluster, which Home's address then carries (#/c/<id>/home); on its
+ * tab in its cluster for what has no pane.
+ */
+export function itemObjectLink(cluster: string, o: HomeObject): PeekAttrs {
+  const p = peekOfObject(o)
+  return p ? clusterObjectLink(cluster, p) : { href: objectTabHref(cluster, o) }
+}
+
+/** A case's link: its drawer over the page (lib/peek.ts, MX-57). */
+export { caseLink } from './peek'
+
+/** An object in words: "Pod web/shop", "Node worker-1". */
+export function objectWords(o: HomeObject): string {
+  return `${o.kind} ${o.namespace ? o.namespace + '/' : ''}${o.name}`
+}
+
+/** The sections, as the page names them, and what each says when it has nothing. */
+export type HomeSectionId = 'alerts' | 'anomalies' | 'warnings' | 'cases' | 'proposals' | 'changes'
+
+export const SECTION_WORDS: Record<HomeSectionId, { title: string; none: string; all: string }> = {
+  alerts: { title: 'Alerts firing', none: 'Nothing is firing.', all: 'All alerts' },
+  anomalies: { title: 'Anomalies', none: 'No anomaly or trend needs attention.', all: 'All anomalies' },
+  warnings: { title: 'Early warnings', none: 'No early warning is active.', all: 'All early warnings' },
+  cases: { title: 'Cases waiting', none: 'No case waits.', all: 'The Inbox' },
+  proposals: { title: 'Waiting for your approval', none: 'No proposed change waits for you.', all: 'All proposed changes' },
+  changes: { title: 'Recent changes', none: 'Nothing changed in the last 6 hours.', all: 'The Timeline' },
+}
+
+/** An anomaly's or an early warning's tag, as the Anomalies page's State column says it (MX-70): Active, or Past for one that ended and waits for a person's dismissal; none for another section's item. */
+export function itemPhase(id: HomeSectionId, it: Pick<HomeItem, 'past'>): { label: 'Active' | 'Past'; tone: string } | null {
+  if (id !== 'anomalies' && id !== 'warnings') return null
+  return it.past ? { label: 'Past', tone: 'mut' } : { label: 'Active', tone: 'info' }
+}
+
+/** A section's count by tone, risk or whose, in words: "2 errors · 1 warning", "1 high · 3 medium", "1 yours". */
+export function byText(id: HomeSectionId, s: HomeSection): string {
+  const by = s.by ?? {}
+  const parts: string[] = []
+  const say = (key: string, one: string, many = one) => {
+    const k = by[key] ?? 0
+    if (k > 0) parts.push(nWord(k, one, many))
+  }
+  switch (id) {
+    case 'alerts':
+    case 'warnings':
+      say('err', 'error', 'errors')
+      say('warn', 'warning', 'warnings')
+      break
+    case 'anomalies':
+      say('high', 'high')
+      say('medium', 'medium')
+      say('low', 'low')
+      say('none', 'not rated')
+      break
+    case 'cases':
+      say('mine', 'yours')
+      break
+  }
+  return parts.join(' · ')
+}
+
+/** Where a section's link leads: the page that lists all of it, as the count counts it. */
+export function sectionHref(id: HomeSectionId): string {
+  switch (id) {
+    case 'alerts':
+      return observabilityHref('alerts', [], {}, LOCAL)
+    case 'anomalies':
+      // Every risk, as the count counts them; the page hides the low ones by default.
+      return observabilityHref('anomalies', [], { risk: 'any' }, LOCAL)
+    case 'warnings':
+      return observabilityHref('anomalies', [], { type: 'early-warning', risk: 'any' }, LOCAL)
+    case 'cases':
+      return aiopsHref('inbox', [], { kind: 'case' })
+    case 'proposals':
+      return aiopsHref('inbox', [], { kind: 'proposal' })
+    case 'changes':
+      return observabilityHref('timeline', [], { show: 'changes' }, LOCAL)
+  }
+}
+
+/** Today's spend in words, as far as the person sees it; '' while costs are hidden (CF-40). */
+export function spendText(s: HomeSpend, costs: boolean): string {
+  if (!costs) return ''
+  const parts: string[] = []
+  if (s.aiUSD !== undefined) parts.push(`${usd(s.aiUSD)} on AI` + (s.aiAsked ? ` (${nWord(s.aiAsked, 'request', 'requests')})` : ''))
+  if (s.jobsUSD !== undefined) parts.push(`${usd(s.jobsUSD)} by jobs` + (s.jobs ? ` (${nWord(s.jobs, 'job', 'jobs')})` : ''))
+  return parts.join(' · ')
 }

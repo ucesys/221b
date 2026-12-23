@@ -7,7 +7,7 @@ import { EventType } from '../columns/cells'
 import { agoText } from '../lib/alerts'
 import { fmtAge, fmtMinutes, minutesSince, nWord } from '../lib/format'
 import { peekLink } from '../lib/peek'
-import { href } from '../lib/router'
+import { alertsHref, href } from '../lib/router'
 import { bytes, provisionerName } from '../lib/volumes'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
@@ -17,8 +17,9 @@ import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
 import { Paged } from './Paged'
 import { hiddenText, hides } from '../lib/hidden'
+import { MetricsTab } from './MetricsTab'
 
-export type StorageTarget = { kind: 'claim'; namespace: string; name: string } | { kind: 'volume'; name: string }
+export type StorageTarget = ({ kind: 'claim'; namespace: string; name: string } | { kind: 'volume'; name: string }) & { tab?: 'metrics' }
 
 interface Props {
   target: StorageTarget
@@ -209,7 +210,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
   const scope = useStorageScope(clusterId)
   const watson = useWatsonApi()
   const sherlock = useSherlockApi()
-  const [tab, setTab] = useState('overview')
+  const [tab, setTab] = useState<string>(target.kind === 'claim' && target.tab ? target.tab : 'overview')
   const [size, setSize] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const data = d.data
@@ -231,6 +232,8 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
   const volumeYaml = !!p.volume && p.state !== 'pending' && (scope?.volumes ?? true)
   const tabs = [
     { id: 'overview', label: 'Overview' },
+    // A claim's space over time (MX-09); the figure now stays on Overview.
+    ...(isClaim ? [{ id: 'metrics', label: 'Metrics' }] : []),
     ...(isClaim ? [{ id: 'pods', label: 'Pods', count: podsHidden ? undefined : pods.length }] : []),
     { id: 'events', label: 'Events', count: eventsHidden ? undefined : data.events.length },
     ...(isClaim ? [{ id: 'claim-yaml', label: 'Claim YAML' }] : []),
@@ -357,7 +360,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
       {data.alert && (
         <span>
           Alert{' '}
-          <a className="rk-st-a" href={href('alerts', [], { q: p.claim })}>
+          <a className="rk-st-a" href={alertsHref(undefined, { q: p.claim })}>
             open on the Alerts tab
           </a>
         </span>
@@ -497,6 +500,7 @@ export function StoragePanel({ target, clusterId, now, onClose, onToast }: Props
           )}
         </div>
       )}
+      {tab === 'metrics' && isClaim && <MetricsTab kind="claim" cluster={clusterId} namespace={ns} name={target.name} />}
       {tab === 'pods' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {pods.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{podsHidden ? hiddenText('pods') : 'No pod mounts this claim.'}</p>}

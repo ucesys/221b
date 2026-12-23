@@ -49,6 +49,20 @@ type Console struct {
 	// namespaces they may list events in, and node events only for one
 	// who may list nodes.
 	Events func(ctx context.Context, namespace string) []*corev1.Event
+	// Metrics is the cluster's metrics store, as the person whose session
+	// ctx carries may read it, or the reader identity of an agent on its
+	// own (list_metrics, query_metrics; MX-15); nil reads none.
+	Metrics func(ctx context.Context) (Metrics, error)
+	// HideAppMetrics says whether the metric tools read only the
+	// catalogue's metrics (the option Hide application metrics from AI,
+	// MX-08); nil reads them all.
+	HideAppMetrics func(ctx context.Context) bool
+	// Observe is what the explaining tools need beyond the store, for the
+	// person whose session ctx carries (describe_metric, find_changes,
+	// compare_peers, correlate_metrics, backtest_signature,
+	// incident_timeline; Phase 14 M3, metricstats.go); nil explains
+	// nothing.
+	Observe func(ctx context.Context) (*Observe, error)
 }
 
 // Toolbox is the tools for one cluster, read as one person.
@@ -126,8 +140,9 @@ func nsName(in map[string]any) string {
 	return str(in, "name")
 }
 
-// tools is the toolset. Every entry reads.
-var tools = []tool{
+// tools is the toolset, the metric tools last (metrics.go), then the
+// tools that explain them (metricstats.go). Every entry reads.
+var tools = append(append([]tool{
 	{
 		def:   sherlock.ToolDef{Name: "cluster_overview", Description: "A summary of the cluster: its version, nodes ready and not, vCPU and memory requested and in use, pods, namespaces and the alerts on now. Start here for broad questions.", InputSchema: toolSchema(nil, map[string]string{})},
 		label: func(map[string]any) string { return "Read the cluster overview" },
@@ -393,7 +408,7 @@ var tools = []tool{
 		label: func(in map[string]any) string { return "Read job run " + str(in, "id") },
 		run:   (*Toolbox).jobRun,
 	},
-}
+}, metricTools...), statTools...)
 
 func (tb *Toolbox) nodeFacts(ctx context.Context, in map[string]any) sherlock.ToolResult {
 	code, b := tb.get(ctx, "automation/facts", nil)

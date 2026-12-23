@@ -35,7 +35,7 @@ type Hit struct {
 	Score   float64 `json:"score"`
 	// Sources are a page's.
 	Sources []SourceRef `json:"sources,omitempty"`
-	// --- One search across Mycroft (Phase 12.1, KN-35) ---
+	// --- One search across the Library (Phase 12.1, KN-35) ---
 	// ID is a record's: "KI-3", "F-2", "EX-4"; Status its state.
 	ID     string `json:"id,omitempty"`
 	Status string `json:"status,omitempty"`

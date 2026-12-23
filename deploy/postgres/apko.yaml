@@ -32,7 +32,9 @@ contents:
     # matching), and pgvector for the passages' embeddings (semantic search).
     - postgresql-18-contrib
     - pgvector-18
-    - patroni
+    # Patroni 4: 5.0 is a major release of the database's leader election, and
+    # moves in a change of its own with its tests, not with a lock for scan fixes.
+    - patroni<5
     # python3 itself (restore.sh), beside the python3.13 Patroni runs on.
     - python-3.13
 accounts:

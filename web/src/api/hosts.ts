@@ -1,6 +1,7 @@
 import { unauthorized } from './auth'
 import type { WatsonItem } from './watson'
 import { apiPath } from '../lib/router'
+import { serverTimes } from '../lib/format'
 
 /**
  * Hosts outside Kubernetes (Phase 12, docs/automation.md): machines the
@@ -65,7 +66,7 @@ async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
     let msg = `The server answered ${res.status}.`
     try {
       const body = (await res.json()) as { error?: string }
-      if (body.error) msg = body.error
+      if (body.error) msg = serverTimes(body.error)
     } catch {
       // Not JSON: keep the status.
     }

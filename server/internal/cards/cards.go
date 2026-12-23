@@ -118,6 +118,10 @@ var (
 	// ErrStale is a card that does not hold as it stands: Recheck says why.
 	ErrStale = errors.New("cannot be approved as it stands")
 	ErrFull  = errors.New("too many proposed changes wait")
+	// ErrChannelNamed is the removal of a notification channel that a
+	// signature in pilot or live names (the M2 contract): refused, naming
+	// the signatures.
+	ErrChannelNamed = errors.New("a signature in pilot or live names the channel")
 )
 
 // Source is what started the agent: a job, an alert, a report, a change

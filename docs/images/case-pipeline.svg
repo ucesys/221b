@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-28 -178 1991 1233" width="1991" height="1233" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t">
+<title id="t">221B: from signal to closed case</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3D444D"/></marker></defs>
+<rect x="-28" y="-178" width="1991" height="1233" fill="#FFFFFF"/>
+<rect x="426" y="80" width="218" height="222" rx="10" fill="#EFEFEF"/>
+<rect x="676" y="80" width="198" height="587" rx="10" fill="#EFEFEF"/>
+<rect x="1186" y="80" width="198" height="497" rx="10" fill="#EFEFEF"/>
+<rect x="426" y="725" width="218" height="192" rx="10" fill="#DCEBF2"/>
+<rect x="915" y="725" width="1020" height="170" rx="10" fill="#DCEBF2"/>
+<polyline points="390,345 690,345" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="390,186 415,186 415,155 440,155" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="390,440 690,440" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="390,615 690,615" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="630,278 630,293.5 775,293.5 775,309" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="630,258 898,258 898,315 940,315" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="860,345 940,345" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="860,420 940,420" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="860,597 918,597 918,468 940,468" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="190,525 898,525 898,445 940,445" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1120,350 1160,350 1160,290 1200,290" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1120,420 1160,420 1160,480 1200,480" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1370,290 1450,290" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1370,480 1410,480 1410,312 1450,312" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1545,326 1545,370" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1795,326 1795,370" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="535,725 535,302" fill="none" stroke="#3D444D" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<polyline points="775,775 775,667" fill="none" stroke="#3D444D" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<polyline points="930,725 930,696 830,696 830,667" fill="none" stroke="#3D444D" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<polyline points="1100,725 1100,485" fill="none" stroke="#3D444D" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<polyline points="1285,725 1285,577" fill="none" stroke="#3D444D" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<polyline points="1890,406 1912,406 1912,725" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1384,551 1700,551" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="1542" y="543" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1542" dy="0">no fix to apply (a person decides)</tspan></text>
+<polyline points="1550,825 1490,825" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1405.5,955 1405.5,861" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="8,965 72,965" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="8,997 72,997" fill="none" stroke="#3D444D" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<polyline points="1640,406 1670,406 1670,290 1700,290" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1795,597 1795,725" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="860,615 940,615" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="390,218 415,218 415,250 440,250" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="630,155 690,155" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="860,155 940,155" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="800,191 800,236 960,236 960,285" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1080,191 1080,285" fill="none" stroke="#3D444D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="1088" y="242" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="start"><tspan x="1088" dy="0">by hand</tspan></text>
+<text x="0" y="-120" font-size="30" font-weight="700" fill="#1F2328" text-anchor="start"><tspan x="0" dy="0">221B: from signal to closed case</tspan></text>
+<text x="0" y="-61" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="0" dy="0">Five sources feed one case record. Metrics are judged by arithmetic first, then a light agent says which anomalies are worth</tspan><tspan x="0" dy="19.5">a case. A case ends with a fix a person approved, or closes without one, and what it leaves behind is read when the next one</tspan><tspan x="0" dy="19.5">comes.</tspan></text>
+<rect x="0" y="0" width="172" height="48" rx="6" fill="#24424F"/>
+<text x="86" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="86" dy="0">Sources</tspan></text>
+<rect x="178" y="0" width="234" height="48" rx="6" fill="#24424F"/>
+<text x="295" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="295" dy="0">Filtering</tspan></text>
+<rect x="418" y="0" width="239" height="48" rx="6" fill="#24424F"/>
+<text x="537.5" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="537.5" dy="0">Statistical Analysis</tspan></text>
+<rect x="663" y="0" width="234" height="48" rx="6" fill="#24424F"/>
+<text x="780" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="780" dy="0">AI Analysis</tspan></text>
+<rect x="903" y="0" width="254" height="48" rx="6" fill="#24424F"/>
+<text x="1030" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="1030" dy="0">Case Intake</tspan></text>
+<rect x="1163" y="0" width="251" height="48" rx="6" fill="#24424F"/>
+<text x="1288.5" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="1288.5" dy="0">Investigation</tspan></text>
+<rect x="1420" y="0" width="247" height="48" rx="6" fill="#24424F"/>
+<text x="1543.5" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="1543.5" dy="0">Solution</tspan></text>
+<rect x="1673" y="0" width="262" height="48" rx="6" fill="#24424F"/>
+<text x="1804" y="29.5" font-size="16" font-weight="600" fill="#FFFFFF" text-anchor="middle"><tspan x="1804" dy="0">Resolution</tspan></text>
+<text x="8" y="349" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Kubernetes alert</tspan></text>
+<text x="8" y="206" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Monitoring Metrics</tspan></text>
+<text x="8" y="444" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Nightly audit</tspan></text>
+<text x="8" y="619" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Daily digest</tspan></text>
+<text x="8" y="529" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="8" dy="0">Manual case report</tspan></text>
+<rect x="190" y="309" width="200" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="290" y="339.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="290" dy="0">filter</tspan></text>
+<text x="290" y="358.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="290" dy="0">(namespace, severity)</tspan></text>
+<rect x="190" y="166" width="200" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="290" y="196.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="290" dy="0">filter</tspan></text>
+<text x="290" y="215.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="290" dy="0">(metrics, namespaces)</tspan></text>
+<rect x="190" y="404" width="200" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="290" y="434.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="290" dy="0">filter</tspan></text>
+<text x="290" y="453.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="290" dy="0">(cluster)</tspan></text>
+<rect x="190" y="579" width="200" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="290" y="609.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="290" dy="0">filter</tspan></text>
+<text x="290" y="628.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="290" dy="0">(last 24 hours)</tspan></text>
+<rect x="440" y="119" width="190" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="535" y="149.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="535" dy="0">Anomalies detection</tspan></text>
+<text x="535" y="168.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="535" dy="0">(against usual range)</tspan></text>
+<rect x="440" y="214" width="190" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="535" y="244.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="535" dy="0">Early warnings</tspan></text>
+<text x="535" y="263.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="535" dy="0">(signatures, trends)</tspan></text>
+<rect x="690" y="119" width="170" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="775" y="149.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="775" dy="0">Anomaly triage</tspan></text>
+<text x="775" y="168.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="775" dy="0">(Wiggins)</tspan></text>
+<rect x="690" y="309" width="170" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="775" y="339.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="775" dy="0">Alert diagnosis</tspan></text>
+<text x="775" y="358.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="775" dy="0">(Troubleshooter)</tspan></text>
+<rect x="690" y="404" width="170" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="775" y="434.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="775" dy="0">Audit analysis</tspan></text>
+<text x="775" y="453.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="775" dy="0">(Auditor)</tspan></text>
+<rect x="690" y="579" width="170" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="775" y="609.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="775" dy="0">Daily summary</tspan></text>
+<text x="775" y="628.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="775" dy="0">(Summarizer)</tspan></text>
+<rect x="940" y="119" width="180" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1030" y="149.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1030" dy="0">Anomalies list</tspan></text>
+<text x="1030" y="168.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1030" dy="0">(for a person to decide)</tspan></text>
+<rect x="940" y="285" width="180" height="200" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1030" y="379.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1030" dy="0">New Case</tspan></text>
+<text x="1030" y="398.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1030" dy="0">(or joins an open one)</tspan></text>
+<rect x="940" y="579" width="140" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1010" y="609.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1010" dy="0">Daily report</tspan></text>
+<text x="1010" y="628.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1010" dy="0">(for operators)</tspan></text>
+<rect x="1200" y="254" width="170" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1285" y="284.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1285" dy="0">Case triage</tspan></text>
+<text x="1285" y="303.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1285" dy="0">(people's reports)</tspan></text>
+<rect x="1200" y="444" width="170" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1285" y="474.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1285" dy="0">Case analysis</tspan></text>
+<text x="1285" y="493.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1285" dy="0">(cause and fix)</tspan></text>
+<rect x="1450" y="254" width="190" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1545" y="284.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1545" dy="0">Proposed solution</tspan></text>
+<text x="1545" y="303.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1545" dy="0">(fix and commands)</tspan></text>
+<rect x="1450" y="370" width="190" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1545" y="400.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1545" dy="0">Approval</tspan></text>
+<text x="1545" y="419.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1545" dy="0">(by a person)</tspan></text>
+<rect x="1700" y="254" width="190" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1795" y="284.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1795" dy="0">Fix applied</tspan></text>
+<text x="1795" y="303.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1795" dy="0">(by Watson)</tspan></text>
+<rect x="1700" y="370" width="190" height="72" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1795" y="400.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1795" dy="0">Closed as fixed</tspan></text>
+<text x="1795" y="419.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1795" dy="0">(fix validated)</tspan></text>
+<rect x="1700" y="505" width="190" height="92" rx="8" fill="#FFFFFF" stroke="#3D444D" stroke-width="1.5"/>
+<text x="1795" y="537" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1795" dy="0">Closed without a fix</tspan></text>
+<text x="1795" y="556.5" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1795" dy="0">(no action, known issue,</tspan><tspan x="1795" dy="16.25">exception, duplicate)</tspan></text>
+<text x="935" y="754" font-size="15" font-weight="700" fill="#1F2328" text-anchor="start"><tspan x="935" dy="0">What 221B knows</tspan></text>
+<rect x="440" y="741" width="190" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="535" y="771.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="535" dy="0">Usual ranges</tspan></text>
+<text x="535" y="790.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="535" dy="0">(learned nightly)</tspan></text>
+<rect x="440" y="829" width="190" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="535" y="859.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="535" dy="0">Signatures</tspan></text>
+<text x="535" y="878.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="535" dy="0">(early-warning rules)</tspan></text>
+<rect x="690" y="775" width="170" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="775" y="805.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="775" dy="0">Validation rules</tspan></text>
+<text x="775" y="824.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="775" dy="0">(what to check for)</tspan></text>
+<rect x="935" y="789" width="169" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="1019.5" y="819.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1019.5" dy="0">Exceptions</tspan></text>
+<text x="1019.5" y="838.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1019.5" dy="0">(accepted risks)</tspan></text>
+<rect x="1128" y="789" width="169" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="1212.5" y="819.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1212.5" dy="0">Known issues</tspan></text>
+<text x="1212.5" y="838.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1212.5" dy="0">(workarounds)</tspan></text>
+<rect x="1321" y="789" width="169" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="1405.5" y="819.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1405.5" dy="0">Knowledge</tspan></text>
+<text x="1405.5" y="838.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1405.5" dy="0">(wiki, runbooks)</tspan></text>
+<rect x="1550" y="789" width="169" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="1634.5" y="819.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1634.5" dy="0">Fixes</tspan></text>
+<text x="1634.5" y="838.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1634.5" dy="0">(that worked)</tspan></text>
+<rect x="1743" y="789" width="169" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="1827.5" y="819.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1827.5" dy="0">Past cases</tspan></text>
+<text x="1827.5" y="838.625" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1827.5" dy="0">(with RCAs)</tspan></text>
+<rect x="1305.5" y="955" width="200" height="72" rx="8" fill="#FFFFFF" stroke="#4F7F96" stroke-width="1.5"/>
+<text x="1405.5" y="985.125" font-size="15" font-weight="600" fill="#1F2328" text-anchor="middle"><tspan x="1405.5" dy="0">Documents</tspan></text>
+<text x="1405.5" y="1004.62" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="middle"><tspan x="1405.5" dy="0">(Confluence, Git, S3)</tspan></text>
+<text x="1785" y="654.5" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="end"><tspan x="1785" dy="0">saves a known issue or</tspan><tspan x="1785" dy="16.25">exception</tspan></text>
+<text x="1904" y="654.5" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="end"><tspan x="1904" dy="0">saves the fix</tspan><tspan x="1904" dy="16.25">and its RCA</tspan></text>
+<text x="928" y="548.5" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="start"><tspan x="928" dy="0">only if untracked</tspan></text>
+<text x="1090" y="680.5" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="end"><tspan x="1090" dy="0">already known: no new</tspan><tspan x="1090" dy="16.25">case</tspan></text>
+<text x="785" y="296.5" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="start"><tspan x="785" dy="0">if an error</tspan></text>
+<text x="482" y="104.5" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="start"><tspan x="482" dy="0">Lestrade (no AI)</tspan></text>
+<text x="812" y="220.5" font-size="12.5" font-weight="400" fill="#57606A" text-anchor="start"><tspan x="812" dy="0">worth a case (in Live mode)</tspan></text>
+<text x="86" y="969" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="86" dy="0">what happens, in order</tspan></text>
+<text x="86" y="1001" font-size="15" font-weight="400" fill="#1F2328" text-anchor="start"><tspan x="86" dy="0">what a step reads</tspan></text>
+</svg>

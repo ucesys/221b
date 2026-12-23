@@ -9,6 +9,10 @@
       "item": false,
       "search": false
     },
+    "clusters": {
+      "item": false,
+      "search": false
+    },
     "roles": {
       "item": true,
       "search": true

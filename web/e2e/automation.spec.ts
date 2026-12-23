@@ -8,7 +8,7 @@ const APPROVALS = /\/api\/v1\/admin\/approvals(\?.*)?$/
 // The Automation area (AU-01) and a script from its first save to review
 // (AU-02, AU-05).
 test('Automation is an area of its own, and Nodes stays in the area it was opened from', async ({ page }) => {
-  await page.goto('/#/alerts')
+  await page.goto('/#/pods')
   const views = page.getByRole('navigation', { name: 'Views' })
   await expect(views.getByRole('link', { name: 'Scripts' })).toHaveCount(0)
   await page.getByTestId('area-automation').click()
@@ -20,8 +20,10 @@ test('Automation is an area of its own, and Nodes stays in the area it was opene
   await expect(page).toHaveURL(/#\/nodes/)
   await expect(page.getByTestId('area-automation')).toHaveAttribute('aria-pressed', 'true')
   await expect(views.getByRole('link', { name: 'Scripts' })).toBeVisible()
+  // Kubernetes opens on its first tab, Nodes since Alerts moved to Observability (MX-34), in its own area.
   await page.getByTestId('area-kubernetes').click()
-  await expect(page).toHaveURL(/#\/alerts/)
+  await expect(page).toHaveURL(/#\/nodes/)
+  await expect(page.getByTestId('area-kubernetes')).toHaveAttribute('aria-pressed', 'true')
   await expect(views.getByRole('link', { name: 'Scripts' })).toHaveCount(0)
   await views.getByRole('link', { name: 'Nodes', exact: true }).click()
   await expect(page.getByTestId('area-kubernetes')).toHaveAttribute('aria-pressed', 'true')

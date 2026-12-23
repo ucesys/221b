@@ -85,6 +85,15 @@ rules:
   - apiGroups: ["metrics.k8s.io"]
     resources: ["nodes", "pods"]
     verbs: ["get", "list"]
+  {{- if include "b221.metricsOn" . }}
+  # The Prometheus Operator's monitors (Phase 14): Administration ›
+  # Observability lists those that honour their targets' labels, which may
+  # then name any namespace. Listed and watched, never read one by one or
+  # written; and not at all with metrics.enabled off.
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["servicemonitors", "podmonitors"]
+    verbs: ["list", "watch"]
+  {{- end }}
   {{- if ne .Values.auth.mode "none" }}
   # Read as each signed-in person (P3-02): logs and YAML are read with
   # their name and groups, and before any row reaches them Kubernetes is

@@ -64,7 +64,7 @@ type ItemState struct {
 	// in Mycroft.
 	Corrects string `json:"corrects,omitempty"`
 	By       string `json:"by,omitempty"`
-	// --- AIOps › Mycroft › Sources (0.12.1, KN-45, KN-47, MY-12) ---
+	// --- AIOps › Library › Sources (0.12.1, KN-45, KN-47, MY-12) ---
 	// Type is what people added: AddText (a note) or AddDocument; "" for
 	// what was added before it was kept, told by its name.
 	Type string `json:"type,omitempty"`

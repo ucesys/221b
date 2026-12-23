@@ -1,0 +1,11 @@
+# A constant series breaks: the storage namespace's MinIO counts no failed heal for two days, then minio-1's minio_heal_objects_errors_total reads 1 at the zero; minio-0's stays at 0.
+history 48h
+meta minio_heal_objects_errors_total counter Objects whose healing failed.
+meta kube_pod_info gauge Information about pod.
+load 30s
+  minio_heal_objects_errors_total{namespace="storage", pod="minio-0", container="minio", job="minio", instance="192.0.2.121:9000", service="minio", endpoint="metrics"} 0x5880
+  minio_heal_objects_errors_total{namespace="storage", pod="minio-1", container="minio", job="minio", instance="192.0.2.122:9000", service="minio", endpoint="metrics"} 0x5759 1x120
+  up{job="minio", instance="192.0.2.121:9000", namespace="storage", pod="minio-0", service="minio", endpoint="metrics"} 1x5880
+  up{job="minio", instance="192.0.2.122:9000", namespace="storage", pod="minio-1", service="minio", endpoint="metrics"} 1x5880
+  kube_pod_info{namespace="storage", pod="minio-0", node="w-03", created_by_kind="StatefulSet", created_by_name="minio", host_ip="192.0.2.13", pod_ip="192.0.2.121", uid="00000000-0000-4000-8003-000000000001", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 1x5880
+  kube_pod_info{namespace="storage", pod="minio-1", node="w-03", created_by_kind="StatefulSet", created_by_name="minio", host_ip="192.0.2.13", pod_ip="192.0.2.122", uid="00000000-0000-4000-8003-000000000002", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 1x5880

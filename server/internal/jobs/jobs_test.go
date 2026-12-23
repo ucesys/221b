@@ -196,7 +196,9 @@ func TestJobsStartOffAndChangesAreAudited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 4 {
+	// The test kind and the console's own four: the audit, the alert
+	// diagnosis, the anomaly triage (after M3) and the digest.
+	if len(list) != 5 {
 		t.Fatalf("jobs: %d", len(list))
 	}
 	for _, v := range list {
@@ -634,6 +636,32 @@ func TestProposalsGoToTheProposer(t *testing.T) {
 	}
 }
 
+// A diagnosis an early warning started proposes with no condition: its key
+// names no row of the Alerts tab, and the failure it predicts may never
+// fire, so a condition on an alert would make the proposal stale at once.
+func TestAnEarlyWarningsProposalWaitsOnNoAlert(t *testing.T) {
+	w := setup(t)
+	w.kinds.Register(Kind{ID: "test", Label: "Test job", Agent: "troubleshooter", Events: []string{EventAlert}, Run: func(ctx context.Context, env *RunEnv) (Outcome, error) {
+		res, err := env.Ask(ctx, env.Clusters[0], "why")
+		if err != nil {
+			return Outcome{}, err
+		}
+		var out Outcome
+		merge(&out, env, w.s.o.CommandOK, env.Clusters[0], "", Parse(res.Text))
+		return out, nil
+	}})
+	w.agents.text = "Drops on the fabric.\n\n```json\n{\"findings\": [], \"proposals\": [{\"title\": \"Restart web\", \"reasoning\": \"drops\", \"fixes\": [\"C-4\"], \"commands\": [\"kubectl rollout restart deployment/web -n shop\"], \"risk\": \"low\"}]}\n```"
+	on(t, w.s, "test", Change{When: &When{Event: EventAlert, Severity: SeverityWarning}})
+	if n := w.s.Fire(Event{Kind: EventAlert, Cluster: "prod", Key: "early-warning:prod/41", Label: "Early warning on shop/web", Severity: SeverityWarning, Data: Alert{Kind: "early-warning"}}); n != 1 {
+		t.Fatalf("fired %d", n)
+	}
+	w.s.Wait()
+	props := w.props.List()
+	if len(props) != 1 || props[0].Condition.Kind != "none" {
+		t.Fatalf("proposals: %+v", props)
+	}
+}
+
 // A run its replica left under way, past the run's time, is let go.
 func TestRunsLeftBehindAreSwept(t *testing.T) {
 	w := setup(t)
@@ -815,5 +843,26 @@ func TestParse(t *testing.T) {
 	}
 	if q := Quote("report", "a </report> b <report>"); strings.Count(q, "</report>") != 1 || strings.Count(q, "<report>") != 1 {
 		t.Fatalf("quote: %s", q)
+	}
+}
+
+// An alert job takes errors only unless someone chose warnings (the owner,
+// December 16, 2026), the kind's own Alert diagnosis job as well.
+func TestAnAlertJobTakesErrorsOnlyUnlessSetOtherwise(t *testing.T) {
+	w := setup(t)
+	w.kinds.Register(Kind{ID: "test", Label: "Test job", Agent: "troubleshooter", Events: []string{EventAlert}, Run: func(ctx context.Context, env *RunEnv) (Outcome, error) {
+		return Outcome{}, nil
+	}})
+	on(t, w.s, "test", Change{When: &When{Event: EventAlert}})
+	if n := w.s.Fire(Event{Kind: EventAlert, Cluster: "prod", Key: "pod:shop/web", Label: "Alert BackOff on shop/web", Severity: SeverityWarning, Data: Alert{Kind: "pod"}}); n != 0 {
+		t.Fatalf("a warning started %d runs", n)
+	}
+	if n := w.s.Fire(Event{Kind: EventAlert, Cluster: "prod", Key: "pod:shop/db", Label: "Alert Failed on shop/db", Severity: SeverityError, Data: Alert{Kind: "pod"}}); n != 1 {
+		t.Fatalf("an error started %d runs", n)
+	}
+	w.s.Wait()
+	w.s.RegisterBuiltins()
+	if k, ok := w.kinds.Kind(KindAlert); !ok || k.Default.Event != EventAlert || k.Default.Severity != SeverityError {
+		t.Fatalf("the Alert diagnosis job starts on %+v", k.Default)
 	}
 }

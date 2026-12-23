@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Observability · Alerts, Prometheus'</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div class="dw-page"><div class="dw-behind">
+<header class="top" id="top">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0a6e69" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="221B"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z"/><circle cx="12" cy="12" r="3"/></svg>
+<button class="btn mono" aria-label="Cluster filter: all clusters">All clusters · 4</button>
+<nav class="seg" aria-label="Areas"><a href="#top">Kubernetes</a><a href="#top">Automation</a><a class="on" href="Anomalies.html">Observability</a><a href="#top">AIOps</a></nav>
+<nav aria-label="Observability tabs" style="display: flex; flex-wrap: wrap; gap: 22px; margin-left: 10px">
+<a class="tab on" href="Alerts.html" aria-current="page">Alerts <span class="cnt">12</span></a>
+<a class="tab" href="Anomalies.html">Anomalies <span class="cnt">4</span></a>
+<a class="tab" href="Timeline.html">Timeline</a>
+<a class="tab" href="Signatures.html">Signatures</a>
+<a class="tab" href="Activity.html">Activity</a>
+</nav>
+<span class="meta">
+<a class="gs" href="GettingStarted.html" aria-label="Getting started: 7 of 10 steps done. Next: Fleets. Opens the steps." title="Getting started: 7 of 10 steps done. Next: Fleets." style="margin-right: 18px"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2l1.3 1.3L5.6 3M2 9.2l1.3 1.3L5.6 8M8.5 4.5H14M8.5 9.5H14M8.5 13H14"/><circle cx="3.7" cy="13" r="1.1"/></svg><span>7 of 10</span></a>
+<span class="dim" style="display: inline-flex; align-items: center; gap: 6px; white-space: nowrap" title="Refreshed 4 seconds ago"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="#d5dae0" stroke-width="2"/><path d="M8 2a6 6 0 0 1 5.2 9" stroke="#0a6e69" stroke-width="2" stroke-linecap="round"/></svg>Live</span>
+<a class="ib" href="#top" aria-label="Inbox: nothing waits for you"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1.2H3l1-1.2ZM6.6 14a1.5 1.5 0 0 0 2.8 0"/></svg></a>
+<a class="ib" href="AdminObservability.html" aria-label="Administration"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="1.9"/><circle cx="8" cy="8" r="4.3"/><path d="M8 1.6v2.1M8 12.3v2.1M1.6 8h2.1M12.3 8h2.1M3.5 3.5 5 5M11 11l1.5 1.5M3.5 12.5 5 11M11 5l1.5-1.5"/></svg></a>
+<span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #e1f0ee; color: #0a6e69; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px">AA</span>
+</span>
+</header>
+<main style="padding: 18px 24px 40px; max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><h1>Alerts</h1><span class="dim">What 221B sees in Kubernetes and what each cluster's Prometheus rules raise, across clusters, with their history</span></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<div class="seg" role="group" aria-label="Kind"><button aria-pressed="false">All 8</button><button aria-pressed="false">Kubernetes 6</button><button aria-pressed="false">Pods 3</button><button aria-pressed="false">Nodes 2</button><button aria-pressed="false">Volumes 1</button><button class="on" aria-pressed="true">Prometheus 2</button></div>
+<button class="btn"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.3 1.6"/></svg>As of: now</button>
+<label><span class="dim">Cluster </span><select style="font: inherit; min-height: 32px; border: 1px solid #c9cfd6; border-radius: 8px; background: #fff; padding: 0 8px"><option>All clusters</option><option>lakehouse-prod</option></select></label>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked>Hide resolved</label>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox">Hide acknowledged</label>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<input style="font: inherit; min-height: 30px; border: 1px solid #c9cfd6; border-radius: 8px; padding: 0 10px; width: 240px" type="search" placeholder="Search objects or messages" aria-label="Search">
+<span style="margin-left: auto"></span><button class="btn" aria-label="Columns"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6.2 3v10M9.8 3v10"/></svg>Columns</button><button class="btn">Export</button>
+</div>
+<div class="card box"><table aria-label="Prometheus' alerts">
+<thead><tr><th>Alert</th><th>What it says</th><th>Source</th><th>Object</th><th>Object type</th><th>Cluster</th><th>State</th><th>Began</th><th>Ended</th><th>Lasted</th><th>Case</th></tr></thead>
+<tbody>
+<tr style="background: #f2f7f7"><td><span class="pill warn" title="ExecutorRestarting">ExecutorRestarting</span></td><td><b><span class="mono">ExecutorRestarting</span></b><br><span class="dim" style="white-space: nowrap">An engine executor is restarting.</span></td><td>Prometheus</td><td><span class="mono">analytics / engine-executor-4</span></td><td>Pod</td><td>lakehouse-prod</td><td>Active</td><td>Dec 4<br>17:00</td><td>still active</td><td>2m</td><td>—</td></tr>
+<tr><td><span class="pill err" title="KubePersistentVolumeFillingUp" style="display: block; max-width: 126px; overflow: hidden; text-overflow: ellipsis">KubePersistentVolumeFillingUp</span></td><td><b><span class="mono">KubePersistentVolumeFillingUp</span></b><br><span class="dim" style="white-space: nowrap">The PersistentVolume claimed by data-db-0 in…</span></td><td>Prometheus</td><td><span class="mono">shop / data-db-0</span></td><td>Volume claim</td><td>lakehouse-prod</td><td>Active</td><td>Dec 4<br>15:41</td><td>still active</td><td>1h 21m</td><td>—</td></tr>
+</tbody></table></div>
+<p class="dim" style="margin: 0">Alerts are kept for 90 days. Prometheus alerts are the alerting rules of the cluster's own Prometheus, read from its store's <span class="mono">ALERTS</span> series, which reach back to Nov 19, 17:02 (the store keeps 15 days); 221B keeps none of them. Rules of severity <span class="mono">info</span> or <span class="mono">none</span>, <span class="mono">Watchdog</span> and <span class="mono">InfoInhibitor</span> are left out.</p>
+</main>
+</div>
+<div class="dw-bd"></div>
+<aside class="dw" style="width: 720px" aria-label="Alert">
+<div class="dw-head" style="padding-bottom: 14px">
+<div class="dw-kick">Pod on lakehouse-prod · Prometheus alert</div>
+<h2 class="dw-title">engine-executor-4</h2>
+<div class="dw-facts"><span class="pill warn">Prometheus · warning</span><span>Rule <span class="mono">ExecutorRestarting</span>, severity <span class="mono">warning</span></span><span>Firing since Dec 4, 17:00</span></div>
+</div>
+<div class="dw-body">
+<div class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+<p style="margin: 0; font-weight: 600">An engine executor is restarting.</p>
+<p style="margin: 0; color: #3f4651">engine-executor restarted in the last 5 minutes.</p>
+<p style="margin: 0"><a href="#top">Runbook</a> <span class="dim">· runbooks.example.com/executorrestarting</span></p>
+</div>
+<div class="card" style="padding: 14px 16px">
+<h3 class="h3" style="margin-bottom: 10px">Labels</h3>
+<dl class="mono" style="font-size: 12px">
+<dt>alertname</dt><dd>ExecutorRestarting</dd>
+<dt>severity</dt><dd>warning</dd>
+<dt>namespace</dt><dd>analytics</dd>
+<dt>pod</dt><dd>engine-executor-4</dd>
+<dt>container</dt><dd>executor</dd>
+<dt>job</dt><dd>kube-state-metrics</dd>
+</dl>
+</div>
+<p class="dim" style="margin: 0">From the cluster's Prometheus: its rule fires it, and it ends when the rule stops. 221B starts the Alert diagnosis job on it as on any alert; acknowledge it in Alertmanager, where Prometheus' alerts are routed.</p>
+</div>
+<div class="dw-foot"><a class="btn pri" href="Timeline.html">Open this hour on the Timeline</a><button class="btn">Troubleshoot</button><a class="btn" href="#top">Open pod</a></div>
+</aside>
+</div>
+</body>
+</html>

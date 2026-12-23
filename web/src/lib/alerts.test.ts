@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alertBannersShown, alertKeyOf, alertReason, badgeOf, badgeOfCount, bannersOf, byNode, contextOf, countOf, sectionsOf, sevLabel, tabTone, tilesOf } from './alerts'
+import { alertBannersShown, alertKeyOf, alertReason, alertSays, badgeOf, badgeOfCount, bannersOf, byNode, contextOf, countOf, sectionsOf, sevLabel, tabTone, tilesOf } from './alerts'
 import type { AlertRow } from '../api/types'
 
 const now = Date.parse('2026-10-14T12:00:00Z')
@@ -185,6 +185,14 @@ describe('an alert named by its reason (CF-84)', () => {
     const long = alertReason(a({ status: 'Error', lastMessage: 'a very long message '.repeat(20) }))
     expect(long).toHaveLength(120)
     expect(long.endsWith('…')).toBe(true)
+  })
+
+  it('says an alert in two lines with its whole message, a resolved one by what was wrong (MX-44)', () => {
+    const a = (over: Partial<AlertRow>): AlertRow => ({ key: 'pod:shop/web-1', kind: 'pod', severity: 'failed', name: 'web-1', namespace: 'shop', status: '', statusTone: 'err', events: [], ...over })
+    const waitingMessage = 'back-off 5m0s restarting failed container=web pod=web-1_shop(0f9c). It asks for a file it cannot find.'
+    expect(alertSays(a({ status: 'CrashLoopBackOff', waiting: 'CrashLoopBackOff', waitingMessage }))).toEqual({ head: 'CrashLoopBackOff', text: 'Back-off restarting failed container', whole: waitingMessage })
+    expect(alertSays(a({ severity: 'recovered', status: 'Running', lastReason: 'OOMKilled' }))).toEqual({ head: 'OOMKilled', text: '', whole: '' })
+    expect(alertSays(a({ kind: 'pvc', status: 'Pending' }))).toEqual({ head: 'Pending', text: '', whole: '' })
   })
 
   it('keys the alert about a case’s object as the Alerts tab does', () => {

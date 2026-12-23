@@ -1,4 +1,4 @@
-// AIOps › Mycroft › Known issues (CS-13, CS-14; wave 6): the shared
+// AIOps › Library › Known issues (CS-13, CS-14; wave 6): the shared
 // answers to repeat problems. Operators list them open, resolved or
 // proposed, and write them in a drawer: title, symptoms in users' words,
 // services, status, workaround, expected fix, owner, the dated updates,
@@ -11,9 +11,9 @@
 import { useEffect, useState } from 'react'
 import { acceptKnown, addKnownUpdate, createKnown, fetchKnownIssue, fetchReport, fetchServices, followKnownIssue, saveKnown, triageReport, type KnownInput, type KnownStatus, type OpKnown } from '../../api/issues'
 import { Loading } from '../Loading'
-import { caseHref } from '../../api/casework'
+import { caseLink } from '../../lib/peek'
 import { useIssueMe, useShared, type CasesAccess } from '../../lib/cases'
-import { fmtTs } from '../../lib/format'
+import { fmtTs, inputMoment, inputValue } from '../../lib/format'
 import { aiopsHref, navigate, withParams, type Route } from '../../lib/router'
 import { useSorted, type SortCol } from '../../lib/useSorted'
 import { SortTh } from '../automation/SortTh'
@@ -180,12 +180,15 @@ interface Draft {
 
 const blank: Draft = { title: '', symptoms: '', services: [], status: 'investigating', workaround: '', expected: '', owner: '', link: '', kind: 'normal', start: '', end: '' }
 
-/** A date for a datetime-local field, in the browser's time. */
+/** A date for a datetime-local field, in the picked zone (MX-77). */
 function local(at?: string): string {
-  if (!at) return ''
-  const d = new Date(at)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return at ? inputValue(at) : ''
+}
+
+/** A datetime-local field's moment, read in the picked zone, as the server takes it. */
+function moment(value: string): string {
+  const t = inputMoment(value)
+  return Number.isNaN(t) ? value : new Date(t).toISOString()
 }
 
 function draftOf(k: OpKnown): Draft {
@@ -221,7 +224,7 @@ export function inputOf(d: Draft, was?: OpKnown): KnownInput {
   if (!was || d.owner !== now.owner) out.owner = { id: d.owner.trim() }
   if (!was || d.link !== now.link) out.link = d.link.trim()
   if (!was || d.kind !== now.kind) out.kind = d.kind
-  if (d.kind === 'planned' && d.start && d.end && (!was || d.start !== now.start || d.end !== now.end)) out.window = { start: new Date(d.start).toISOString(), end: new Date(d.end).toISOString() }
+  if (d.kind === 'planned' && d.start && d.end && (!was || d.start !== now.start || d.end !== now.end)) out.window = { start: moment(d.start), end: moment(d.end) }
   return out
 }
 
@@ -541,7 +544,7 @@ export function KnownDrawer({ id, from, operator, onClose, onSaved, onToast }: D
               {(cases) => (
                 <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="known-linked">
                   {cases.map((id) => (
-                    <a key={id} className="rk-link rk-mono" href={caseHref(id)}>
+                    <a key={id} className="rk-link rk-mono" {...caseLink(id)}>
                       {id}
                     </a>
                   ))}

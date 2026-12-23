@@ -17,7 +17,7 @@ import (
 	"github.com/ucesys/221b/server/internal/audit"
 )
 
-// --- Mycroft tab (Phase 12, wave 5) ---
+// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5) ---
 
 // The cause of the Wiki tab's "Loading…" that never ended (MY-02): with
 // no approved page the list was null in JSON, which the page took for

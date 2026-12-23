@@ -1,6 +1,7 @@
 // The JSON calls Automation's pages make, and the facts' (api/facts.ts), which
 // stays out of api/automation.ts for what imports it without a bundler.
 import { BACKGROUND, unauthorized } from './auth'
+import { serverTimes } from '../lib/format'
 
 /** A call the server refused: its words, its status and the rest of its answer (a 409 carries the record as it is now). */
 export class CallError extends Error {
@@ -70,7 +71,8 @@ export async function call<T>(url: string, init: RequestInit = {}, background = 
     let body: Record<string, unknown> | undefined
     try {
       body = (await res.json()) as Record<string, unknown>
-      if (typeof body.error === 'string' && body.error) msg = body.error
+      // Its times, which it writes in UTC, in the picked zone (MX-77).
+      if (typeof body.error === 'string' && body.error) msg = serverTimes(body.error)
     } catch {
       // Not JSON: keep the status.
     }

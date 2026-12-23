@@ -69,9 +69,13 @@ describe('Administration › Settings › Watson: notifications', () => {
   it('never shows an address, sends one only when typed, and tests a channel; the page’s one Save saves only what changed (CU-16)', async () => {
     vi.mocked(api.fetchStanding).mockResolvedValue([])
     vi.mocked(watson.fetchWatsonConfig).mockResolvedValue({ twoPerson: false, approveAllMinutes: 0 })
-    const saved: api.Notifications = { link: 'https://221b.example.com', inSecret: true, channels: [{ id: 'n1', kind: 'slack', name: 'ops', on: true, urlSet: true, lastAt: '2026-11-05T03:12:00Z' }] }
+    const saved: api.Notifications = { link: 'https://221b.example.com', inSecret: true, channels: [{ id: 'n1', kind: 'slack', name: 'ops', on: true, earlyWarnings: false, urlSet: true, lastAt: '2026-11-05T03:12:00Z' }] }
     vi.mocked(api.fetchNotifications).mockResolvedValue(saved)
-    vi.mocked(api.saveNotifications).mockImplementation(async (link, chans) => ({ link, inSecret: true, channels: chans.map((c, i) => ({ id: c.id ?? `n${i + 2}`, kind: c.kind, name: c.name, on: c.on, urlSet: true })) }))
+    vi.mocked(api.saveNotifications).mockImplementation(async (link, chans) => ({
+      link,
+      inSecret: true,
+      channels: chans.map((c, i) => ({ id: c.id ?? `n${i + 2}`, kind: c.kind, name: c.name, on: c.on, earlyWarnings: c.earlyWarnings, urlSet: true })),
+    }))
     vi.mocked(api.testChannel).mockResolvedValue({ sent: true })
     render(<WatsonSettings open />)
     const url = (await screen.findByTestId('notify-url')) as HTMLInputElement
@@ -85,6 +89,8 @@ describe('Administration › Settings › Watson: notifications', () => {
     fireEvent.change(names[1]!, { target: { value: 'alerts' } })
     fireEvent.change(screen.getAllByLabelText('Kind')[1]!, { target: { value: 'teams' } })
     fireEvent.change(screen.getAllByTestId('notify-url')[1]!, { target: { value: 'https://example.webhook.office.com/x' } })
+    // Each channel has its own switch for early warnings (Phase 14 M2), beside the one for proposed changes.
+    fireEvent.click(screen.getAllByTestId('notify-early-warnings')[1]!)
     expect(screen.queryByTestId('notify-save')).toBeNull()
     expect(screen.getAllByTestId('save-bar')).toHaveLength(1)
     fireEvent.click(screen.getByTestId('watson-settings-save'))
@@ -92,8 +98,8 @@ describe('Administration › Settings › Watson: notifications', () => {
     expect(watson.saveWatsonConfig).not.toHaveBeenCalled()
     const [link, chans] = vi.mocked(api.saveNotifications).mock.calls[0]!
     expect(link).toBe('https://221b.example.com')
-    expect(chans[0]).toEqual({ id: 'n1', kind: 'slack', name: 'ops', on: true, url: undefined, clearUrl: undefined })
-    expect(chans[1]).toMatchObject({ kind: 'teams', name: 'alerts', on: true, url: 'https://example.webhook.office.com/x' })
+    expect(chans[0]).toEqual({ id: 'n1', kind: 'slack', name: 'ops', on: true, earlyWarnings: false, url: undefined, clearUrl: undefined })
+    expect(chans[1]).toMatchObject({ kind: 'teams', name: 'alerts', on: true, earlyWarnings: true, url: 'https://example.webhook.office.com/x' })
     await waitFor(() => expect((screen.getAllByTestId('notify-url')[1] as HTMLInputElement).value).toBe(''))
   })
 })

@@ -13,10 +13,10 @@ import (
 	"github.com/ucesys/221b/server/internal/scrub"
 )
 
-// --- Mycroft tab (Phase 12, wave 5, MY-04 to MY-08, ADR-118) ---
+// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5, MY-04 to MY-08, ADR-118) ---
 //
 // What people add in Mycroft's wiki (since MY-11 in Administration › AI › Knowledge's
-// Added in Mycroft card, once AIOps › Mycroft › Wiki › Add): a note of plain text,
+// Added in Mycroft card, once AIOps › Library › Wiki › Add): a note of plain text,
 // a web address to read (the pages of that site it links to, as deep and
 // as many as asked, robots.txt respected), or documents. Each goes in as
 // an item of the source "Added in Mycroft" through the same path as an
@@ -276,7 +276,7 @@ type SourceBrief struct {
 	SkippedWhy string `json:"skippedWhy,omitempty"`
 }
 
-// WikiState is what the Mycroft tab's Wiki needs before anything else
+// WikiState is what the Library tab's Wiki needs before anything else
 // (MY-02, MY-03): whether a wiki is kept, and where; whether Mycroft has a
 // model; what the person may do; the sources and what people added.
 type WikiState struct {

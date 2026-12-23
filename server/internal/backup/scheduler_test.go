@@ -203,7 +203,7 @@ func TestAMissedTime(t *testing.T) {
 	s.Tick(ctx)
 	s.Wait()
 	st, _ := s.Status(ctx)
-	if len(r.fake.Objects()) != 1 || len(st.Recent) != 2 || !st.Recent[0].Missed || !strings.Contains(st.Recent[0].Error, "not running at 7 Nov 03:00 CET") {
+	if len(r.fake.Objects()) != 1 || len(st.Recent) != 2 || !st.Recent[0].Missed || !strings.Contains(st.Recent[0].Error, "not running at 7 Nov 02:00 UTC") {
 		t.Fatalf("status %+v", st.Recent)
 	}
 	if ev := r.events.String(); !strings.Contains(ev, `"outcome":"failed"`) || !strings.Contains(ev, "missed: the console was not running") {

@@ -44,8 +44,33 @@ func systemPrompt(q Question, now time.Time) []Block {
 	return []Block{
 		{Type: "text", Text: core, CacheControl: &CacheControl{Type: "ephemeral"}},
 		{Type: "text", Text: cluster, CacheControl: &CacheControl{Type: "ephemeral"}},
-		{Type: "text", Text: "It is " + now.UTC().Format("Monday 2 January 2006, 15:04 UTC") + "."},
+		{Type: "text", Text: timeText(q.Zone, now)},
 	}
+}
+
+// timeText is the time now, and the zone the person reads times in where
+// the question names one (MX-77): the tools give times in UTC, and the
+// answer should say them as the person's screen does.
+func timeText(zone string, now time.Time) string {
+	text := "It is " + now.UTC().Format("Monday 2 January 2006, 15:04 UTC") + "."
+	if loc := readerZone(zone); loc != nil {
+		text += fmt.Sprintf("\nThe person reads times in %s, where it is %s: give every time in that zone, with its short name.", zone, now.In(loc).Format("15:04 MST"))
+	}
+	return text
+}
+
+// readerZone is the zone a question names, nil for none and for a name
+// that is not a zone the console knows: "Local" is the server's own, and
+// the web sends the browser's zone by its name instead.
+func readerZone(name string) *time.Location {
+	if name == "" || name == "Local" || len(name) > 64 {
+		return nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	return loc
 }
 
 // PromptText is the instructions as a cluster gets them (R2-05): the core
@@ -179,6 +204,8 @@ Answers:
 - Before a diagnosis of your own, ask_knowledge once, and when troubleshooting lookup_live_sources once: known-problems and status pages kept outside the console.
 - Link every object you rely on, and only objects a tool showed you: [web/api-0](221b://Pod/web/api-0), cluster-scoped [worker-3](221b://Node/worker-3). Another cluster: #/c/<cluster id>/<tab>.
 - A fenced sh block of kubectl or helm lines becomes a Send to Watson button; it runs only after a person approves. What the person must run themselves goes in a text block.
+- Each query_metrics call over a window puts its chart under your answer, the first ` + fmt.Sprint(MaxCharts) + ` of an answer: say what a chart shows and the values that matter, not every value; say in words what later ones show.
+- describe_metric: whether a metric is usual, its trend, when it reaches its limit; say its basis.
 - Say vCPU, no plural, not CPU, cores or threads; quote as is.
 - Short paragraphs and lists, no headings.`)
 	if viewChanges {

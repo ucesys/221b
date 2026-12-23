@@ -439,7 +439,7 @@ function CloseDialog({ cases, busy, err, onCancel, onRun }: { cases: CaseBrief[]
           <label className="cs-inline" style={{ alignItems: 'flex-start', color: 'var(--fg)' }}>
             <input type="checkbox" checked={saveFix} onChange={(e) => setSaveFix(e.target.checked)} data-testid="inbox-bulk-save-fix" />
             <span>
-              Save fix <span className="tb-hint">One fix for all of them in Mycroft › Fixes, given to the agents for the cases like these.</span>
+              Save fix <span className="tb-hint">One fix for all of them in Library › Fixes, given to the agents for the cases like these.</span>
             </span>
           </label>
           {waits && (

@@ -16,7 +16,7 @@ import (
 	"github.com/ucesys/221b/server/internal/lessons"
 )
 
-// New exception suggests objects as the object is typed (Mycroft ›
+// New exception suggests objects as the object is typed (Library ›
 // Exceptions): those the cluster's exceptions and cases name first, then
 // the objects the console keeps of the cluster, best match first, each
 // once; only what the person may list (P3-02), Secrets by name alone and

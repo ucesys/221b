@@ -225,7 +225,7 @@ The agents' baseline house instructions (Phase 12), as the data of the
 file from before has no agents block; a key that is no agent is refused.
 */}}
 {{- define "b221.agentBaselines" -}}
-{{- $ids := list "sherlock" "troubleshooter" "changePlanner" "auditor" "hostDoctor" "automationAuthor" "scriptReviewer" "mycroft" "summarizer" }}
+{{- $ids := list "sherlock" "troubleshooter" "changePlanner" "auditor" "hostDoctor" "automationAuthor" "scriptReviewer" "mycroft" "summarizer" "wiggins" }}
 {{- $agents := .Values.agents | default dict }}
 {{- range $k, $_ := $agents }}
 {{- if not (has $k $ids) }}
@@ -477,4 +477,57 @@ The bundled database's base backup schedule, a cron expression in UTC
 {{- $p := splitList ":" (toString $bk.dailyAt) -}}
 {{- printf "%d %d * * *" (atoi (index $p 1)) (atoi (index $p 0)) -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+Metrics (Phase 14, MX-02, MX-04). Whether the console may ask for metrics
+at all: metrics.enabled, on unless it says false. Values kept by
+--reuse-values from a release before 0.15 have no metrics: on, as the
+chart's default. Renders "true" or nothing.
+*/}}
+{{- define "b221.metricsOn" -}}
+{{- $m := .Values.metrics | default dict -}}
+{{- if or (not (hasKey $m "enabled")) (eq (toString $m.enabled) "true") -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The Prometheus Service of metrics.source, checked, as JSON: namespace,
+service and port (the port's number, as text), all empty when none is
+named. The three go together; the namespace is a Kubernetes namespace
+name, the service a Service name, and the port a number from 1 to 65535,
+never a port's name: the console reads METRICS_SOURCE_PORT as a number and
+writes "<service>:<number>" in every request, and the API server matches
+the Role's resource name exactly as written (MX-02).
+*/}}
+{{- define "b221.metricsSource" -}}
+{{- $m := .Values.metrics | default dict -}}
+{{- $s := $m.source | default dict -}}
+{{- $ns := toString ($s.namespace | default "") -}}
+{{- $svc := toString ($s.service | default "") -}}
+{{- $port := "" -}}
+{{- if kindIs "string" $s.port -}}
+{{- $port = $s.port -}}
+{{- else if not (kindIs "invalid" $s.port) -}}
+{{- $port = toString (int64 $s.port) -}}
+{{- end -}}
+{{- if or $ns $svc $port -}}
+{{- if not (and $ns $svc $port) -}}
+{{- fail (printf "metrics.source needs namespace, service and port together (namespace %q, service %q, port %q): the Prometheus Service of this cluster, or none of the three" $ns $svc $port) -}}
+{{- end -}}
+{{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) -}}
+{{- fail (printf "metrics.source.namespace %q is not a namespace name" $ns) -}}
+{{- end -}}
+{{- if or (gt (len $svc) 63) (not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $svc)) -}}
+{{- fail (printf "metrics.source.service %q is not a Service name" $svc) -}}
+{{- end -}}
+{{- if regexMatch "^[0-9]+$" $port -}}
+{{- if or (lt (atoi $port) 1) (gt (atoi $port) 65535) -}}
+{{- fail (printf "metrics.source.port %s is outside 1 to 65535" $port) -}}
+{{- end -}}
+{{- $port = toString (atoi $port) -}}
+{{- else -}}
+{{- fail (printf "metrics.source.port %q is not a number: give the number of the Service's port (9090, 80), not its name, for the console asks for <service>:<number> and the Role must name exactly that" $port) -}}
+{{- end -}}
+{{- end -}}
+{{- dict "namespace" $ns "service" $svc "port" $port | toJson -}}
 {{- end -}}

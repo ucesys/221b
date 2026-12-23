@@ -15,13 +15,15 @@ import {
   type Job,
   type JobChange,
   type JobEvent,
+  type JobLane,
+  type JobMode,
   type JobsView,
   type JobWhen,
   type RunBrief,
 } from '../../api/jobs'
 import { hideAmounts, useShowCosts } from '../../lib/costs'
 import { Loading } from '../Loading'
-import { clockInBrowser, fmtTs } from '../../lib/format'
+import { clockInBrowser, fmtTs, serverTimes } from '../../lib/format'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { navigate, type Route, aiHref } from '../../lib/router'
 import type { ColumnDef, Term } from '../../lib/table'
@@ -49,6 +51,7 @@ const EVENT_LABEL: Record<JobEvent, string> = {
   report: 'When a report arrives',
   source: 'When its source changes',
   case: 'When a case is opened',
+  anomaly: 'When an anomaly is confirmed with no open case',
 }
 
 /** A source's Wiki sync job (KN-28): it reads its source, on no cluster. */
@@ -65,7 +68,7 @@ function clustersText(j: Job, names: Map<string, string>): string {
 /** A job's state in words, its tone, and why. */
 function stateOf(j: Job): [string, 'ok' | 'warn' | undefined, string | undefined] {
   if (!j.on) return ['Paused', undefined, undefined]
-  if (j.stoppedToday) return ['Stopped for the day', 'warn', j.stoppedToday]
+  if (j.stoppedToday) return ['Stopped for the day', 'warn', serverTimes(j.stoppedToday)]
   if (j.agentOff || j.unusable) return ['On, cannot run', 'warn', sentence(j.agentOff || j.unusable || '')]
   return [j.running ? 'On · running' : 'On', 'ok', undefined]
 }
@@ -91,8 +94,8 @@ const stopped = (r: RunBrief) => r.status !== 'running' && r.status !== 'ok' && 
 
 /**
  * When a job runs, as the list shows it: the schedule, its zone under it,
- * and beside the zone the browser's time where the two differ ("UTC ·
- * 6:00pm PST"), as Last run and Next run are in the browser's (R2-16).
+ * and beside the zone the picked zone's time where the two differ ("UTC ·
+ * 6:00pm PST"), as Last run and Next run are in the picked zone (R2-16, MX-77).
  */
 export function WhenCell({ j }: { j: Job }) {
   const text = j.whenText
@@ -105,7 +108,7 @@ export function WhenCell({ j }: { j: Job }) {
       <br />
       <span style={{ color: 'var(--fg2)', fontSize: 12 }} data-testid="job-when-zone">
         {text.slice(cut + 2)}
-        {here && <span title="The same time in your browser's time zone"> · {here}</span>}
+        {here && <span title="The same time in the time zone picked in the top bar"> · {here}</span>}
       </span>
     </>
   )
@@ -234,7 +237,7 @@ export function JobsTab({ route, onToast }: { route: Route; onToast?: (msg: stri
       {open && view && (
         <Drawer
           label="Job"
-          kicker={job ? `${job.agentName ?? 'No agent'} · job` : 'Job'}
+          kicker={job ? `${job.agentName ?? 'No agent'}${job.badge ? ` · ${job.badge}` : ''} · job` : 'Job'}
           title={job?.label ?? open}
           facts={job ? <span data-testid="job-drawer-state">{stateLine(job)}</span> : undefined}
           footer={job && view.mayEdit ? <JobActions key={job.id} job={job} admin={view.admin} onSaved={saved} onToast={onToast} /> : undefined}
@@ -293,6 +296,13 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
               {j.agentName}
             </span>
           )}
+          {/* Lestrade, the watch, says it has no AI wherever its name appears (MX-21). */}
+          {j.badge && (
+            <span style={{ color: 'var(--fg2)' }} title={`${j.label} runs no agent and spends no AI budget`} data-testid="job-badge">
+              {' · '}
+              {j.badge}
+            </span>
+          )}
           <br />
           <span style={{ color: 'var(--fg2)', fontSize: 12 }}>
             {j.external ? `${j.setsSchedule ? 'Its bucket set' : 'Set'} in ${j.where ?? 'Administration'}${j.external.detail ? ` · ${j.external.detail}` : ''}` : `${j.agentName ? '' : 'No agent · '}${clustersText(j, names)}`}
@@ -318,7 +328,7 @@ export function jobColumns(costs: boolean, names: Map<string, string>, order: Ma
       ),
       export: (j) => [
         { head: 'Job', cell: j.label },
-        { head: 'Agent', cell: j.agentName ?? '' },
+        { head: 'Agent', cell: j.agentName ?? (j.badge ? `No agent · ${j.badge}` : '') },
         { head: 'Clusters', cell: j.external ? '' : clustersText(j, names) },
       ],
     },
@@ -425,6 +435,19 @@ interface Draft {
   minPriority: number | null
   skipOverlap: boolean
   catchUp: boolean
+  /** The lanes ticked, for a kind that offers lanes (Lestrade's, Phase 14 M3): every one when the job names none. */
+  lanes: JobLane[]
+  /** Pilot or live, and the second opinion as provider/model ('' for none), for a kind that has them (the Anomaly triage job, after M3). */
+  mode: JobMode
+  second: string
+}
+
+/** Each lane of Lestrade, the watch, as its box says it (decision 15). */
+export const LANE_LABEL: Record<JobLane, [string, string]> = {
+  fast: ['Fast', 'every 30 seconds: the signatures that fire at once, and the watched namespaces’ constant series'],
+  steady: ['Steady', 'every 5 minutes: the signatures that fire after a time, and the profile tests'],
+  slow: ['Slow', 'every 30 minutes: trends toward a limit'],
+  nightly: ['Nightly', 'at 03:30: the profiles of the watched series'],
 }
 
 function draftOf(j: Job, zone: string): Draft {
@@ -434,7 +457,7 @@ function draftOf(j: Job, zone: string): Draft {
     scheduled: !!j.when.schedule,
     schedule: j.when.schedule ?? { kind: 'daily', at: '02:00', timeZone: zone },
     events: j.when.event ? [j.when.event] : [],
-    severity: j.when.severity ?? 'warning',
+    severity: j.when.severity ?? 'error',
     allClusters: !j.clusters?.length,
     clusters: j.clusters ?? [],
     runUSD: j.budget.runUSD ? String(j.budget.runUSD) : '',
@@ -442,6 +465,9 @@ function draftOf(j: Job, zone: string): Draft {
     minPriority: typeof j.minPriority === 'number' ? j.minPriority : null,
     skipOverlap: j.skipOverlap,
     catchUp: j.catchUp,
+    lanes: j.lanes?.length ? j.lanes : (j.kindLanes ?? []),
+    mode: j.mode === 'live' ? 'live' : 'pilot',
+    second: j.second?.provider ? `${j.second.provider}/${j.second.model}` : '',
   }
 }
 
@@ -459,6 +485,14 @@ function changeOf(d: Draft, j: Job): JobChange {
     ...(d.minPriority !== null ? { minPriority: d.minPriority } : {}),
     skipOverlap: d.skipOverlap,
     catchUp: d.catchUp,
+  }
+  // A kind with lanes is sent the lanes ticked, in its order (Phase 14 M3).
+  if (j.kindLanes?.length) c.lanes = j.kindLanes.filter((l) => d.lanes.includes(l))
+  // A kind with a mode and a second opinion is sent both (after M3).
+  if (j.kindModes) c.mode = d.mode
+  if (j.kindSecond) {
+    const at = d.second.indexOf('/')
+    c.second = at > 0 ? { provider: d.second.slice(0, at), model: d.second.slice(at + 1) } : { provider: '', model: '' }
   }
   // Any job takes a name and instructions of its own; the built-in text is the built-in (JR-06).
   c.name = d.name.trim()
@@ -649,7 +683,7 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
       )}
       {job.stoppedToday && (
         <p className="rk-callout" style={{ margin: 0, fontSize: 12.5 }} data-testid="job-stopped">
-          {hideAmounts(job.stoppedToday, costs)}. It starts again tomorrow (UTC), or when its budget is raised.
+          {hideAmounts(serverTimes(job.stoppedToday), costs)}. It starts again tomorrow (UTC), or when its budget is raised.
         </p>
       )}
       {error && (
@@ -748,6 +782,30 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
               )}
             </div>
           )}
+          {!!job.kindLanes?.length && (
+            // --- Lestrade's lanes (Phase 14 M3, decision 15): shown only for a kind that offers lanes ---
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="job-lanes">
+              <span style={label}>Lanes</span>
+              {job.kindLanes.map((l) => (
+                <label key={l} className="rk-tcheck" style={{ color: 'var(--fg)' }}>
+                  <input
+                    type="checkbox"
+                    checked={draft.lanes.includes(l)}
+                    disabled={!maySet || (draft.lanes.length === 1 && draft.lanes.includes(l))}
+                    onChange={(e) => set({ lanes: (job.kindLanes ?? []).filter((x) => (x === l ? e.target.checked : draft.lanes.includes(x))) })}
+                    data-testid={`job-lane-${l}`}
+                  />{' '}
+                  <strong>{LANE_LABEL[l]?.[0] ?? l}</strong>
+                  <span style={{ color: 'var(--fg3)' }}> · {LANE_LABEL[l]?.[1] ?? ''}</span>
+                </label>
+              ))}
+              <span className="rk-fhint">A lane not ticked runs nothing on the clusters this job covers. To stop them all, turn the job off.</span>
+            </div>
+          )}
+          {job.kindModes && (
+            // --- The Anomaly triage job's mode and second opinion (after M3) ---
+            <TriageSettings job={job} draft={draft} set={set} may={may} />
+          )}
           {/* A job no agent does spends nothing and makes no findings: no budget, no lowest priority (owner-44). */}
           {!job.noAI && (
             <>
@@ -771,7 +829,7 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
               </span>
             </>
           )}
-          {draft.minPriority !== null && !job.noAI && (
+          {draft.minPriority !== null && !job.noAI && !job.kindModes && (
             // --- A job's lowest priority (Phase 12, wave 6c, CF-33) ---
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }} data-testid="job-min-priority-field">
               Lowest priority
@@ -828,6 +886,72 @@ function JobPanel({ job, view, onSaved, onRemoved, onAdded, onToast }: { job: Jo
 
 const label: React.CSSProperties = { fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--fg2)', fontWeight: 600 }
 
+/** The share of a count, in words: "2 of 9". */
+const ofText = (n: number, of: number) => `${n} of ${of}`
+
+/**
+ * The Anomaly triage job's own settings and record (after M3, the owner,
+ * December 16, 2026): its mode, Pilot until someone sets it Live; its
+ * second opinion, another provider's model asked the same question in a
+ * pilot; its caps; and over the last days its verdicts by kind and how
+ * often people overruled them.
+ */
+function TriageSettings({ job, draft, set, may }: { job: Job; draft: Draft; set: (p: Partial<Draft>) => void; may: boolean }) {
+  const t = job.triage
+  const choices = job.secondChoices ?? []
+  const options: [string, string][] = [['', 'None']]
+  for (const c of choices) for (const m of c.models) options.push([`${c.provider}/${m}`, `${c.providerName} · ${m}`])
+  if (draft.second && !options.some(([v]) => v === draft.second)) options.push([draft.second, `${draft.second} (no longer offered)`])
+  const v = t?.verdicts ?? {}
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="job-triage">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span style={label}>Mode</span>
+        <div className="rk-seg" role="group" aria-label="Mode" style={{ alignSelf: 'flex-start' }}>
+          {(['pilot', 'live'] as const).map((m) => (
+            <button key={m} type="button" aria-pressed={draft.mode === m} disabled={!may} onClick={() => set({ mode: m })} data-testid={`job-mode-${m}`}>
+              {m === 'pilot' ? 'Pilot' : 'Live'}
+            </button>
+          ))}
+        </div>
+        <span className="rk-fhint" data-testid="job-mode-hint">
+          {draft.mode === 'pilot'
+            ? 'Pilot: each triage is recorded with its verdict, and nothing else is done. Compare the verdicts with what people do before going live.'
+            : 'Live: case opens a case at the priority Wiggins suggests (P3 when none), watch keeps the anomaly listed with its note, dismiss dismisses it.'}
+        </span>
+      </div>
+      {job.kindSecond && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--fg2)' }} data-testid="job-second-field">
+          Second opinion
+          <Select label="Second opinion" value={draft.second} options={options} disabled={!may} onChange={(s) => set({ second: s })} testId="job-second" width={320} />
+          <span className="rk-fhint">
+            In a pilot only: the same question to another provider&rsquo;s model, both verdicts kept, its spend counted on this job&rsquo;s budget.{draft.mode === 'live' && draft.second ? ' Not asked while the job is live.' : ''}
+          </span>
+        </div>
+      )}
+      {t && (
+        <div className="rk-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }} data-testid="job-triage-summary">
+          <span style={label}>The last {t.days} days</span>
+          <span data-testid="job-triage-verdicts">
+            Case {v.case ?? 0} · Watch {v.watch ?? 0} · Dismiss {v.dismiss ?? 0}
+            {t.failed ? ` · could not answer ${t.failed}` : ''}
+            {t.waiting ? ` · waiting ${t.waiting}` : ''}
+            {t.notAsked ? ` · not asked ${t.notAsked}` : ''}
+          </span>
+          <span data-testid="job-triage-overruled">{t.outcomes ? `People overruled ${ofText(t.overruled, t.outcomes)} verdicts they acted on.` : 'People have acted on none of its verdicts yet.'}</span>
+          {t.compared > 0 && <span data-testid="job-triage-agreed">The second opinion agreed on {ofText(t.agreed, t.compared)}.</span>}
+          <span data-testid="job-triage-caps">Triages a day: {ofText(t.today, t.perDay)} today (All options › Anomaly triage). The budget above holds too.</span>
+          {t.capped && (
+            <span className="rk-callout" data-tone="warn" style={{ margin: 0 }} data-testid="job-triage-capped">
+              {t.capped}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * A job's definition, plainly (JR-05, JR-06): what it does, which agent,
  * the instructions it sends (the kind's built-in ones pre-filled, editable,
@@ -845,7 +969,10 @@ function Definition({ job, draft, set, may }: { job: Job; draft: Draft; set: (p:
         <dt>Makes</dt>
         <dd data-testid="job-def-does">{job.does ?? '—'}</dd>
         <dt>Agent</dt>
-        <dd>{job.agentName ?? 'No agent'}</dd>
+        <dd>
+          {job.agentName ?? 'No agent'}
+          {job.badge ? ` · ${job.badge}` : ''}
+        </dd>
         {job.reads && (
           <>
             <dt>Reads</dt>

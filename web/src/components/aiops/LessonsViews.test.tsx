@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { CallError } from '../../api/call'
 import * as api from '../../api/lessons'
 import * as fixes from '../../api/fixes'
-import { parseHash } from '../../lib/router'
+import { parseHash, setRouteForTests } from '../../lib/router'
 import type { CasesAccess } from '../../lib/cases'
 import * as views from './LessonsViews'
 import { ExceptionsView } from './LessonsViews'
@@ -45,7 +45,7 @@ const ex = (id: string, state: api.ExceptionState, title: string, over: Partial<
   ...over,
 })
 
-describe('AIOps › Mycroft: exceptions (FX-06, MY-01); no RCAs since wave 6e', () => {
+describe('AIOps › Library: exceptions (FX-06, MY-01); no RCAs since wave 6e', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = () => {}
     // jsdom has no scrollTo on elements; the drawer scrolls its body to the top.
@@ -104,6 +104,7 @@ describe('AIOps › Mycroft: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
 
   it('shows an exception a link names, even when it no longer applies, and no Remove to a reader', async () => {
     vi.mocked(api.fetchExceptions).mockResolvedValue({ exceptions: [ex('EX-3', 'active', 'No network policy'), ex('EX-2', 'removed', 'Volume full')], mayChange: false })
+    setRouteForTests('#/aiops/library/exceptions/EX-2')
     render(<ExceptionsView open="EX-2" />)
     const cards = await screen.findAllByTestId('exception')
     expect(cards.map((c) => c.getAttribute('data-id'))).toEqual(['EX-2', 'EX-3'])
@@ -113,7 +114,9 @@ describe('AIOps › Mycroft: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
     expect(within(drawer).getByTestId('exception-drawer-inactive').textContent).toMatch(/^turned off by sam, /)
     expect(drawer.textContent).toContain('netpol.missing')
     expect(drawer.textContent).toContain('Shop sits behind its own firewall.')
-    expect(within(drawer).getByTestId('exception-case').getAttribute('href')).toBe('#/aiops/inbox/case/5')
+    // Over the Library, which stays (MX-57).
+    expect(within(drawer).getByTestId('exception-case').getAttribute('href')).toBe('#/aiops/library/exceptions/EX-2?peek=case%3A5')
+    setRouteForTests('#/')
     expect(
       within(drawer)
         .getByText(/run run-4/)
@@ -146,7 +149,7 @@ describe('AIOps › Mycroft: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
     expect(ids()).toEqual(['EX-3', 'EX-2', 'EX-1'])
     const dup = within(screen.getAllByTestId('exception')[0]!).getByTestId('exception-duplicate-of')
     expect(dup.textContent).toBe('duplicate of EX-1')
-    expect(dup.querySelector('a')!.getAttribute('href')).toBe('#/aiops/mycroft/exceptions/EX-1')
+    expect(dup.querySelector('a')!.getAttribute('href')).toBe('#/aiops/library/exceptions/EX-1')
   })
 
   it('filters Active, Stale, Expired, Inactive or All; an inactive one says why (build 14)', async () => {
@@ -270,7 +273,7 @@ describe('AIOps › Mycroft: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
     await waitFor(() => expect(api.createException).toHaveBeenLastCalledWith({ cluster: 'local', resource: 'shop/Deployment/web', check: 'pod.root-user', reason: 'The image needs root.', expires: '2099-12-31' }))
     await waitFor(() => expect(toast).toHaveBeenCalledWith('EX-4 is created: the agents stop reporting it.'))
     expect(screen.queryByTestId('exception-new')).toBeNull()
-    expect(window.location.hash).toBe('#/aiops/mycroft/exceptions/EX-4')
+    expect(window.location.hash).toBe('#/aiops/library/exceptions/EX-4')
     // A cluster with no rules seen: type one.
     fireEvent.click(screen.getByTestId('exceptions-new'))
     fireEvent.change(screen.getByTestId('exception-new-cluster'), { target: { value: 'prod' } })
@@ -283,7 +286,7 @@ describe('AIOps › Mycroft: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
     expect(screen.queryByTestId('exceptions-new')).toBeNull()
   })
 
-  it('is as wide as the other Mycroft tables (build 14)', async () => {
+  it('is as wide as the other Library tables (build 14)', async () => {
     render(<ExceptionsView open="" />)
     expect((await screen.findByTestId('exceptions-table')).style.minWidth).toBe(`${MYCROFT_TABLE_MIN}px`)
   })
@@ -293,9 +296,9 @@ describe('AIOps › Mycroft: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
     expect(Object.keys(api).filter((k) => /rca/i.test(k))).toEqual([])
   })
 
-  it('opens Mycroft › Exceptions on an exception’s old and new addresses, with the counts on the sub-tabs', async () => {
-    const access: CasesAccess = { show: true, approver: true, operator: false, reporter: false, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'mycroft'] }
-    for (const hash of ['#/aiops/knowledge/exceptions/EX-3', '#/aiops/mycroft/exceptions/EX-3']) {
+  it('opens Library › Exceptions on an exception’s old and new addresses, with the counts on the sub-tabs', async () => {
+    const access: CasesAccess = { show: true, approver: true, operator: false, reporter: false, console: true, superAdmin: true, tabs: ['inbox', 'jobs', 'library'] }
+    for (const hash of ['#/aiops/knowledge/exceptions/EX-3', '#/aiops/library/exceptions/EX-3']) {
       render(<MycroftTab route={parseHash(hash)} access={access} />)
       expect(await screen.findByTestId('knowledge-exceptions')).toBeTruthy()
       expect(screen.getByTestId('mycroft-sub-exceptions').getAttribute('aria-pressed')).toBe('true')
@@ -309,7 +312,7 @@ describe('AIOps › Mycroft: exceptions (FX-06, MY-01); no RCAs since wave 6e', 
       cleanup()
     }
     // No RCAs, which are part of their cases now (wave 6e); Fixes since wave 6g; Validation rules in Jobs since CF-89.
-    render(<MycroftTab route={parseHash('#/aiops/mycroft/exceptions')} access={access} />)
+    render(<MycroftTab route={parseHash('#/aiops/library/exceptions')} access={access} />)
     expect(await screen.findByTestId('knowledge-exceptions')).toBeTruthy()
     expect(
       screen

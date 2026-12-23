@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import { checkSession } from './auth'
-import { runSharedUI, sherlockCall, type AskContext, type Conversation, type SherlockMsg, type SherlockState, type SherlockStatus } from './sherlock'
+import { askBody, runSharedUI, sherlockCall, type AskContext, type Conversation, type SherlockMsg, type SherlockState, type SherlockStatus } from './sherlock'
 
 const base = (id: string) => `/api/v1/aiops/cases/${encodeURIComponent(id.replace(/^C-/i, ''))}/sherlock`
 
@@ -13,7 +13,7 @@ const base = (id: string) => `/api/v1/aiops/cases/${encodeURIComponent(id.replac
 export const caseSherlockBase = base
 
 /** Asks on a case, with the asker's window and view: Sherlock's view changes go to that window only (SR-19). */
-export const askCaseSherlock = (id: string, question: string, ctx?: AskContext) => sherlockCall<Conversation>('POST', `${base(id)}/ask`, { question, ...(ctx ? { window: ctx.window, view: ctx.view } : {}) })
+export const askCaseSherlock = (id: string, question: string, ctx?: AskContext) => sherlockCall<Conversation>('POST', `${base(id)}/ask`, askBody(question, ctx))
 
 /** Sends the asker's window's result of a view action back to a shared conversation's answer (SR-19). */
 export async function postSharedUIResult(url: string, id: string, result: unknown): Promise<void> {

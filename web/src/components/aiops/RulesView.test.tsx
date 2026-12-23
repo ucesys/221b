@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../../api/rules'
-import { parseHash } from '../../lib/router'
+import { parseHash, setRouteForTests } from '../../lib/router'
 import { JobsArea } from './JobsArea'
 import { behindOf, casesState, InboxSuggestionDrawer, meaningOf, originText, promoteOf, rowOf, rowsOf, rowsShown, rulePatchOf, RulesView } from './RulesView'
 
@@ -142,7 +142,7 @@ const PAGE: api.RulesPage = {
 
 const ids = () => screen.getAllByTestId('rule-row').map((r) => r.getAttribute('data-id'))
 
-describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
+describe('AIOps › Jobs › Validation rules (ADR-138)', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = () => {}
     Element.prototype.scrollTo = () => {}
@@ -212,11 +212,14 @@ describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
 
   it('opens a rule in a drawer, read only for who is not a SuperAdmin', async () => {
     vi.mocked(api.fetchRules).mockResolvedValue({ ...PAGE, mayChange: false })
+    setRouteForTests('#/aiops/jobs/rules/pod.privileged')
     render(<RulesView open="pod.privileged" />)
     const d = await screen.findByTestId('rule-drawer')
     // Its cases named and linked, with how many are open (CF-85).
     expect(within(d).getByTestId('rule-cases-summary').textContent).toBe('3: C-7, C-5, C-2, 2 open')
-    expect(within(d).getByTestId('rule-cases-summary').querySelector('a')?.getAttribute('href')).toBe('#/aiops/inbox/case/7')
+    // Over Jobs, which stays (MX-57).
+    expect(within(d).getByTestId('rule-cases-summary').querySelector('a')?.getAttribute('href')).toBe('#/aiops/jobs/rules/pod.privileged?peek=case%3A7')
+    setRouteForTests('#/')
     expect(within(d).queryByTestId('rule-edit')).toBeNull()
     expect(within(d).queryByTestId('rule-retire')).toBeNull()
     expect(screen.queryByTestId('rule-add')).toBeNull()
@@ -292,6 +295,7 @@ describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
   })
 
   it('opens a found id in a drawer that lists its findings with their runs and routing, its cases with their status, and promotes it (CF-85)', async () => {
+    setRouteForTests('#/aiops/jobs/rules/other.etcd-slow/cases')
     const { rerender } = render(<RulesView open="other.etcd-slow" section="cases" />)
     const d = await screen.findByTestId('rule-drawer')
     expect(within(d).getByTestId('rule-descriptions').textContent).toContain('etcd answers writes late.')
@@ -310,7 +314,8 @@ describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
         .getAllByTestId('rule-case-status')
         .map((t) => t.textContent),
     ).toEqual(['New', 'Closed: no action needed'])
-    expect(within(d).getAllByTestId('rule-case')[0]!.querySelector('a')!.getAttribute('href')).toBe('#/aiops/inbox/case/9')
+    expect(within(d).getAllByTestId('rule-case')[0]!.querySelector('a')!.getAttribute('href')).toBe('#/aiops/jobs/rules/other.etcd-slow/cases?peek=case%3A9')
+    setRouteForTests('#/')
     // A count in the table opens the drawer at its list.
     expect(within(d).getByTestId('rule-cases-list').getAttribute('data-at')).toBe('true')
     expect(within(d).getByTestId('rule-fields').textContent).toContain('Node ×4')
@@ -413,7 +418,7 @@ describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
       within(d)
         .getAllByTestId('rule-exception')
         .map((a) => a.getAttribute('href')),
-    ).toEqual(['#/aiops/mycroft/exceptions/EX-3'])
+    ).toEqual(['#/aiops/library/exceptions/EX-3'])
     expect(
       within(d)
         .getAllByTestId('rule-run')
@@ -437,7 +442,7 @@ describe('AIOps › Mycroft › Validation rules (ADR-138)', () => {
   })
 
   it('is a sub-tab of Jobs at #/aiops/jobs/rules, where the old Mycroft address leads (CF-89)', async () => {
-    for (const hash of ['#/aiops/jobs/rules/pod.crashloop', '#/aiops/mycroft/rules/pod.crashloop']) {
+    for (const hash of ['#/aiops/jobs/rules/pod.crashloop', '#/aiops/library/rules/pod.crashloop']) {
       render(<JobsArea route={parseHash(hash)} />)
       expect(screen.getByTestId('jobs-sub-rules').getAttribute('aria-pressed')).toBe('true')
       expect(screen.getByTestId('jobs-sub-rules').textContent).toBe('Validation rules')

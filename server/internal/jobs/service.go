@@ -63,6 +63,10 @@ type AgentRequest struct {
 	// started the run and what the step is about, the model the run started
 	// on ("" for its first step) and whether it moved up already.
 	Auto *AutoStep
+	// Provider and Model name another provider's model for this one call
+	// (Complete, a second opinion; after M3); "" is the agent's own.
+	Provider string
+	Model    string
 }
 
 // AutoStep is a step of a run as Auto's rules see it.
@@ -189,6 +193,11 @@ type Alert struct {
 	// its run concluded on, so does the cases' safety net (CF-78).
 	Fingerprint string
 	JobAck      bool
+	// ObjectKind is the Kubernetes kind of what an alert of a kind of its
+	// own is about: an early warning's Pod or Node (Phase 14 M2, MX-21),
+	// whose Kind is "early-warning"; "" for an alert of the Alerts tab,
+	// whose Kind says it.
+	ObjectKind string
 }
 
 // Object is what the alert is about: "shop/web-7f9" or "worker-3".
@@ -277,6 +286,12 @@ type Service struct {
 	// agentsSet is closed once the agents are set.
 	agentsSet  chan struct{}
 	agentsOnce sync.Once
+	// verdicts hear the AI judge's answers (verdict.go, MX-26).
+	verdicts atomic.Pointer[verdictsRef]
+	// triagerAt is the watch that keeps the anomalies' triages, and diag
+	// the diagnoses people asked for that are under way (after M3).
+	triagerAt atomic.Pointer[triagerRef]
+	diag      diagnosing
 
 	mu sync.Mutex
 	// sem holds each job's run under way on this replica; queued counts
@@ -528,6 +543,23 @@ func spentToday(rec jobsRecord, id string, now time.Time) daySpend {
 	return d
 }
 
+// SpentToday is what every job spent today, and how many jobs spent
+// anything: what the home page says of them (MX-59).
+func (s *Service) SpentToday(ctx context.Context) (usd float64, jobs int, err error) {
+	rec, err := s.loadJobs(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	today := day(s.o.Now())
+	for _, d := range rec.Spend {
+		if d.Day == today && d.USD > 0 {
+			usd += d.USD
+			jobs++
+		}
+	}
+	return round(usd), jobs, nil
+}
+
 // round keeps cents' fractions out of the records.
 func round(usd float64) float64 { return math.Round(usd*10000) / 10000 }
 
@@ -630,6 +662,21 @@ type View struct {
 	// it, so it spends no budget and makes no findings.
 	SuperAdmin bool `json:"superAdmin,omitempty"`
 	NoAI       bool `json:"noAI,omitempty"`
+	// Badge is said beside its name: "no AI" for Lestrade (Kind.Badge).
+	Badge string `json:"badge,omitempty"`
+	// KindLanes are the lanes its kind offers, which its dialog shows as
+	// boxes (Kind.Lanes; Job.Lanes are those ticked, none for every one).
+	KindLanes []string `json:"kindLanes,omitempty"`
+	// KindModes says its kind has modes, Pilot and Live (Kind.Modes), and
+	// Mode is the job's, filled in; KindSecond that it may ask a second
+	// opinion in a pilot, and SecondChoices the providers and models it
+	// may name (after M3).
+	KindModes     bool          `json:"kindModes,omitempty"`
+	KindSecond    bool          `json:"kindSecond,omitempty"`
+	SecondChoices []ModelChoice `json:"secondChoices,omitempty"`
+	// Triage is what the Anomaly triage job's page says of its triages:
+	// its caps, its verdicts and how often people overruled them.
+	Triage *TriageSummary `json:"triage,omitempty"`
 	// WhenText is what starts it, in plain words (JB-05).
 	WhenText string    `json:"whenText"`
 	Next     time.Time `json:"next,omitzero"`
@@ -688,6 +735,8 @@ func describeWhen(w When) string {
 		parts = append(parts, "When its source changes")
 	case EventCase:
 		parts = append(parts, "When a case is opened")
+	case EventAnomaly:
+		parts = append(parts, "When an anomaly is confirmed with no open case")
 	}
 	if len(parts) == 0 {
 		return "Only when run by hand"
@@ -698,15 +747,25 @@ func describeWhen(w When) string {
 	return parts[0]
 }
 
-var nextEvent = map[string]string{EventAlert: "On the next alert", EventReport: "On the next report", EventSource: "On the next change", EventCase: "On the next case"}
+var nextEvent = map[string]string{EventAlert: "On the next alert", EventReport: "On the next report", EventSource: "On the next change", EventCase: "On the next case", EventAnomaly: "On the next confirmed anomaly"}
 
 // view builds a job's row.
 func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k Kind) View {
 	v := View{Job: j, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, Manual: k.Schedulable || k.Run != nil && slices.Contains(k.Events, EventAlert),
 		BuiltinTask: k.Task, Reads: k.Reads, Proposes: k.Proposes, Rebuild: k.Rebuild && k.Run != nil,
-		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil}
+		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil, Badge: k.Badge, KindLanes: k.Lanes,
+		KindModes: k.Modes, KindSecond: k.SecondOpinion}
 	if j.Name != "" {
 		v.Label = j.Name
+	}
+	v.Mode = j.ModeOf(k)
+	if k.SecondOpinion {
+		if mc, ok := s.agents().(ModelChooser); ok {
+			v.SecondChoices = mc.ModelChoices(ctx)
+		}
+	}
+	if k.ID == KindAnomalyTriage {
+		v.Triage = s.triageSummary(ctx)
 	}
 	// The lowest priority is always said, the default filled in (CF-33).
 	lowest := j.Lowest()

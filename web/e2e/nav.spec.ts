@@ -3,9 +3,10 @@
 // tab always shows.
 import { expect, test } from './test'
 
-import { TABS as ALL, isAutomationTab } from '../src/lib/router'
+import { TABS as ALL, isAutomationTab, isMovedTab } from '../src/lib/router'
 
-const TABS = ALL.filter((t) => !isAutomationTab(t.id)).map((t) => t.label)
+// The Kubernetes area's tabs: Alerts is Observability's since MX-34.
+const TABS = ALL.filter((t) => !isAutomationTab(t.id) && !isMovedTab(t.id)).map((t) => t.label)
 const LAST = TABS[TABS.length - 1]!
 
 test('the bar shows every tab while they fit, and More takes them as the window narrows', async ({ page }) => {

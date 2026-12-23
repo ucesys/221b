@@ -131,11 +131,11 @@ describe('two tables on one page', () => {
 
 describe('a row whose address is a path of its own', () => {
   it('keeps the table’s page and size as it opens and closes', () => {
-    go('#/aiops/mycroft/fixes?page=3&size=100&q=x')
-    expect(keepPage('#/aiops/mycroft/fixes/F-12')).toBe('#/aiops/mycroft/fixes/F-12?page=3&size=100')
+    go('#/aiops/library/fixes?page=3&size=100&q=x')
+    expect(keepPage('#/aiops/library/fixes/F-12')).toBe('#/aiops/library/fixes/F-12?page=3&size=100')
     expect(keepPage('#/aiops/jobs/runs?by=me')).toBe('#/aiops/jobs/runs?by=me&page=3&size=100')
-    go('#/aiops/mycroft/fixes')
-    expect(keepPage('#/aiops/mycroft/fixes/F-12')).toBe('#/aiops/mycroft/fixes/F-12')
+    go('#/aiops/library/fixes')
+    expect(keepPage('#/aiops/library/fixes/F-12')).toBe('#/aiops/library/fixes/F-12')
   })
 })
 

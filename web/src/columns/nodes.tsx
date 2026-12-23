@@ -1,5 +1,5 @@
 import type { NodeRow } from '../api/types'
-import { clampPct, fmtAge, fmtTs, fVCPU, localTimes, minutesSince, pct, round, VCPU_LEGEND } from '../lib/format'
+import { clampPct, fmtAge, fmtTs, fVCPU, serverTimes, minutesSince, pct, round, VCPU_LEGEND } from '../lib/format'
 import { cpuMeter, fGB, free, memoryMeter, NODE_NAME_MAX, NODE_NAME_MIN, ownLabels, problemsCell, reserved, reservedUnits, roleTag, taintId, taintShort, toneRank, type Meter } from '../lib/nodes'
 import { href } from '../lib/router'
 import type { ColumnDef, Term } from '../lib/table'
@@ -148,7 +148,7 @@ export const NODE_COLUMNS: ColumnDef<NodeRow>[] = (
       tight: true,
       defaultDir: 'desc',
       sortValue: (r) => toneRank[r.tone] ?? 0,
-      cell: (r) => <Tone tone={r.tone} text={r.status} tip={localTimes(r.statusTip)} />,
+      cell: (r) => <Tone tone={r.tone} text={r.status} tip={serverTimes(r.statusTip)} />,
       export: (r) => [{ head: 'Status', cell: r.status }],
     },
     {

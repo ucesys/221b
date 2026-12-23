@@ -1,16 +1,16 @@
-// AIOps › Mycroft › Fixes (Phase 12, wave 6g): what worked before. A case
+// AIOps › Library › Fixes (Phase 12, wave 6g): what worked before. A case
 // closed as Fixed with Save fix on becomes a fix: its symptoms, cause,
 // steps, the commands that worked and how to prevent it, with the cases it
 // was seen in. Active fixes are given to the agents (case analysis,
 // Sherlock's knowledge search); pending ones contradict another fix and
 // wait for a person to accept them; inactive ones are duplicates or were
-// turned off by a person. The list at #/aiops/mycroft/fixes, a fix's
-// drawer at #/aiops/mycroft/fixes/<id>; those who work the cases edit,
+// turned off by a person. The list at #/aiops/library/fixes, a fix's
+// drawer at #/aiops/library/fixes/<id>; those who work the cases edit,
 // accept, turn off and delete them there.
 import { useCallback, useEffect, useState, type JSX, type ReactNode } from 'react'
 import { CallError } from '../../api/call'
 import { Loading } from '../Loading'
-import { caseHref } from '../../api/casework'
+import { caseLink } from '../../lib/peek'
 import { deleteFix, fetchFixes, fixHref, saveFix, type Fix, type FixPatch, type FixStatus } from '../../api/fixes'
 import { fetchPages, fixSourceKey, pageHref, type WikiPage } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
@@ -26,7 +26,7 @@ import { keepPage, usePagedRows } from '../../lib/usePager'
 import { Paged, PagedFoot } from '../Paged'
 
 /** The list's address, where a closed drawer goes back to. */
-const LIST = '#/aiops/mycroft/fixes'
+const LIST = '#/aiops/library/fixes'
 
 const errorText = (e: unknown) => (e instanceof CallError && e.status === 403 ? 'Your role does not include the cases, and so not their fixes.' : errText(e))
 
@@ -98,7 +98,7 @@ function StatusCell({ f }: { f: Fix }) {
   )
 }
 
-/** Mycroft › Fixes; open is the fix a link names. */
+/** Library › Fixes; open is the fix a link names. */
 export function FixesView({ open, onToast, onCount }: { open: string; onToast?: (msg: string) => void; onCount?: (n: number) => void }): JSX.Element {
   const [list, setList] = useState<Fix[] | null>(null)
   const [may, setMay] = useState(false)
@@ -511,7 +511,7 @@ function FixDrawer({ f, may, onClose, onChanged, onToast }: { f: Fix; may: boole
                 {cases.map((s, i) => (
                   <li key={s.case + i} className="cs-msg" data-testid="fix-seen-case">
                     <span className="cs-meta">
-                      <a className="rk-link rk-mono" href={caseHref(s.case)}>
+                      <a className="rk-link rk-mono" {...caseLink(s.case)}>
                         {s.case}
                       </a>
                       {s.cluster ? ` · ${s.cluster}` : ''} · {fmtTs(s.at)}

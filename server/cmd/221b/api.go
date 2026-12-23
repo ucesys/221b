@@ -37,6 +37,9 @@ func (w *wiring) wireAPI() error {
 		Active: w.activity.Active,
 		Logger: w.log.With("component", "imagecheck"),
 	})
+	// The detection's thresholds are in All options, and on their page,
+	// with the watch or without (MX-60 to MX-65).
+	w.addDetectionOptions()
 	handler := api.New(api.Options{
 		SSH:                     w.sshSvc,
 		KV:                      w.spendBackend,
@@ -48,6 +51,7 @@ func (w *wiring) wireAPI() error {
 		Credentials:             w.creds,     // Administration › Credentials (0.12.1)
 		ImageChecks:             images,
 		HideHelmSettings:        w.hideHelmSettings(),
+		HideAppMetrics:          w.hideAppMetrics(), // Observability (Phase 14, MX-08)
 		SecretsReveal:           cfg.SecretsRead && cfg.SecretsReveal,
 		Sessions:                w.sessionsMgr,
 		SessionRecords:          w.sessionRecords,
@@ -67,6 +71,11 @@ func (w *wiring) wireAPI() error {
 		CardRoles:               cardRoles(cfg), // Watson cards (Phase 12)
 		Casework:                w.caseSvc,      // Case work (Phase 12)
 		Mail:                    w.mailSvc,      // Settings › Email (EM-01)
+		Metrics:                 w.metricsSvc,   // Observability (Phase 14)
+		EarlyWarnings:           w.earlyWarnings,
+		Profiles:                w.profilesAPI(), // what Lestrade watches (Phase 14 M3)
+		ProfileLimits:           w.profileLimits(),
+		Signatures:              w.signatures, // Observability › Signatures (Phase 14 M2)
 		Sherlock:                w.sherlockSvc,
 		SherlockKeys:            w.keys,
 		AI:                      w.aiSvc.Service,
@@ -79,6 +88,11 @@ func (w *wiring) wireAPI() error {
 		Options:                 w.options(),
 		GeneralOptions:          w.generalOptions,
 		Clusters:                w.manager,
+		AlertHistory:            w.alertHistoryAPI(), // the history of alerts (MX-35)
+		AlertHistoryDays:        w.alertHistoryDays,
+		Anomalies:               w.anomaliesAPI(), // Observability › Anomalies (Phase 14 M2)
+		Timeline:                w.timelineAPI(),  // Observability › Timeline (Phase 14 M3)
+		Observations:            w.observationsAPI(),
 		Auth:                    w.authSvc,
 		Audit:                   w.auditLog,
 		Access:                  w.people,

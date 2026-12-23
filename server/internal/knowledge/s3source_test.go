@@ -120,7 +120,7 @@ func TestABucketOfDocumentsKN25(t *testing.T) {
 		}
 	}
 
-	// Mycroft › Sources shows them under the prefix, with the source's
+	// Library › Sources shows them under the prefix, with the source's
 	// name; an object directly under it offers nothing under it, a
 	// folder below it does, by its full key (KN-49).
 	its := itemsOf(t, f, ItemsQuery{Source: "docs"})

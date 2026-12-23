@@ -15,7 +15,7 @@ import { proposalId } from '../../api/cards'
 import { CASE_TYPE_IDS, CASE_TYPES, SHOWN_STATUS, type ShownStatus } from '../../api/casework'
 import type { CasesAccess, InboxKind, Who } from '../../lib/cases'
 import { unread } from '../../lib/loading'
-import { aiopsHref, navigate, tabHref, type Route } from '../../lib/router'
+import { aiopsHref, alertsHref, navigate, type Route } from '../../lib/router'
 import { useTable } from '../../lib/useTable'
 import { ColumnsMenu } from '../ColumnsMenu'
 import { DataTable } from '../DataTable'
@@ -106,9 +106,9 @@ export function AlertsNow({ count, cluster }: { count?: number; cluster?: string
   return (
     <a
       className="rk-link"
-      href={tabHref('alerts')}
+      href={alertsHref()}
       style={{ fontSize: 12, whiteSpace: 'nowrap' }}
-      title={`${count} ${count === 1 ? 'alert' : 'alerts'} going on in ${cluster || 'this cluster'}: open its Alerts tab`}
+      title={`${count} ${count === 1 ? 'alert' : 'alerts'} going on in ${cluster || 'this cluster'}: open Observability › Alerts on it`}
       data-testid="inbox-alerts"
     >
       {count} {count === 1 ? 'alert' : 'alerts'} now

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
+	"github.com/ucesys/221b/server/internal/db"
 	"github.com/ucesys/221b/server/internal/issues"
 	"github.com/ucesys/221b/server/internal/jobs"
 )
@@ -445,6 +446,9 @@ type Rules struct {
 	// recounted says this replica, as the leader, counted the runs kept
 	// once (CF-85).
 	recounted bool
+	// recountFailed keeps a recount the database's absence stops out of
+	// the log after its first time (DB-15).
+	recountFailed db.Quiet
 }
 
 // rulesFresh is how long the list read is used before it is read again.
@@ -1635,9 +1639,10 @@ func (r *Rules) recountOnce(ctx context.Context) {
 		return
 	}
 	if _, err := r.Recount(ctx); err != nil {
-		r.s.o.Logger.Warn("what the runs kept found could not be counted for the validation rules", "err", err)
+		r.recountFailed.Failed(r.s.o.Logger, "what the runs kept found could not be counted for the validation rules", err)
 		return
 	}
+	r.recountFailed.Worked(r.s.o.Logger, "what the runs kept found is counted again for the validation rules")
 	r.mu.Lock()
 	r.recounted = true
 	r.mu.Unlock()
@@ -1677,7 +1682,9 @@ func (r *Rules) Housekeep(ctx context.Context, like func(a, b string) float64) (
 	// What the runs kept found and was not counted is counted first
 	// (CF-85).
 	if _, err := r.Recount(ctx); err != nil {
-		r.s.o.Logger.Warn("what the runs kept found could not be counted for the validation rules", "err", err)
+		r.recountFailed.Failed(r.s.o.Logger, "what the runs kept found could not be counted for the validation rules", err)
+	} else {
+		r.recountFailed.Worked(r.s.o.Logger, "what the runs kept found is counted again for the validation rules")
 	}
 	rs, rec, err := r.load(ctx)
 	if err != nil {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { fetchNotifications, saveNotifications, testChannel, type ChannelInput, type ChannelKind, type Notifications } from '../api/cards'
 import { Loading } from './Loading'
 import { fmtTs } from '../lib/format'
+import { adminHref } from '../lib/router'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -18,7 +19,7 @@ export interface Draft extends ChannelInput {
   lastError?: string
 }
 
-const draftsOf = (n: Notifications): Draft[] => n.channels.map((c) => ({ id: c.id, kind: c.kind, name: c.name, on: c.on, url: '', urlSet: c.urlSet, lastAt: c.lastAt, lastError: c.lastError }))
+const draftsOf = (n: Notifications): Draft[] => n.channels.map((c) => ({ id: c.id, kind: c.kind, name: c.name, on: c.on, earlyWarnings: c.earlyWarnings, url: '', urlSet: c.urlSet, lastAt: c.lastAt, lastError: c.lastError }))
 
 /** The channels as Administration › Settings › Watson edits them; the page's one Save bar saves them with the rest, only when changed (CU-16). */
 export interface NotifyForm {
@@ -71,7 +72,7 @@ export function useNotifyForm(): NotifyForm {
       load(
         await saveNotifications(
           link.trim(),
-          drafts.map((d) => ({ id: d.id, kind: d.kind, name: d.name.trim(), on: d.on, url: d.url?.trim() || undefined, clearUrl: d.clearUrl || undefined })),
+          drafts.map((d) => ({ id: d.id, kind: d.kind, name: d.name.trim(), on: d.on, earlyWarnings: d.earlyWarnings, url: d.url?.trim() || undefined, clearUrl: d.clearUrl || undefined })),
         ),
       )
     },
@@ -79,11 +80,14 @@ export function useNotifyForm(): NotifyForm {
 }
 
 /**
- * Where new agents' proposals are announced (Phase 12, ADR-102), for a
- * SuperAdmin in Administration › Settings › Watson: Slack, Teams or any webhook, each
- * message a summary and a link, never a secret or any output. An address
- * is written here and never shown again: whoever has it can post. The
- * page's Save bar saves them (CU-16); Test sends to a channel as saved.
+ * Where new agents' proposals are announced (Phase 12, ADR-102), and early
+ * warnings told (Phase 14 M2), for a SuperAdmin in Administration ›
+ * Settings › Watson: Slack, Teams or any webhook, each message a summary
+ * and a link, never a secret or any output. Each channel has a switch for
+ * each: On for proposed changes, Early warnings for the watch's warnings
+ * (also set in Administration › Observability › Early warnings). An
+ * address is written here and never shown again: whoever has it can post.
+ * The page's Save bar saves them (CU-16); Test sends to a channel as saved.
  */
 export function NotificationChannels({ form, busy }: { form: NotifyForm; busy: boolean }) {
   const { saved, link, setLink, drafts, setDrafts, changed } = form
@@ -110,11 +114,15 @@ export function NotificationChannels({ form, busy }: { form: NotifyForm; busy: b
   }
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }} aria-label="Notifications" data-testid="notify-channels">
-      <h3 className="rk-h">Notifications of proposed changes</h3>
+      <h3 className="rk-h">Notification channels</h3>
       <p className="rk-fhint" style={{ margin: 0 }}>
-        A proposed change that waits for approval is announced here as well as on the gear: its title, cluster, agent and a link, never its reasoning, evidence, commands or any output. Each address is kept{' '}
-        {saved.inSecret ? 'in a Secret' : 'in memory, until the console restarts'} and never shown again. With the chart’s network policy on, the console reaches Slack and Teams over sherlock.egress; list other webhooks under
-        networkPolicy.outboundCIDRs.
+        A proposed change that waits for approval is announced on the channels switched on for proposed changes, as well as on the gear: its title, cluster, agent and a link, never its reasoning, evidence, commands or any output. An early
+        warning is told to the channels switched on for{' '}
+        <a className="rk-link" href={adminHref('observability', ['early-warnings'])} data-testid="notify-early-warnings-link">
+          early warnings
+        </a>
+        : what happened, the objects and a link. Each address is kept {saved.inSecret ? 'in a Secret' : 'in memory, until the console restarts'} and never shown again. With the chart’s network policy on, the console reaches Slack and Teams
+        over sherlock.egress; list other webhooks under networkPolicy.outboundCIDRs.
       </p>
       <label className="rk-field" style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 420 }}>
         <span className="rk-flabel">The console’s address, for the links</span>
@@ -151,11 +159,15 @@ export function NotificationChannels({ form, busy }: { form: NotifyForm; busy: b
               />
             </label>
             <label className="rk-tcheck" style={{ color: 'var(--fg)' }}>
-              <input type="checkbox" checked={d.on} onChange={(e) => set(i, { on: e.target.checked })} />
-              <span>On</span>
+              <input type="checkbox" checked={d.on} onChange={(e) => set(i, { on: e.target.checked })} data-testid="notify-on" />
+              <span>Proposed changes</span>
+            </label>
+            <label className="rk-tcheck" style={{ color: 'var(--fg)' }} title="Told of early warnings: of each whose signature names it, and of each whose signature names no channel">
+              <input type="checkbox" checked={d.earlyWarnings} onChange={(e) => set(i, { earlyWarnings: e.target.checked })} data-testid="notify-early-warnings" />
+              <span>Early warnings</span>
             </label>
             {d.urlSet && !d.clearUrl && (
-              <button className="rk-btn" data-size="sm" onClick={() => set(i, { clearUrl: true, url: '', on: false })}>
+              <button className="rk-btn" data-size="sm" onClick={() => set(i, { clearUrl: true, url: '', on: false, earlyWarnings: false })}>
                 Forget the address
               </button>
             )}
@@ -176,7 +188,7 @@ export function NotificationChannels({ form, busy }: { form: NotifyForm; busy: b
         )
       })}
       <div>
-        <button className="rk-btn" onClick={() => setDrafts([...drafts, { kind: 'slack', name: '', on: true, url: '', urlSet: false }])} disabled={busy || drafts.length >= 10} data-testid="notify-add">
+        <button className="rk-btn" onClick={() => setDrafts([...drafts, { kind: 'slack', name: '', on: true, earlyWarnings: false, url: '', urlSet: false }])} disabled={busy || drafts.length >= 10} data-testid="notify-add">
           Add a channel
         </button>
       </div>

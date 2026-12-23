@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
@@ -50,10 +51,10 @@ type Options struct {
 	Issues *issues.Service
 	// Jobs runs the case analysis job; nil analyses nothing.
 	Jobs Runner
-	// Lessons keeps the exceptions (Mycroft › Exceptions); nil is a
+	// Lessons keeps the exceptions (Library › Exceptions); nil is a
 	// keeper of its own in memory.
 	Lessons *lessons.Service
-	// Fixes keeps the fixes (Mycroft › Fixes, CF-50); nil saves none.
+	// Fixes keeps the fixes (Library › Fixes, CF-50); nil saves none.
 	Fixes *fixes.Service
 	// Runbooks offers Mycroft the fixes proven in cases, from the
 	// housekeeping (KN-34); nil offers none.
@@ -111,10 +112,14 @@ type Service struct {
 	// rules keeps the validation rules (ADR-138).
 	rules *Rules
 	// mail gathers the changes to email (EM-05).
-	mail   mailer
-	wg     sync.WaitGroup
-	base   context.Context
-	cancel context.CancelFunc
+	mail mailer
+	// ev is the snapshot of the cases' evidence (evidence.go, MX-28).
+	ev evidence
+	// closedHook hears the cases people close (anomalycase.go, after M3).
+	closedHook atomic.Pointer[closedRef]
+	wg         sync.WaitGroup
+	base       context.Context
+	cancel     context.CancelFunc
 }
 
 // New builds the service.
@@ -261,6 +266,14 @@ func (c Caller) issue() issues.Caller {
 
 // key is whose a draft is.
 func (c Caller) key() string { return c.issue().ID }
+
+// Key is how the cases name the caller: a case assigned to it is theirs,
+// under Mine (the home page counts them, MX-59).
+func (c Caller) Key() string { return c.key() }
+
+// MayRead says whether the caller reads the cases: who works them, the
+// console-wide roles and those who may edit jobs.
+func (c Caller) MayRead() bool { return c.Approver || c.Read }
 
 // actor is the caller as a case's history and its last change name them
 // (CF-35).

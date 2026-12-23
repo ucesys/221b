@@ -4,7 +4,7 @@
 // streamed as a case's is, and deleted once the proposal is decided.
 
 import { useSharedSherlock } from './caseSherlock'
-import { sherlockCall, type AskContext, type Conversation, type SherlockState } from './sherlock'
+import { askBody, sherlockCall, type AskContext, type Conversation, type SherlockState } from './sherlock'
 
 const base = (id: string) => `/api/v1/aiops/proposals/${encodeURIComponent(id)}/sherlock`
 
@@ -12,7 +12,7 @@ const base = (id: string) => `/api/v1/aiops/proposals/${encodeURIComponent(id)}/
 export const proposalSherlockBase = base
 
 /** Asks on a proposal, with the asker's window and view, as on a case (SR-19). */
-export const askProposalSherlock = (id: string, question: string, ctx?: AskContext) => sherlockCall<Conversation>('POST', `${base(id)}/ask`, { question, ...(ctx ? { window: ctx.window, view: ctx.view } : {}) })
+export const askProposalSherlock = (id: string, question: string, ctx?: AskContext) => sherlockCall<Conversation>('POST', `${base(id)}/ask`, askBody(question, ctx))
 export const stopProposalSherlock = (id: string) => sherlockCall<{ stopped: boolean }>('POST', `${base(id)}/stop`, {})
 
 /** A proposal's conversation as it changes: off while on is false (the proposal decided). */

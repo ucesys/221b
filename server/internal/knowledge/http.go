@@ -89,7 +89,7 @@ func (s *Service) Handler(caller func(*http.Request) (Caller, bool)) http.Handle
 	route("GET pages", h.getPages)
 	route("GET page", h.getPage)
 	route("GET search", h.getSearch)
-	// --- Mycroft tab (Phase 12, wave 5) ---
+	// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5) ---
 	route("GET wiki", h.getWiki)
 	route("POST add", h.postAdd)
 	route("DELETE added/{name}", h.deleteAdded)
@@ -605,7 +605,7 @@ func (h *handler) getPages(w http.ResponseWriter, r *http.Request, c Caller) {
 	writeJSON(w, http.StatusOK, map[string]any{"pages": h.s.Pages(), "retired": h.s.RetiredPages(), "connected": h.s.Connected()})
 }
 
-// --- Mycroft tab (Phase 12, wave 5) ---
+// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5) ---
 
 func (h *handler) getWiki(w http.ResponseWriter, r *http.Request, c Caller) {
 	st, err := h.s.Wiki(r.Context(), c)
@@ -808,7 +808,7 @@ func (h *handler) postRequestReject(w http.ResponseWriter, r *http.Request, c Ca
 	writeJSON(w, http.StatusOK, req)
 }
 
-// --- end of the Mycroft tab.
+// --- end of the Library tab.
 
 // pageView is a page as its view shows it: the page, the correction that
 // waits for it and the request to retire it or make it active again that

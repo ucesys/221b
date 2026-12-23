@@ -12,7 +12,7 @@ import (
 	"github.com/ucesys/221b/server/internal/roles"
 )
 
-// One search across Mycroft (KN-35): the known issues for anyone signed
+// One search across the Library (KN-35): the known issues for anyone signed
 // in, ranked with the exceptions for those who may read them only, as
 // ask_knowledge gives them (KN-32); a credential in a record is never
 // shown (X-01).

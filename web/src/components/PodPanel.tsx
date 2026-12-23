@@ -16,9 +16,12 @@ import { ToolsButton } from './toolbox/ToolsMenu'
 import { objectLink, peekLink } from '../lib/peek'
 import { podQuestion } from '../lib/sherlock'
 import { Paged } from './Paged'
+import { MetricsTab } from './MetricsTab'
 
 interface Props {
   podKey: string
+  /** The tab it opens on (a chart's object opens on Metrics); Overview otherwise. */
+  tab?: 'metrics'
   /** The row from the table, for the header while the details load. */
   row: PodView | null
   /** The pod is no longer in the cluster. */
@@ -29,7 +32,7 @@ interface Props {
   onToast: (msg: string) => void
 }
 
-type DrawerTabId = 'overview' | 'containers' | 'environment' | 'volumes' | 'events' | 'logs' | 'yaml'
+type DrawerTabId = 'overview' | 'metrics' | 'containers' | 'environment' | 'volumes' | 'events' | 'logs' | 'yaml'
 
 /** As Kubernetes writes a small amount: "250m", "1.5", and "—" for none. */
 const vcpu = (milli: number, unit = false) => fVCPU(milli, { small: true, unit })
@@ -129,10 +132,10 @@ function ContainerCard({ c, now, usage }: { c: ContainerDetail; now: number; usa
   )
 }
 
-/** The pod details drawer (P2-04): Overview, Containers, Environment, Volumes, Events, Logs and YAML. */
-export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: Props) {
+/** The pod details drawer (P2-04): Overview, Metrics (MX-09), Containers, Environment, Volumes, Events, Logs and YAML. */
+export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast, tab: opensOn }: Props) {
   const [ns, name] = podKey.split('/', 2) as [string, string]
-  const [tab, setTab] = useState<DrawerTabId>('overview')
+  const [tab, setTab] = useState<DrawerTabId>(opensOn ?? 'overview')
   const details = useDetails<PodDetails>(apiPath(`pods/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`))
   const d = details.data
   // Deleted while open: the row left the table, or the server says 404.
@@ -150,6 +153,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
 
   const tabs = [
     { id: 'overview', label: 'Overview' },
+    { id: 'metrics', label: 'Metrics' },
     { id: 'containers', label: 'Containers', count: d?.containers.length },
     { id: 'environment', label: 'Environment', count: envCount },
     { id: 'volumes', label: 'Volumes', count: d?.volumes.length },
@@ -570,6 +574,7 @@ export function PodPanel({ podKey, row, gone, cluster, now, onClose, onToast }: 
         </>
       )}
       {d && tab === 'events' && <EventsTable events={d.events} now={now} hidden={eventsHidden} />}
+      {tab === 'metrics' && <MetricsTab kind="pod" namespace={ns} name={name} />}
       {d && tab === 'logs' && <PodLogs namespace={ns} name={name} containers={d.containers} gone={deleted} onToast={onToast} />}
       {tab === 'yaml' && !deleted && <YamlView kind="pods" namespace={ns} name={name} onToast={onToast} />}
       {tab === 'yaml' && deleted && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>The pod is gone, so there is no YAML to read.</p>}

@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react'
 import { boundTo, constantOf, decideRequest, decideWaitingRun, fetchScript, fetchWaitingRuns, type ApprovalRow, type Script, type WaitingRun } from '../../api/automation'
 import { Loading } from '../Loading'
-import { fmtTs, localTimes } from '../../lib/format'
+import { fmtTs, serverTimes } from '../../lib/format'
 import { CallError } from '../../api/call'
 import { clusterHref, FIRST_TAB, href } from '../../lib/router'
 import { VersionPane } from '../AutomationTab'
@@ -89,7 +89,7 @@ export function RequestActions({ row, onDecided, onConflict }: { row: ApprovalRo
       // the list read again, which shows it decided.
       if (e instanceof CallError && e.status === 409) {
         setHow(null)
-        onConflict(localTimes(e.message))
+        onConflict(serverTimes(e.message))
         onDecided()
       } else setErr(errText(e))
     } finally {

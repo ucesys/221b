@@ -1,6 +1,8 @@
 // Number, size and time formatting, ported from the prototype so the app
 // reads the same.
 
+import { fromWall, offsetOf, shortName, wallOf, zoneOffset, type Wall } from './zone'
+
 const MI = 1024 * 1024
 
 /** Drops trailing zeros: trimNum(2.50, 2) → "2.5". */
@@ -82,9 +84,11 @@ function pad2(n: number): string {
 
 // ---- dates and times ----
 //
-// Every date and time the console shows is in the browser's time zone, with
-// its short name, in the one format the Settings page sets for everyone:
-// "2026-05-03 1:34pm PDT" by default.
+// Every date and time the console shows is in the zone the top bar picks
+// (MX-77: Local, the browser's own, unless the person chose UTC or another
+// zone; lib/zone.ts), with its short name, in the one format the Settings
+// page sets for everyone: "2026-05-03 1:34pm PDT" by default. Nothing else
+// in the app reads a moment's day or time of day (lib/zone.test.ts).
 
 /** How dates and times read, as the Settings page sets it for everyone. */
 export interface TimeFormat {
@@ -108,107 +112,196 @@ export function getTimeFormat(): TimeFormat {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-function dateText(d: Date, f: TimeFormat): string {
-  const y = d.getFullYear()
-  const m = pad2(d.getMonth() + 1)
-  const day = pad2(d.getDate())
+function dateText(w: Wall, f: TimeFormat): string {
+  const m = pad2(w.month)
+  const day = pad2(w.day)
   switch (f.date) {
     case 'us':
-      return `${m}/${day}/${y}`
+      return `${m}/${day}/${w.year}`
     case 'eu':
-      return `${day}/${m}/${y}`
+      return `${day}/${m}/${w.year}`
     case 'long':
-      return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${y}`
+      return `${MONTHS[w.month - 1]} ${w.day}, ${w.year}`
   }
-  return `${y}-${m}-${day}`
+  return `${w.year}-${m}-${day}`
 }
 
-function clockText(d: Date, f: TimeFormat, seconds: boolean): string {
-  const ss = seconds ? `:${pad2(d.getSeconds())}` : ''
-  if (f.clock === '24h') return `${pad2(d.getHours())}:${pad2(d.getMinutes())}${ss}`
-  return `${d.getHours() % 12 || 12}:${pad2(d.getMinutes())}${ss}${d.getHours() < 12 ? 'am' : 'pm'}`
+function clockText(w: Wall, f: TimeFormat, seconds: boolean): string {
+  const ss = seconds ? `:${pad2(w.second)}` : ''
+  if (f.clock === '24h') return `${pad2(w.hour)}:${pad2(w.minute)}${ss}`
+  return `${w.hour % 12 || 12}:${pad2(w.minute)}${ss}${w.hour < 12 ? 'am' : 'pm'}`
 }
 
-const zoneNames = new Map<string, Intl.DateTimeFormat>()
-
-/**
- * The browser time zone's short name at that moment: "PDT", "EST", "CEST",
- * "UTC". A zone with no common short name reads as its offset, "GMT+9".
- */
+/** The picked zone's short name at that moment: "PDT", "EST", "CEST", "UTC"; a zone with no common short name reads as its offset, "GMT+9". */
 export function zoneText(d: Date): string {
-  for (const locale of ['en-US', 'en-GB']) {
-    let f = zoneNames.get(locale)
-    if (!f) {
-      f = new Intl.DateTimeFormat(locale, { timeZoneName: 'short' })
-      zoneNames.set(locale, f)
-    }
-    const z = f.formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? ''
-    if (z && !/^(GMT|UTC)[+-]/.test(z)) return z
-    if (locale === 'en-GB') return z
-  }
-  return ''
+  return shortName(d)
 }
 
-function parse(at: string | Date | null | undefined): Date | null {
-  if (!at) return null
+function parse(at: string | number | Date | null | undefined): Date | null {
+  if (at == null || at === '') return null
   const d = at instanceof Date ? at : new Date(at)
   return Number.isNaN(d.getTime()) ? null : d
 }
 
 /** A date and time: "2026-05-03 1:34pm PDT"; with seconds where they matter, "1:34:07pm". */
-export function fmtTs(at: string | Date | null | undefined, opts: { seconds?: boolean } = {}): string {
+export function fmtTs(at: string | number | Date | null | undefined, opts: { seconds?: boolean } = {}): string {
   const d = parse(at)
   if (!d) return '—'
-  return `${dateText(d, timeFormat)} ${clockText(d, timeFormat, !!opts.seconds)} ${zoneText(d)}`.trim()
+  const w = wallOf(d)
+  return `${dateText(w, timeFormat)} ${clockText(w, timeFormat, !!opts.seconds)} ${zoneText(d)}`.trim()
+}
+
+/** A day: "2026-05-03", as fmtTs starts. */
+export function fmtDay(at: string | number | Date | null | undefined): string {
+  const d = parse(at)
+  return d ? dateText(wallOf(d), timeFormat) : '—'
 }
 
 /** A time of day: "1:34pm PDT"; with seconds where they matter, "1:34:07pm PDT". */
-export function fmtClock(at: string | Date | null | undefined, opts: { seconds?: boolean } = {}): string {
+export function fmtClock(at: string | number | Date | null | undefined, opts: { seconds?: boolean } = {}): string {
   const d = parse(at)
   if (!d) return '—'
-  return `${clockText(d, timeFormat, !!opts.seconds)} ${zoneText(d)}`.trim()
+  return `${clockText(wallOf(d), timeFormat, !!opts.seconds)} ${zoneText(d)}`.trim()
 }
 
-/** A zone's offset from UTC at a moment, in milliseconds; throws on a zone the browser does not know. */
-function zoneOffset(zone: string, d: Date): number {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(d)
-  const n = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0)
-  return Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second')) - Math.floor(d.getTime() / 1000) * 1000
+/** A time of day on the 24-hour clock, with no zone, as the Timeline's table and the charts' axes say it: "16:25". */
+export function fmtHM(at: string | number | Date | null | undefined): string {
+  const d = parse(at)
+  if (!d) return typeof at === 'string' ? at : ''
+  const w = wallOf(d)
+  return `${pad2(w.hour)}:${pad2(w.minute)}`
+}
+
+/** A short day: "Dec 4". */
+export function fmtShortDay(at: string | number | Date | null | undefined): string {
+  const d = parse(at)
+  if (!d) return ''
+  const w = wallOf(d)
+  return `${MONTHS[w.month - 1]} ${w.day}`
+}
+
+/** A day in words: "Tuesday, December 1, 2026". */
+export function fmtLongDay(at: string | number | Date | null | undefined): string {
+  const d = parse(at)
+  if (!d) return ''
+  const w = wallOf(d)
+  return `${WEEKDAYS[w.weekday]}, ${MONTH_NAMES[w.month - 1]} ${w.day}, ${w.year}`
+}
+
+/** Whether two moments fall on the same day in the picked zone. */
+export function sameDay(a: string | number | Date, b: string | number | Date): boolean {
+  const x = parse(a)
+  const y = parse(b)
+  if (!x || !y) return false
+  const p = wallOf(x)
+  const q = wallOf(y)
+  return p.year === q.year && p.month === q.month && p.day === q.day
+}
+
+/** A moment as a datetime-local field holds it, in the picked zone, to the minute: "2026-12-04T09:00". */
+export function inputValue(at: string | number | Date): string {
+  const d = parse(at)
+  if (!d) return ''
+  const w = wallOf(d)
+  return `${w.year}-${pad2(w.month)}-${pad2(w.day)}T${pad2(w.hour)}:${pad2(w.minute)}`
+}
+
+/** What a datetime-local field holds, read in the picked zone, in milliseconds; NaN for anything else. */
+export function inputMoment(value: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim())
+  if (!m) return NaN
+  return fromWall({ year: Number(m[1]), month: Number(m[2]), day: Number(m[3]), hour: Number(m[4]), minute: Number(m[5]), second: Number(m[6] ?? 0) })
+}
+
+/** A day as a date field holds it, in the picked zone: "2026-12-04"; today unless given. */
+export function dateInputValue(at: string | number | Date = new Date()): string {
+  const d = parse(at)
+  if (!d) return ''
+  const w = wallOf(d)
+  return `${w.year}-${pad2(w.month)}-${pad2(w.day)}`
 }
 
 /**
  * A time of day set in another zone (a schedule's "02:00" in UTC), as the
- * browser's clock reads it on that zone's day of `now`: "6:00pm PST". ""
- * when the two zones agree then, for a zone the browser does not know, or
- * for a time that is not HH:MM (R2-16).
+ * picked zone's clock reads it on that zone's day of `now`: "6:00pm PST".
+ * "" when the two zones agree then, for a zone the browser does not know,
+ * or for a time that is not HH:MM (R2-16).
  */
 export function clockInBrowser(at: string | undefined, zone: string | undefined, now: Date = new Date()): string {
   const m = /^(\d{1,2}):(\d{2})$/.exec(at ?? '')
   if (!m) return ''
   const tz = zone || 'UTC'
   try {
-    const day = new Date(now.getTime() + zoneOffset(tz, now))
-    // The wall time there, less the zone's offset; twice, for a day the clocks change.
-    const wall = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), Number(m[1]), Number(m[2]))
-    let t = wall - zoneOffset(tz, new Date(wall))
-    t = wall - zoneOffset(tz, new Date(t))
+    const day = wallOf(now, tz)
+    const t = fromWall({ year: day.year, month: day.month, day: day.day, hour: Number(m[1]), minute: Number(m[2]) }, tz)
     const d = new Date(t)
-    if (zoneOffset(tz, d) === -d.getTimezoneOffset() * 60_000) return ''
+    if (zoneOffset(tz, d) === offsetOf(d)) return ''
     return fmtClock(d)
   } catch {
     return ''
   }
 }
 
+const MON = MONTHS.join('|')
+
 /**
- * Times the server writes into its own sentences, "Ready since 2026-10-12
- * 14:03:07 UTC.", in the console's format and the browser's time zone.
+ * The times the server writes into its own sentences, always in UTC:
+ * "2026-10-12 14:03:07 UTC", "2026-10-12T14:03Z", "12 Oct 2026 14:03 UTC",
+ * "Oct 12, 2026 14:03 UTC", "12 Oct 14:03 UTC", and a time of day alone,
+ * "14:03 UTC" or "14:03Z". One pass, so a time already rewritten is not
+ * read again.
  */
-export function localTimes(text: string): string
-export function localTimes(text: string | undefined): string | undefined
-export function localTimes(text: string | undefined): string | undefined {
-  return text?.replace(/\b(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) UTC\b/g, (_, day: string, time: string) => fmtTs(`${day}T${time}Z`))
+const SERVER_TIME = new RegExp(
+  [
+    String.raw`\b(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?: UTC\b|Z\b)`,
+    String.raw`\b(\d{1,2}) (${MON}) (?:(\d{4}) )?(\d{2}):(\d{2}) UTC\b`,
+    String.raw`\b(${MON}) (\d{1,2}),? (?:(\d{4}),? )?(\d{2}):(\d{2}) UTC\b`,
+    String.raw`(?<![\d:.])(\d{2}):(\d{2})(?::(\d{2}))?(?: UTC\b|Z\b)`,
+  ].join('|'),
+  'g',
+)
+
+/** Of the moments at offsets of a year or a day from t, the one nearest now. */
+function nearest(t: number, step: (t: number, n: number) => number, now: number): number {
+  return [-1, 0, 1].map((n) => step(t, n)).reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a))
+}
+
+/**
+ * The server's sentence with each time in it in the picked zone and the
+ * console's format: "Ready since 2026-10-12 14:03:07 UTC." reads "Ready
+ * since 2026-10-12 7:03am PDT.". A day without its year is the one nearest
+ * now; a time of day alone, the moment nearest now, and it stays a time of
+ * day.
+ */
+export function serverTimes(text: string, now?: number): string
+export function serverTimes(text: string | undefined, now?: number): string | undefined
+export function serverTimes(text: string | undefined, now: number = Date.now()): string | undefined {
+  return text?.replace(SERVER_TIME, (all: string, ...g: (string | undefined)[]) => {
+    const n = (i: number) => Number(g[i])
+    const mon = (s: string | undefined) => MONTHS.indexOf(s ?? '')
+    const year = (y: string | undefined, month: number, day: number, h: number, mi: number) => {
+      const at = (yy: number) => Date.UTC(yy, month, day, h, mi)
+      if (y) return at(Number(y))
+      const y0 = new Date(now).getUTCFullYear()
+      return nearest(y0, (yy, k) => at(yy + k), now)
+    }
+    let t: number
+    if (g[0]) t = Date.UTC(n(0), n(1) - 1, n(2), n(3), n(4))
+    else if (g[5]) t = year(g[7], mon(g[6]), n(5), n(8), n(9))
+    else if (g[10]) t = year(g[12], mon(g[10]), n(11), n(13), n(14))
+    else {
+      const today = new Date(now)
+      const t0 = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), n(15), n(16), Number(g[17] ?? 0))
+      return fmtClock(
+        nearest(t0, (x, k) => x + k * 86_400_000, now),
+        { seconds: !!g[17] },
+      )
+    }
+    return Number.isNaN(t) ? all : fmtTs(t)
+  })
 }
 
 export function nWord(n: number, one: string, many: string): string {
@@ -228,9 +321,10 @@ export function compareValues(a: number | string, b: number | string): number {
   return compareNatural(String(a), String(b))
 }
 
-/** A stamp for file names: 20261012-1403. */
+/** A stamp for file names, in the picked zone: 20261012-1403. */
 export function fileStamp(d = new Date()): string {
-  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}`
+  const w = wallOf(d)
+  return `${w.year}${pad2(w.month)}${pad2(w.day)}-${pad2(w.hour)}${pad2(w.minute)}`
 }
 
 export function round(n: number, dp: number): number {

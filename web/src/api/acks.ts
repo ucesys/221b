@@ -3,6 +3,7 @@ import { unauthorized } from './auth'
 import { useView } from './live'
 import type { AlertRow } from './types'
 import { apiPath, useRoute } from '../lib/router'
+import { serverTimes } from '../lib/format'
 
 type Ack = NonNullable<AlertRow['ack']>
 
@@ -33,6 +34,11 @@ function note(cluster: string, key: string, ack: Ack | null | undefined) {
 function subscribe(fn: () => void) {
   listeners.add(fn)
   return () => listeners.delete(fn)
+}
+
+/** Changes whenever this browser acknowledges an alert or takes it back: for pages that apply withAsked themselves. */
+export function useAcksVersion(): number {
+  return useSyncExternalStore(subscribe, () => version)
 }
 
 /** The alerts with what this browser just acknowledged, or took back, shown at once. */
@@ -93,7 +99,7 @@ async function send(cluster: string, key: string, acknowledge: boolean): Promise
   let msg = `The server answered ${res.status}.`
   try {
     const body = (await res.json()) as { error?: string }
-    if (body.error) msg = body.error
+    if (body.error) msg = serverTimes(body.error)
   } catch {
     // Not JSON: keep the status.
   }

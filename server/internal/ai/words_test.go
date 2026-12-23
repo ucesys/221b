@@ -32,6 +32,14 @@ func TestNoTextOfTheServerSaysCPU(t *testing.T) {
 		"a fact's name":             "cpu.cores",
 		"the render's time limit":   "CPU time",
 		"what agents are told":      vcpuRule,
+		// A count of a process's threads, against the container's limit
+		// of them, is not processing capacity (Phase 14 M3, decision 16;
+		// the lead's ruling): the catalogue's check workload.threads, and
+		// the words a person reads of it, threads of the process. The
+		// exporter's own names, container_threads and
+		// container_threads_max, match no word of the check.
+		"the catalogue's check of a process's threads": "workload.threads",
+		"what a person reads of that check":            "hreads of the process",
 	}
 	seen := 0
 	for _, root := range []string{"../../internal", "../../cmd"} {
@@ -58,6 +66,14 @@ func TestNoTextOfTheServerSaysCPU(t *testing.T) {
 				seen++
 				s, err := strconv.Unquote(lit.Value)
 				if err != nil {
+					return true
+				}
+				// The unit of a finding on a count of a process's threads,
+				// "0.2 threads an hour" (MX-46): these two words whole, in the
+				// one file that names units, under the same ruling.
+				// The unit of the detection option of least move of them, in
+				// the one file that lists those options, the same way.
+				if (s == "thread" || s == "threads") && (filepath.ToSlash(path) == "../../internal/stats/words.go" || filepath.ToSlash(path) == "../../internal/lestrade/detect_options.go") {
 					return true
 				}
 				for _, a := range allowed {

@@ -43,6 +43,8 @@ var attempts = map[string]string{
 	"app-upgrade":     watson.ActionCommand,
 	"app-command-run": ActionAppCommand,
 
+	"monitoring-install": watson.ActionCommand,
+
 	"cases-proposal-approve": audit.ActionCardApprove,
 	"cases-proposal-reject":  audit.ActionCardReject,
 	"cases-proposal-recheck": audit.ActionCardRecheck,
@@ -50,12 +52,13 @@ var attempts = map[string]string{
 	"cases-standing-add":     audit.ActionCardStanding,
 	"cases-standing-save":    audit.ActionCardStanding,
 
-	"namespace-create": ActionNamespaceCreate,
-	"secret-create":    ActionSecretCreate,
-	"secret-update":    ActionSecretUpdate,
-	"secret-value":     ActionSecretReveal,
-	"helm-value":       ActionHelmReveal,
-	"app-value":        ActionHelmReveal,
+	"namespace-create":   ActionNamespaceCreate,
+	"metric-source-role": ActionMetricSourceRole,
+	"secret-create":      ActionSecretCreate,
+	"secret-update":      ActionSecretUpdate,
+	"secret-value":       ActionSecretReveal,
+	"helm-value":         ActionHelmReveal,
+	"app-value":          ActionHelmReveal,
 
 	"automation-submit":             audit.ActionAutomationApprove,
 	"automation-approve":            audit.ActionAutomationApprove,
@@ -79,6 +82,9 @@ var attempts = map[string]string{
 	"job-run":     "job.run",
 	"job-rebuild": "job.run",
 	"run-cancel":  "job.cancel",
+
+	// A person's Diagnose of an anomaly starts an Alert diagnosis run (MX-42).
+	"anomaly-diagnose": "anomaly.diagnose",
 }
 
 // Attempts are the routes whose every attempt is recorded, and the action

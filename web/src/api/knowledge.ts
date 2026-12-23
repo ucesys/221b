@@ -53,7 +53,7 @@ export interface KnowledgeSource {
   /** A web site (0.12.1): its start address is url; how many links away it is read (0–3) and at most how many pages (1–200). */
   depth?: number
   pages?: number
-  /** What a SuperAdmin left out of the source, in AIOps › Mycroft › Sources; kept by the server on Edit. */
+  /** What a SuperAdmin left out of the source, in AIOps › Library › Sources; kept by the server on Edit. */
   excluded?: Exclusion[]
   /** The web items of Added in Mycroft this web site was made from at the upgrade. */
   migratedFrom?: string[]
@@ -496,9 +496,9 @@ export const fetchDraftsCount = () => call<{ count: number }>(base + 'drafts/cou
 export const approveDraft = (id: string) => call<DraftRun>(base + 'drafts/' + enc(id) + '/approve', post({}))
 export const rejectDraft = (id: string, comment: string) => call<DraftRun>(base + 'drafts/' + enc(id) + '/reject', post({ comment }))
 
-// --- Mycroft tab (Phase 12, wave 5, MY-01 to MY-10) ---
+// --- Library tab (Mycroft’s until 0.15.0; Phase 12, wave 5, MY-01 to MY-10) ---
 
-/** A source as AIOps › Mycroft › Wiki › Sources lists it: never its address or credential. */
+/** A source as AIOps › Library › Wiki › Sources lists it: never its address or credential. */
 export interface SourceBrief {
   id: string
   name: string
@@ -581,19 +581,19 @@ export interface AddResult {
   text: string
 }
 
-/** A wiki page's address: AIOps › Mycroft › Wiki, #/aiops/mycroft/wiki/pages/<kind>/<name>.md. */
-export const pageHref = (path: string) => '#/aiops/mycroft/wiki/' + path.split('/').map(encodeURIComponent).join('/')
+/** A wiki page's address: AIOps › Library › Wiki, #/aiops/library/wiki/pages/<kind>/<name>.md. */
+export const pageHref = (path: string) => '#/aiops/library/wiki/' + path.split('/').map(encodeURIComponent).join('/')
 
 /** The Wiki's views' addresses. */
-export const wikiHref = (view: 'pages' | 'drafts' = 'pages') => '#/aiops/mycroft/wiki' + (view === 'pages' ? '' : '/' + view)
+export const wikiHref = (view: 'pages' | 'drafts' = 'pages') => '#/aiops/library/wiki' + (view === 'pages' ? '' : '/' + view)
 
 /** The Wiki's page list showing only these pages: Review those pages, after a source item was removed or excluded. */
-export const wikiPagesHref = (paths: string[]) => '#/aiops/mycroft/wiki?pages=' + paths.map(encodeURIComponent).join(',')
+export const wikiPagesHref = (paths: string[]) => '#/aiops/library/wiki?pages=' + paths.map(encodeURIComponent).join(',')
 
-/** AIOps › Mycroft › Sources: the sources, one row each (0.12.1; one row a source since phase-13.1-ai, KN-50). */
-export const SOURCES_HREF = '#/aiops/mycroft/sources'
+/** AIOps › Library › Sources: the sources, one row each (0.12.1; one row a source since phase-13.1-ai, KN-50). */
+export const SOURCES_HREF = '#/aiops/library/sources'
 
-/** A source opened in AIOps › Mycroft › Sources: its items. */
+/** A source opened in AIOps › Library › Sources: its items. */
 export const sourceHref = (id: string) => `${SOURCES_HREF}/${enc(id)}`
 
 export const fetchWiki = (background = false) => call<WikiState>(base + 'wiki', {}, background)
@@ -646,7 +646,7 @@ export function liveCheckText(c: LiveCheck): string {
   return text
 }
 
-// --- One search across Mycroft (Phase 12.1, KN-35) ---
+// --- One search across the Library (Phase 12.1, KN-35) ---
 
 /** What the Mycroft search finds: a wiki page, a source's excerpt, a known issue, a fix or an accepted exception. */
 export type FindKind = 'page' | 'excerpt' | 'knownIssue' | 'fix' | 'exception'
@@ -681,10 +681,10 @@ export interface FindResult {
   kinds: FindKind[]
 }
 
-/** Searches what AIOps › Mycroft holds, as the person may read it (GET /api/v1/aiops/mycroft/search). */
+/** Searches what AIOps › Library holds, as the person may read it (GET /api/v1/aiops/mycroft/search). */
 export const findInMycroft = (q: string, kinds: FindKind[] = [], limit = 30) => call<FindResult>('/api/v1/aiops/mycroft/search?q=' + enc(q) + (kinds.length > 0 ? '&kind=' + kinds.map(enc).join(',') : '') + '&limit=' + limit, {}, true)
 
-// --- Uploaded documents, Mycroft › Sources and exclusions (0.12.1) ---
+// --- Uploaded documents, Library › Sources and exclusions (0.12.1) ---
 
 /** A wiki page, by its path and title. */
 export interface PageBrief {
@@ -727,7 +727,7 @@ export interface UploadsView {
 }
 
 export const fetchUploads = (background = false) => call<UploadsView>(base + 'uploads', {}, background)
-/** An uploaded document's own trust, on its row in AIOps › Mycroft › Sources (KN-61): '' is its source's. */
+/** An uploaded document's own trust, on its row in AIOps › Library › Sources (KN-61): '' is its source's. */
 export const setDocumentTrust = (source: string, name: string, trust: '' | TrustLevel) =>
   call<{ source: string; id: string; trust: '' | TrustLevel; sourceTrust: TrustLevel; level: TrustLevel }>(base + 'sources/' + enc(source) + '/documents/' + enc(name) + '/trust', { method: 'PUT', body: JSON.stringify({ trust }) })
 export const removeUpload = (source: string, name: string) => call<{ removed: boolean; pages?: PageBrief[] }>(base + 'uploads/' + enc(source) + '/' + enc(name), { method: 'DELETE' })
@@ -757,7 +757,7 @@ export const ITEM_STATE_LABEL: Record<ItemStateName, string> = {
   live: 'Looked up when asked',
 }
 
-/** One item a source holds, as AIOps › Mycroft › Sources lists it. */
+/** One item a source holds, as AIOps › Library › Sources lists it. */
 export interface SourceItem {
   source: string
   sourceName: string
@@ -844,7 +844,7 @@ export interface SourceSync {
   every?: boolean
 }
 
-/** A source as AIOps › Mycroft › Sources lists it (KN-50). */
+/** A source as AIOps › Library › Sources lists it (KN-50). */
 export interface SourceSummary {
   id: string
   name: string

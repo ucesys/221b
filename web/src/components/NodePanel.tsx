@@ -8,7 +8,7 @@ import type { NodeRow, Tone } from '../api/types'
 import { cardEnded } from '../api/watson'
 import { isSuperAdmin } from '../lib/adminAccess'
 import { outsideCIDRs } from '../lib/cidrs'
-import { clampPct, fmtAge, fmtTs, localTimes, nWord } from '../lib/format'
+import { clampPct, fmtAge, fmtTs, serverTimes, nWord } from '../lib/format'
 import { effectTone, isSystemLabel, resourceSections, roleTag, taintNote, type ResourceSection } from '../lib/nodes'
 import { href, useRoute } from '../lib/router'
 import { Caps } from './Caps'
@@ -21,6 +21,7 @@ import { AskSherlock } from './Sherlock'
 import { useWatsonApi } from './Watson'
 import { YamlView } from './YamlView'
 import { Paged } from './Paged'
+import { MetricsTab } from './MetricsTab'
 
 interface Props {
   r: NodeRow
@@ -31,6 +32,8 @@ interface Props {
   now: number
   onClose: () => void
   onToast?: (msg: string) => void
+  /** The tab it opens on (a chart's object opens on Metrics); Details otherwise. */
+  tab?: 'metrics'
 }
 
 function podSummary(r: NodeRow): string {
@@ -59,7 +62,7 @@ function conditionTags(r: NodeRow): { label: string; tone: Tone; tip: string }[]
     const on = c.status === 'True'
     out.push({ label: l ? (on ? l[1] : l[0]) : `${c.type}: ${c.status}`, tone: on ? (c.type === 'NetworkUnavailable' ? 'err' : 'warn') : 'muted', tip })
   }
-  if (r.cordoned) out.push({ label: 'SchedulingDisabled', tone: 'warn', tip: localTimes(r.statusTip) })
+  if (r.cordoned) out.push({ label: 'SchedulingDisabled', tone: 'warn', tip: serverTimes(r.statusTip) })
   return out
 }
 
@@ -253,10 +256,10 @@ export function NodePanel(props: Props) {
   return props.r.host ? <HostPanel r={props.r} now={props.now} onClose={props.onClose} onToast={props.onToast} /> : <KubeNodePanel {...props} />
 }
 
-function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onToast }: Props) {
+function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onToast, tab: opensOn }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null)
   const [showSys, setShowSys] = useState(false)
-  const [tab, setTab] = useState<'details' | 'yaml'>('details')
+  const [tab, setTab] = useState<'details' | 'metrics' | 'yaml'>(opensOn ?? 'details')
   const { cluster } = useRoute()
   const [read, setRead] = useState<{ node: string; view: KubeletView } | null>(null)
   const node = r.name
@@ -349,6 +352,9 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
               <button className="rk-tab" aria-current={tab === 'details' ? 'page' : undefined} onClick={() => setTab('details')} style={{ height: 30 }} data-dtab="details">
                 Details
               </button>
+              <button className="rk-tab" aria-current={tab === 'metrics' ? 'page' : undefined} onClick={() => setTab('metrics')} style={{ height: 30 }} data-dtab="metrics">
+                Metrics
+              </button>
               <button className="rk-tab" aria-current={tab === 'yaml' ? 'page' : undefined} onClick={() => setTab('yaml')} style={{ height: 30 }} data-dtab="yaml">
                 YAML
               </button>
@@ -360,10 +366,15 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
             <YamlView kind="nodes" name={r.name} onToast={onToast} />
           </div>
         )}
-        <div style={{ padding: '16px 20px 28px', display: tab === 'yaml' ? 'none' : 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px 28px', alignItems: 'start' }}>
+        {tab === 'metrics' && (
+          <div style={{ padding: '16px 20px 28px' }}>
+            <MetricsTab kind="node" cluster={cluster} name={r.name} address={r.internalIP || undefined} />
+          </div>
+        )}
+        <div style={{ padding: '16px 20px 28px', display: tab !== 'details' ? 'none' : 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px 28px', alignItems: 'start' }}>
           <Section title="Status" wide>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }} data-testid="node-status">
-              <span className="rk-pill" data-tone={r.tone} title={localTimes(r.statusTip)} style={{ height: 24, fontSize: 12.5 }}>
+              <span className="rk-pill" data-tone={r.tone} title={serverTimes(r.statusTip)} style={{ height: 24, fontSize: 12.5 }}>
                 <span className="rk-dot" />
                 {r.status}
               </span>
@@ -372,7 +383,7 @@ function KubeNodePanel({ r, metrics, metricsNote, uptimeNote, now, onClose, onTo
               </span>
               <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{podSummary(r)}</span>
             </div>
-            <p style={{ margin: 0, fontSize: 12, color: 'var(--fg2)' }}>{localTimes(r.statusTip)}</p>
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--fg2)' }}>{serverTimes(r.statusTip)}</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }} aria-label="Conditions">
               {conditionTags(r).map((c) => (
                 <span key={c.label} className="rk-tag" data-tone={c.tone} title={c.tip} style={{ fontSize: 11, padding: '2px 7px' }}>

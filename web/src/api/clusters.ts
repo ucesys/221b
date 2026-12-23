@@ -5,6 +5,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { BACKGROUND, unauthorized } from './auth'
 import type { Tone } from './types'
+import { serverTimes } from '../lib/format'
 
 export type Env = 'production' | 'staging' | 'development' | 'other'
 export type CAMode = 'pem' | 'system' | 'skip'
@@ -150,7 +151,7 @@ async function call<T>(method: string, path: string, body?: unknown, background 
     let field: string | undefined
     try {
       const b = (await res.json()) as { error?: string; field?: string }
-      if (b.error) msg = b.error
+      if (b.error) msg = serverTimes(b.error)
       field = b.field
     } catch {
       // Not JSON: keep the status.

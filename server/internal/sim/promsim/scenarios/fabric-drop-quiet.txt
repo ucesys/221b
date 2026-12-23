@@ -1,0 +1,30 @@
+# The same fabric drop with nothing after it: executor-3 of batch drops a connection at the zero, and nothing follows.
+history 2h
+meta fabric_connection_drops_total counter Connections to peer executors dropped on the fabric network.
+meta kube_pod_container_status_restarts_total counter The number of container restarts per container.
+meta kube_pod_info gauge Information about pod.
+load 30s
+  fabric_connection_drops_total{namespace="batch", pod="executor-0", container="executor", job="executor", instance="192.0.2.111:9400", service="executor", endpoint="metrics"} 0x299
+  fabric_connection_drops_total{namespace="batch", pod="executor-1", container="executor", job="executor", instance="192.0.2.112:9400", service="executor", endpoint="metrics"} 0x299
+  fabric_connection_drops_total{namespace="batch", pod="executor-2", container="executor", job="executor", instance="192.0.2.113:9400", service="executor", endpoint="metrics"} 0x299
+  fabric_connection_drops_total{namespace="batch", pod="executor-3", container="executor", job="executor", instance="192.0.2.114:9400", service="executor", endpoint="metrics"} 0x239 1x59
+  fabric_connection_drops_total{namespace="batch", pod="executor-4", container="executor", job="executor", instance="192.0.2.115:9400", service="executor", endpoint="metrics"} 0x299
+  fabric_connection_drops_total{namespace="batch", pod="executor-5", container="executor", job="executor", instance="192.0.2.116:9400", service="executor", endpoint="metrics"} 0x299
+  up{job="executor", instance="192.0.2.111:9400", namespace="batch", pod="executor-0", service="executor", endpoint="metrics"} 1x299
+  up{job="executor", instance="192.0.2.112:9400", namespace="batch", pod="executor-1", service="executor", endpoint="metrics"} 1x299
+  up{job="executor", instance="192.0.2.113:9400", namespace="batch", pod="executor-2", service="executor", endpoint="metrics"} 1x299
+  up{job="executor", instance="192.0.2.114:9400", namespace="batch", pod="executor-3", service="executor", endpoint="metrics"} 1x299
+  up{job="executor", instance="192.0.2.115:9400", namespace="batch", pod="executor-4", service="executor", endpoint="metrics"} 1x299
+  up{job="executor", instance="192.0.2.116:9400", namespace="batch", pod="executor-5", service="executor", endpoint="metrics"} 1x299
+  kube_pod_container_status_restarts_total{namespace="batch", pod="executor-0", container="executor", uid="00000000-0000-4000-8000-000000000111", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 0x299
+  kube_pod_container_status_restarts_total{namespace="batch", pod="executor-1", container="executor", uid="00000000-0000-4000-8000-000000000112", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 0x299
+  kube_pod_container_status_restarts_total{namespace="batch", pod="executor-2", container="executor", uid="00000000-0000-4000-8000-000000000113", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 0x299
+  kube_pod_container_status_restarts_total{namespace="batch", pod="executor-3", container="executor", uid="00000000-0000-4000-8000-000000000114", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 0x299
+  kube_pod_container_status_restarts_total{namespace="batch", pod="executor-4", container="executor", uid="00000000-0000-4000-8000-000000000115", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 0x299
+  kube_pod_container_status_restarts_total{namespace="batch", pod="executor-5", container="executor", uid="00000000-0000-4000-8000-000000000116", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 0x299
+  kube_pod_info{namespace="batch", pod="executor-0", node="w-01", created_by_kind="StatefulSet", created_by_name="executor", host_ip="192.0.2.11", pod_ip="192.0.2.111", uid="00000000-0000-4000-8000-000000000111", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 1x299
+  kube_pod_info{namespace="batch", pod="executor-1", node="w-01", created_by_kind="StatefulSet", created_by_name="executor", host_ip="192.0.2.11", pod_ip="192.0.2.112", uid="00000000-0000-4000-8000-000000000112", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 1x299
+  kube_pod_info{namespace="batch", pod="executor-2", node="w-02", created_by_kind="StatefulSet", created_by_name="executor", host_ip="192.0.2.12", pod_ip="192.0.2.113", uid="00000000-0000-4000-8000-000000000113", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 1x299
+  kube_pod_info{namespace="batch", pod="executor-3", node="w-02", created_by_kind="StatefulSet", created_by_name="executor", host_ip="192.0.2.12", pod_ip="192.0.2.114", uid="00000000-0000-4000-8000-000000000114", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 1x299
+  kube_pod_info{namespace="batch", pod="executor-4", node="w-03", created_by_kind="StatefulSet", created_by_name="executor", host_ip="192.0.2.13", pod_ip="192.0.2.115", uid="00000000-0000-4000-8000-000000000115", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 1x299
+  kube_pod_info{namespace="batch", pod="executor-5", node="w-03", created_by_kind="StatefulSet", created_by_name="executor", host_ip="192.0.2.13", pod_ip="192.0.2.116", uid="00000000-0000-4000-8000-000000000116", job="kube-state-metrics", instance="192.0.2.50:8080", service="kube-prometheus-stack-kube-state-metrics", endpoint="http"} 1x299

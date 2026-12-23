@@ -61,12 +61,16 @@ sim: ## Build bin/221b-sim, the simulated API server for development and tests
 
 test: test-go test-web test-hack ## Run the Go and browser unit tests, and the scripts' tests
 
+# 45 minutes a package: internal/api's 422 tests run one after another, 14
+# to 24 minutes with the race detector, and a slow CI machine took it past
+# 30 (December 22, 2026; the owner chose 45 while its tests are made to
+# run in parallel). A test that hangs still fails.
 test-go:
-	cd server && $(GO) test -race -timeout 30m ./...
+	cd server && $(GO) test -race -timeout 45m ./...
 
 test-go-store: ## Run the tests of the packages whose records have moved with those records in the database TEST_DATABASE names
 	cd server && TEST_STORE=database $(GO) test -race ./internal/ai/ ./internal/jobs/ ./internal/casework/ ./internal/cards/ ./internal/fixes/ ./internal/lessons/ ./internal/knowledge/ ./internal/issues/ ./internal/credentials/ ./internal/apps/... ./internal/clusters/... ./internal/watson/
-	cd server && TEST_STORE=database $(GO) test -race -timeout 30m ./internal/api/
+	cd server && TEST_STORE=database $(GO) test -race -timeout 45m ./internal/api/
 
 test-web: web/node_modules
 	cd web && $(NPM) test
@@ -163,7 +167,9 @@ DEV_DB_FLAGS = -db-host $${dbaddr%:*} -db-port $${dbaddr\#\#*:} -db-user postgre
 # exception into a database that holds no case (-seed-sample-cases), for
 # a first look and the browser tests: the simulator serves no ConfigMap of
 # a release before 0.13, which 0.14.0 would refuse to start beside (DB-100).
-SIM_STORE = -release-namespace 221b -release-fullname k8s-console-221b -seed-sample-cases
+# Lestrade's slow lane looks every 30 s, not 30 minutes, so that a trend
+# (raised at its second consecutive slow look) shows within a test's wait.
+SIM_STORE = -release-namespace 221b -release-fullname k8s-console-221b -seed-sample-cases -lestrade-slow-every 30s
 
 # Sherlock (Phase 5) talks to the simulator's fake Claude API; an
 # administrator turns it on in Settings with any key of the right shape.
@@ -181,7 +187,7 @@ dev-sim: build ## Run the console on http://127.0.0.1:8080 against a simulated c
 
 # E2E_PORT is where e2e-sim serves the console, for a machine where 8080 is taken.
 E2E_PORT ?= 8080
-# E2E_ARGS goes to Playwright, such as --shard=2/3 or one spec file.
+# E2E_ARGS goes to Playwright, such as one spec file, or a CI shard's specs (hack/e2e-shard.py).
 E2E_ARGS ?=
 
 # A second simulator on 7444 stands in for another cluster (P3-09); the
@@ -192,7 +198,7 @@ E2E_ARGS ?=
 e2e-sim: build ## Run the browser end-to-end tests against a simulated cluster and a throwaway PostgreSQL in Docker (or DEV_DATABASE)
 	@$(DEV_DB_START); \
 	trap '$(DEV_DB_STOP)' EXIT INT TERM; \
-	bin/221b-sim -nodes $(SIM_NODES) -pods $(SIM_PODS) $(SIM_OIDC) $(SIM_SMTP) & sim=$$!; \
+	bin/221b-sim -nodes $(SIM_NODES) -pods $(SIM_PODS) $(SIM_OIDC) $(SIM_SMTP) -prometheus & sim=$$!; \
 	bin/221b-sim -nodes 4 -pods 40 -seed 3 -listen 127.0.0.1:7444 & sim2=$$!; \
 	trap 'kill $$sim $$sim2 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
 	for i in $$(seq 50); do curl -fs http://127.0.0.1:7443/version >/dev/null && curl -fs http://127.0.0.1:7444/version >/dev/null && break; sleep 0.2; done; \
@@ -206,16 +212,21 @@ e2e-sim: build ## Run the browser end-to-end tests against a simulated cluster a
 	  head -c $$n bin/e2e-server.log > bin/e2e-server.log.tmp && mv bin/e2e-server.log.tmp bin/e2e-server.log; \
 	  echo "The console's goroutines when the tests ended are in bin/e2e-goroutines.log."; exit $$st; }
 
+# The simulator serves a Prometheus, so that the Observability pages have
+# series to show, and a second simulator with none stands in for a cluster
+# where monitoring is to be installed, as for e2e-sim. SHOTS names the
+# shots to take (Playwright's arguments), all of them when empty.
 screenshots: build ## Take the README's screenshots (docs/screenshots) against a simulated cluster
 	@$(DEV_DB_START); \
 	trap '$(DEV_DB_STOP)' EXIT INT TERM; \
-	bin/221b-sim -nodes $(SIM_NODES) -pods $(SIM_PODS) $(SIM_OIDC) & sim=$$!; \
-	trap 'kill $$sim 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
-	for i in $$(seq 50); do curl -fs http://127.0.0.1:7443/version >/dev/null && break; sleep 0.2; done; \
+	bin/221b-sim -nodes $(SIM_NODES) -pods $(SIM_PODS) $(SIM_OIDC) -prometheus & sim=$$!; \
+	bin/221b-sim -nodes 4 -pods 40 -seed 3 -listen 127.0.0.1:7444 & sim2=$$!; \
+	trap 'kill $$sim $$sim2 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
+	for i in $$(seq 50); do curl -fs http://127.0.0.1:7443/version >/dev/null && curl -fs http://127.0.0.1:7444/version >/dev/null && break; sleep 0.2; done; \
 	bin/221b -api-server http://127.0.0.1:7443 -cluster-name simulated $(SIM_STORE) $(DEV_DB_FLAGS) $(SIM_SHERLOCK) $(SIM_WATSON) -log-format text $(SIM_AUTH) > bin/shots-audit.log 2> bin/shots-server.log & srv=$$!; \
-	trap 'kill $$sim $$srv 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
+	trap 'kill $$sim $$sim2 $$srv 2>/dev/null; $(DEV_DB_STOP)' EXIT INT TERM; \
 	for i in $$(seq 600); do curl -fs http://127.0.0.1:8080/readyz >/dev/null && break; sleep 0.2; done; \
-	cd web && E2E_MODE=sim E2E_SIM_URL=http://127.0.0.1:7443 npx playwright test -c screenshots/playwright.config.ts
+	cd web && E2E_MODE=sim E2E_SIM_URL=http://127.0.0.1:7443 E2E_OTHER_SIM_URL=http://127.0.0.1:7444 npx playwright test -c screenshots/playwright.config.ts $(SHOTS)
 
 sherlock-eval: ## Ask Sherlock about the simulator's sample problems (P5-06); with ANTHROPIC_API_KEY, through the Claude API
 	hack/sherlock-eval.sh

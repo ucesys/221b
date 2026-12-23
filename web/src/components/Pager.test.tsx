@@ -178,7 +178,7 @@ describe('the pager (owner-4)', () => {
   })
 
   it('keeps its page to itself with no address keys, and under the keys a page names', () => {
-    go('#/aiops/mycroft/wiki?page=runbooks/dns')
+    go('#/aiops/library/wiki?page=runbooks/dns')
     const own = render(grid(many(120), { pageKeys: { page: 'rows', size: 'per' } }))
     fireEvent.click(screen.getByTestId('pager-next'))
     expect(hashParams().get('rows')).toBe('2')

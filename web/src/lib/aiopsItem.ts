@@ -65,7 +65,7 @@ export function useOpenAIOpsItem(): AIOpsItem | null {
 /** The kinds of the Inbox's drawers, as its addresses name them: #/aiops/inbox/<kind>/<id>. */
 const INBOX_ITEMS = new Set<string>(['case', 'proposal', 'approval', 'known', 'knowledge', 'report'])
 
-/** What a Cases address names open: #/aiops/inbox/case/12, #/aiops/mycroft/known/KI-3, #/aiops/mycroft/wiki/pages/runbooks/dns.md, #/aiops/jobs/runs/r-9… */
+/** What a Cases address names open: #/aiops/inbox/case/12, #/aiops/library/known/KI-3, #/aiops/library/wiki/pages/runbooks/dns.md, #/aiops/jobs/runs/r-9… */
 export function aiopsItemOf(route: Pick<Route, 'view' | 'path' | 'params'>): AIOpsItem | null {
   if (route.view !== 'aiops') return null
   const [page, a, b] = route.path
@@ -79,9 +79,9 @@ export function aiopsItemOf(route: Pick<Route, 'view' | 'path' | 'params'>): AIO
   }
   if (p.get('proposal')) return { kind: 'proposal', id: proposalId(p.get('proposal')!) }
   if (p.get('report')) return { kind: 'case', id: `C-${p.get('report')!}` }
-  if (page === 'mycroft' && a === 'known' && b && b !== 'new') return { kind: 'known', id: b }
-  if (page === 'mycroft' && a === 'exceptions' && b) return { kind: 'exception', id: b }
-  if (page === 'mycroft' && a === 'wiki' && b === 'pages' && route.path.length > 3) return { kind: 'page', id: route.path.slice(3).join('/') }
+  if (page === 'library' && a === 'known' && b && b !== 'new') return { kind: 'known', id: b }
+  if (page === 'library' && a === 'exceptions' && b) return { kind: 'exception', id: b }
+  if (page === 'library' && a === 'wiki' && b === 'pages' && route.path.length > 3) return { kind: 'page', id: route.path.slice(3).join('/') }
   if (page === 'jobs' && a === 'runs' && b) return { kind: 'run', id: b }
   // The validation rules live under Jobs since CF-89: #/aiops/jobs/rules/<id> is a rule, not a job named "rules" (web-lib-cut-31).
   if (page === 'jobs' && a === 'rules') return b ? { kind: 'rule', id: b } : null

@@ -135,6 +135,7 @@ afterEach(() => {
   vi.clearAllMocks()
   forgetSharedForTests()
   window.history.replaceState(null, '', '/')
+  setRouteForTests('#/')
 })
 
 describe('one drawer for every case (CU-09, CU-10)', () => {
@@ -335,7 +336,7 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     expect(screen.queryByTestId('case-rca-fix')).toBeNull()
     expect(txt(form)).not.toContain('Fix applied')
     expect(form.querySelectorAll('textarea')).toHaveLength(4)
-    // The hint: the RCA stays on the case, for the agents; nothing of Mycroft › RCAs (a saved fix is Mycroft › Fixes, wave 6g).
+    // The hint: the RCA stays on the case, for the agents; nothing of Library › RCAs (a saved fix is Library › Fixes, wave 6g).
     expect(txt(form)).toContain('the RCA stays on the case, where the agents read it when they analyze a like case later')
     expect(txt(form)).not.toContain('RCAs')
     fireEvent.change(screen.getByTestId('case-fix-text'), { target: { value: 'Raised the limit.' } })
@@ -397,7 +398,7 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     await closeAs('fix')
     const box = screen.getByTestId('case-save-fix') as HTMLInputElement
     expect(box.checked).toBe(true)
-    expect(txt(screen.getByTestId('case-fix-form'))).toContain('It becomes a fix in Mycroft › Fixes')
+    expect(txt(screen.getByTestId('case-fix-form'))).toContain('It becomes a fix in Library › Fixes')
     fireEvent.click(box)
     expect(box.checked).toBe(false)
     fireEvent.change(screen.getByTestId('case-fix-text'), { target: { value: 'Restarted it.' } })
@@ -405,8 +406,8 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     await waitFor(() => expect(api.fixCase).toHaveBeenCalledWith('C-12', 'Restarted it.', undefined, false, false))
     const saved = await screen.findByTestId('case-saved-fix')
     expect(txt(saved)).toBe('F-3')
-    expect(saved.getAttribute('href')).toBe('#/aiops/mycroft/fixes/F-3')
-    expect(txt(screen.getByTestId('case-closed'))).toContain('Saved as F-3 in Mycroft › Fixes.')
+    expect(saved.getAttribute('href')).toBe('#/aiops/library/fixes/F-3')
+    expect(txt(screen.getByTestId('case-closed'))).toContain('Saved as F-3 in Library › Fixes.')
   })
 
   it('a draft’s fix fills What was done only when it is empty', async () => {
@@ -431,6 +432,8 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     const rca: api.CaseRCA = { case: 'C-12', title: 't', priority: 1, cause: 'The limit.', fix: 'Raised the limit.', prevention: 'Load tests.', text: 'Seen at the sale.', by: 'Olivia', at: '2026-11-06T12:00:00Z', cases: ['C-3', 'C-4'] }
     const closed = { status: 'closed' as const, outcome: 'fix' as const, pending: false, fixApplied: { text: 'Raised the limit.', by: 'Olivia', at: '2026-11-06T12:00:00Z' } }
     vi.mocked(api.fetchCase).mockResolvedValue(kase({ ...closed, rca }))
+    // In the Inbox, the cases it links open in the Inbox's own drawer.
+    setRouteForTests('#/aiops/inbox/case/12')
     const { unmount } = render(<CaseDrawer id="12" onClose={() => undefined} />)
     const sec = await screen.findByTestId('case-rca')
     // Fix applied says what was done above; the RCA does not say it again.
@@ -441,6 +444,16 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     expect(txt(screen.getByTestId('case-rca-together'))).toBe('Closed together with C-3, C-4 (one RCA)')
     expect(screen.getAllByTestId('case-rca-together-link').map((a) => a.getAttribute('href'))).toEqual(['#/aiops/inbox/case/3', '#/aiops/inbox/case/4'])
     unmount()
+    // Over another page (MX-57), they open over it in its place, the page kept.
+    setRouteForTests('#/observability/anomalies?show=all&peek=case%3A12')
+    const over = render(<CaseDrawer id="12" onClose={() => undefined} />)
+    await screen.findByTestId('case-rca')
+    expect(screen.getAllByTestId('case-rca-together-link').map((a) => [a.getAttribute('href'), a.getAttribute('data-peek')])).toEqual([
+      ['#/observability/anomalies?show=all&peek=case%3A3', 'case:3'],
+      ['#/observability/anomalies?show=all&peek=case%3A4', 'case:4'],
+    ])
+    over.unmount()
+    setRouteForTests('#/aiops/inbox/case/12')
     // An old case: its RCA had an id, which opens nothing now; a fix other than Fix applied's shows in the RCA.
     vi.mocked(api.fetchCase).mockResolvedValue(kase({ ...closed, rca: { ...rca, id: 'RCA-4', fix: 'Raised the limit and the requests.', cases: undefined } }))
     render(<CaseDrawer id="12" onClose={() => undefined} />)
@@ -563,7 +576,7 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     fireEvent.change(screen.getByTestId('case-exception-reason'), { target: { value: 'Batch jobs run unlimited here.' } })
     fireEvent.click(screen.getByTestId('case-exception-save'))
     await waitFor(() => expect(api.closeException).toHaveBeenCalledWith('C-20', 'Batch jobs run unlimited here.', undefined))
-    expect(screen.getByTestId('case-closed-exception').getAttribute('href')).toBe('#/aiops/mycroft/exceptions/EX-3')
+    expect(screen.getByTestId('case-closed-exception').getAttribute('href')).toBe('#/aiops/library/exceptions/EX-3')
   })
 
   it('reopens a closed case only with a reason', async () => {
@@ -1090,7 +1103,7 @@ describe('a case opened from an alert links its alert (CF-84)', () => {
     const source = await screen.findByTestId('case-source')
     expect(txt(screen.getByTestId('case-alert-name'))).toBe('Pod status Unknown: node r620-worker stopped reporting')
     expect(txt(source)).toContain('(critical)')
-    expect(screen.getByTestId('case-alert-link').getAttribute('href')).toBe('#/c/prod/alerts?q=rke2-canal-n6fkh')
+    expect(screen.getByTestId('case-alert-link').getAttribute('href')).toBe('#/c/prod/observability/alerts?q=rke2-canal-n6fkh&cluster=prod')
     expect(txt(screen.getByTestId('case-alert-state'))).toBe('still going')
     expect(screen.getByTestId('case-alert-state').getAttribute('data-going')).toBe('true')
   })
@@ -1112,7 +1125,7 @@ describe('a case opened from an alert links its alert (CF-84)', () => {
     liveAlerts.rows = [canal]
     vi.mocked(api.fetchCase).mockResolvedValue(fromAlert())
     inLive()
-    expect((await screen.findByTestId('case-alert-link')).getAttribute('href')).toBe('#/c/prod/alerts?q=rke2-canal-n6fkh')
+    expect((await screen.findByTestId('case-alert-link')).getAttribute('href')).toBe('#/observability/alerts?q=rke2-canal-n6fkh&cluster=prod')
     expect(screen.queryByTestId('case-alert-state')).toBeNull()
   })
 
@@ -1122,7 +1135,7 @@ describe('a case opened from an alert links its alert (CF-84)', () => {
     vi.mocked(api.fetchCase).mockResolvedValue(fromAlert({ source: { kind: 'alert', alert: 'Unknown', severity: 'critical' } }))
     inLive()
     expect(txt(await screen.findByTestId('case-alert-name'))).toBe('Unknown')
-    expect(screen.getByTestId('case-alert-link').getAttribute('href')).toBe('#/c/prod/alerts?q=rke2-canal-n6fkh')
+    expect(screen.getByTestId('case-alert-link').getAttribute('href')).toBe('#/c/prod/observability/alerts?q=rke2-canal-n6fkh&cluster=prod')
     expect(txt(screen.getByTestId('case-alert-state'))).toBe('still going')
   })
 
@@ -1190,6 +1203,7 @@ describe('one case for one failure (CF-117 to CF-119)', () => {
     const merged = podCase({ status: 'closed', outcome: 'duplicate', duplicateOf: 'C-13', mergedInto: 'C-13', pending: false, mergeSuggestion: undefined, explanation: 'Merged into C-13' })
     vi.mocked(api.mergeCase).mockResolvedValue(merged)
     const toast = vi.fn()
+    setRouteForTests('#/aiops/inbox/case/15')
     render(<CaseDrawer id="15" onClose={() => undefined} onToast={toast} />)
     const hint = await screen.findByTestId('case-merge-suggestion')
     expect(txt(hint)).toContain('The analysis says this case has the same cause as C-13 r620-worker stopped reporting.')

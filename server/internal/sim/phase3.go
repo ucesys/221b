@@ -193,6 +193,14 @@ func (s *Sim) decide(user string, impersonated bool, attrs *authzv1.ResourceAttr
 	if attrs == nil {
 		return true, ""
 	}
+	// The console's own account asks whether it may reach its metrics
+	// store through the service proxy (a source's test, MX-03): once
+	// /sim/prometheus/proxy has named what its Role grants, the answer is
+	// the Role's, as the proxy itself answers (get, by the name exactly as
+	// written), so that the access step and the request agree.
+	if !impersonated && attrs.Resource == "services" && attrs.Subresource == "proxy" && s.proxyNames != nil {
+		return attrs.Verb == "get" && s.proxyNames[attrs.Name], ""
+	}
 	for _, v := range s.denyVerbs {
 		if v == attrs.Verb {
 			return false, "the simulator denies " + v

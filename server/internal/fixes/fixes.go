@@ -216,7 +216,7 @@ func (s *Service) update(ctx context.Context, f func(*record) error) error {
 		}
 		b, _ := json.Marshal(rec)
 		if len(b) > s.o.Bytes || len(rec.Items) > maxFixes {
-			return fmt.Errorf("%w: the fixes fill their record; delete the inactive ones in AIOps › Mycroft › Fixes first", ErrFull)
+			return fmt.Errorf("%w: the fixes fill their record; delete the inactive ones in AIOps › Library › Fixes first", ErrFull)
 		}
 		if _, err = s.o.Backend.SaveKey(ctx, Key, b, version); errors.Is(err, kv.ErrConflict) {
 			continue

@@ -186,6 +186,15 @@ describe('AIOps › Jobs', () => {
     expect(vi.mocked(api.updateJob).mock.calls[0]![1].when).toEqual({ event: 'alert', severity: 'error' })
   })
 
+  it('offers errors only first when a job is set to start on alerts (the owner, December 16, 2026)', async () => {
+    const v = view()
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...v, jobs: v.jobs.map((j) => (j.id === 'alert-diagnosis' ? { ...j, when: {} } : j)) })
+    render(<JobsTab route={route('alert-diagnosis')} />)
+    const panel = await screen.findByTestId('job-panel')
+    fireEvent.click(within(panel).getByTestId('job-event-alert'))
+    expect((within(panel).getByTestId('job-severity') as HTMLSelectElement).value).toBe('error')
+  })
+
   it('offers Rebuild now only where a job has something to rebuild, after asking (KN-29)', async () => {
     const v = view()
     vi.mocked(api.fetchJobs).mockResolvedValue({ ...v, jobs: v.jobs.map((j) => (j.id === 'nightly-audit' ? { ...j, rebuild: true } : j)) })
@@ -635,5 +644,212 @@ describe('AIOps › Jobs › Schedule: each job’s agent’s model and effort',
       ['Default (Claude Opus 5.5)', 'Anthropic', 'Default'],
       ['', '', ''],
     ])
+  })
+})
+
+// --- Lestrade, the watch (Phase 14 M2, MX-21): "no AI" wherever its name appears ---
+describe('AIOps › Jobs: Lestrade says no AI', () => {
+  const lestrade: api.Job = {
+    ...audit,
+    id: 'lestrade',
+    kind: 'lestrade',
+    when: { schedule: { kind: 'daily', at: '00:05', timeZone: 'UTC' } },
+    budget: {},
+    label: 'Lestrade',
+    agent: undefined,
+    agentName: undefined,
+    builtinTask: undefined,
+    noAI: true,
+    badge: 'no AI',
+    last: undefined,
+    spentToday: 0,
+  }
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  beforeEach(() => {
+    vi.mocked(api.describeJobSchedule).mockResolvedValue({ description: 'Every day at 00:05, UTC', next: [] })
+    vi.mocked(api.fetchJobRuns).mockResolvedValue({ runs: [], total: 0 })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('shows the badge beside its name in the list and in its drawer, and no agent', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [lestrade, audit] })
+    render(<JobsTab route={route()} />)
+    const rows = await screen.findAllByTestId('job-row')
+    const row = rows.find((r) => r.textContent?.includes('Lestrade'))!
+    expect(`${within(row).getByRole('link', { name: 'Lestrade' }).textContent}${within(row).getByTestId('job-badge').textContent}`).toBe('Lestrade · no AI')
+    expect(within(row).queryByTestId('job-agent')).toBeNull()
+    expect(row.textContent).toContain('No agent · ')
+    // Another job has no badge.
+    const other = rows.find((r) => r.textContent?.includes('Nightly audit'))!
+    expect(within(other).queryByTestId('job-badge')).toBeNull()
+    cleanup()
+    render(<JobsTab route={route('lestrade')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect(document.body.textContent).toContain('No agent · no AI · job')
+    expect(within(panel).getByTestId('job-definition').textContent).toContain('No agent · no AI')
+  })
+})
+
+// --- Lestrade's lanes (Phase 14 M3, decision 15): boxes in its dialog, for a kind that offers lanes alone ---
+describe('AIOps › Jobs: Lestrade’s lanes', () => {
+  const lestrade: api.Job = {
+    ...audit,
+    id: 'lestrade',
+    kind: 'lestrade',
+    when: { schedule: { kind: 'daily', at: '00:05', timeZone: 'UTC' } },
+    budget: {},
+    label: 'Lestrade',
+    agent: undefined,
+    agentName: undefined,
+    builtinTask: undefined,
+    noAI: true,
+    badge: 'no AI',
+    last: undefined,
+    spentToday: 0,
+    kindLanes: ['fast', 'steady', 'slow', 'nightly'],
+  }
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  beforeEach(() => {
+    vi.mocked(api.describeJobSchedule).mockResolvedValue({ description: 'Every day at 00:05, UTC', next: [] })
+    vi.mocked(api.fetchJobRuns).mockResolvedValue({ runs: [], total: 0 })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('ticks every lane of a job that names none, and saves the lanes ticked in their order', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [lestrade, audit] })
+    vi.mocked(api.updateJob).mockImplementation(async (_id, c) => ({ ...lestrade, lanes: c.lanes }))
+    render(<JobsTab route={route('lestrade')} />)
+    const panel = await screen.findByTestId('job-panel')
+    const box = (l: string) => within(panel).getByTestId(`job-lane-${l}`) as HTMLInputElement
+    for (const l of ['fast', 'steady', 'slow', 'nightly']) expect(box(l).checked).toBe(true)
+    expect(within(panel).getByTestId('job-lanes').textContent).toContain('Steady · every 5 minutes')
+    fireEvent.click(box('steady'))
+    fireEvent.click(box('nightly'))
+    fireEvent.click(box('nightly'))
+    fireEvent.click(within(panel).getByTestId('job-save'))
+    await waitFor(() => expect(api.updateJob).toHaveBeenCalled())
+    expect(vi.mocked(api.updateJob).mock.calls[0]![1].lanes).toEqual(['fast', 'slow', 'nightly'])
+  })
+
+  it('keeps one lane ticked at least: the last cannot be unticked', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [{ ...lestrade, lanes: ['slow'] }, audit] })
+    render(<JobsTab route={route('lestrade')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect((within(panel).getByTestId('job-lane-slow') as HTMLInputElement).checked).toBe(true)
+    expect((within(panel).getByTestId('job-lane-slow') as HTMLInputElement).disabled).toBe(true)
+    expect((within(panel).getByTestId('job-lane-fast') as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('shows no lanes for a kind without them, and sends none', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue(view())
+    vi.mocked(api.updateJob).mockImplementation(async () => audit)
+    render(<JobsTab route={route('nightly-audit')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect(within(panel).queryByTestId('job-lanes')).toBeNull()
+    fireEvent.change(within(panel).getByTestId('job-runUSD'), { target: { value: '6' } })
+    fireEvent.click(within(panel).getByTestId('job-save'))
+    await waitFor(() => expect(api.updateJob).toHaveBeenCalled())
+    expect('lanes' in vi.mocked(api.updateJob).mock.calls[0]![1]).toBe(false)
+  })
+})
+
+// --- The Anomaly triage job (after M3, the owner, December 16, 2026): its mode,
+// its second opinion, its caps and how often people overruled it ---
+describe('AIOps › Jobs: the Anomaly triage job', () => {
+  const triage: api.Job = {
+    ...audit,
+    id: 'anomaly-triage',
+    kind: 'anomaly-triage',
+    when: { event: 'anomaly' },
+    events: ['anomaly'],
+    schedulable: false,
+    budget: { runUSD: 0.05, dayUSD: 1 },
+    label: 'Anomaly triage',
+    agent: 'wiggins',
+    agentName: 'Wiggins',
+    builtinTask: undefined,
+    last: undefined,
+    spentToday: 0.31,
+    whenText: 'When an anomaly is confirmed with no open case',
+    mode: 'pilot',
+    kindModes: true,
+    kindSecond: true,
+    secondChoices: [{ provider: 'in-house', providerName: 'In-house', models: ['qwen3.8-27b', 'llama-4-scout-17b'] }],
+    triage: { perDay: 50, today: 12, days: 7, verdicts: { case: 3, watch: 9, dismiss: 14 }, failed: 1, waiting: 0, notAsked: 2, outcomes: 8, overruled: 2, compared: 20, agreed: 17 },
+  }
+  beforeAll(() => {
+    Element.prototype.scrollTo = () => {}
+  })
+  beforeEach(() => {
+    vi.mocked(api.fetchJobRuns).mockResolvedValue({ runs: [], total: 0 })
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('shows its mode, its caps, its verdicts of the last days and how often people overruled them', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [triage, audit] })
+    render(<JobsTab route={route('anomaly-triage')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect(within(panel).getByTestId('job-mode-pilot').getAttribute('aria-pressed')).toBe('true')
+    expect(within(panel).getByTestId('job-mode-hint').textContent).toContain('recorded with its verdict, and nothing else is done')
+    expect(within(panel).getByTestId('job-triage-verdicts').textContent).toBe('Case 3 · Watch 9 · Dismiss 14 · could not answer 1 · not asked 2')
+    expect(within(panel).getByTestId('job-triage-overruled').textContent).toBe('People overruled 2 of 8 verdicts they acted on.')
+    expect(within(panel).getByTestId('job-triage-agreed').textContent).toBe('The second opinion agreed on 17 of 20.')
+    expect(within(panel).getByTestId('job-triage-caps').textContent).toContain('Triages a day: 12 of 50 today')
+    expect(within(panel).queryByTestId('job-triage-capped')).toBeNull()
+    // No lowest priority: it makes no findings.
+    expect(within(panel).queryByTestId('job-min-priority-field')).toBeNull()
+  })
+
+  it('says when its count cap is reached', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [{ ...triage, triage: { ...triage.triage!, today: 50, capped: 'Triages a day (50) is reached: until tomorrow (UTC) a confirmed anomaly is only listed.' } }] })
+    render(<JobsTab route={route('anomaly-triage')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect(within(panel).getByTestId('job-triage-capped').textContent).toContain('only listed')
+  })
+
+  it('saves Live and a second opinion, and none again', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue({ ...view(), jobs: [triage] })
+    vi.mocked(api.updateJob).mockImplementation(async (_id, c) => ({ ...triage, mode: c.mode, second: c.second?.provider ? c.second : undefined }))
+    render(<JobsTab route={route('anomaly-triage')} />)
+    const panel = await screen.findByTestId('job-panel')
+    const options = within(within(panel).getByTestId('job-second-field'))
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+    expect(options).toEqual(['None', 'In-house · qwen3.8-27b', 'In-house · llama-4-scout-17b'])
+    fireEvent.change(within(panel).getByTestId('job-second'), { target: { value: 'in-house/qwen3.8-27b' } })
+    fireEvent.click(within(panel).getByTestId('job-mode-live'))
+    expect(within(panel).getByTestId('job-mode-hint').textContent).toContain('case opens a case')
+    expect(within(panel).getByTestId('job-second-field').textContent).toContain('Not asked while the job is live.')
+    fireEvent.click(within(panel).getByTestId('job-save'))
+    await waitFor(() => expect(api.updateJob).toHaveBeenCalled())
+    const c = vi.mocked(api.updateJob).mock.calls[0]![1]
+    expect(c.mode).toBe('live')
+    expect(c.second).toEqual({ provider: 'in-house', model: 'qwen3.8-27b' })
+  })
+
+  it('sends no mode nor second opinion for a kind without them', async () => {
+    vi.mocked(api.fetchJobs).mockResolvedValue(view())
+    vi.mocked(api.updateJob).mockImplementation(async () => audit)
+    render(<JobsTab route={route('nightly-audit')} />)
+    const panel = await screen.findByTestId('job-panel')
+    expect(within(panel).queryByTestId('job-triage')).toBeNull()
+    fireEvent.change(within(panel).getByTestId('job-runUSD'), { target: { value: '6' } })
+    fireEvent.click(within(panel).getByTestId('job-save'))
+    await waitFor(() => expect(api.updateJob).toHaveBeenCalled())
+    const c = vi.mocked(api.updateJob).mock.calls[0]![1]
+    expect('mode' in c || 'second' in c).toBe(false)
   })
 })

@@ -19,7 +19,7 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an outage of half a minute")
 	}
-	away, cfg, _, _ := plantedDatabase(t)
+	away, cfg, direct, _ := plantedDatabase(t)
 	c := newSimCluster(t)
 	con := c.start(t, consoleOptions{database: &cfg})
 	if con.url == "" {
@@ -30,6 +30,11 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 	for _, path := range []string{"/api/v1/jobs", "/api/v1/sherlock/spend"} {
 		con.get(b, path)
 	}
+	// What the start does once in the background (the built-ins'
+	// backtests, the credentials' move, the knowledge index) is done
+	// before the outage, or its lines land in the outage's half minute
+	// as often as not, and are counted with the outage's.
+	settled(t, c, direct)
 	before := len(con.logs.String())
 	away.Cut()
 	// An audit event of the outage, a sign-in's: one from before it may
@@ -53,8 +58,14 @@ func TestTheLogSaysAnOutageOnce(t *testing.T) {
 	if !strings.Contains(during, "saving the audit log failed") {
 		t.Errorf("no save of the audit log failed during the outage, with an event of it waiting:\n%s", during)
 	}
-	if n := strings.Count(during, "\n"); n > 25 {
-		t.Errorf("%d lines in half a minute of the outage:\n%s", n, during)
+	// The cluster's own lines are not the outage's: its first listing,
+	// whether the kubelets' boot times and metrics-server can be read, are
+	// said when they come, which can be in the outage's half minute (the
+	// full checks of December 14, 2026: 26 lines, four of them the
+	// cluster's, with 0.15's two lines of the outage, the signatures and
+	// the history of alerts).
+	if n := strings.Count(during, "\n") - strings.Count(linesWith(during, " component=cluster "), "\n"); n > 25 {
+		t.Errorf("%d lines in half a minute of the outage, the cluster's left out:\n%s", n, during)
 	}
 	// Read before the database is back: what works again is said once, and
 	// it can be said before this test goes on.

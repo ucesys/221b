@@ -164,9 +164,11 @@ afterEach(() => {
 
 describe('who is offered which page (RB-41, RB-31)', () => {
   it('offers Auth with Roles and Permissions to everyone, Users and the other tabs to a SuperAdmin (CU-18)', () => {
-    expect(pagesFor(me())).toEqual(['auth', 'ai', 'credentials', 'settings', 'logs', 'toolbox', 'backup'])
+    // Observability in the place Logs had (MX-36, MX-37).
+    expect(pagesFor(me())).toEqual(['auth', 'clusters', 'ai', 'credentials', 'settings', 'observability', 'toolbox', 'backup'])
     expect(authPagesFor(me())).toEqual(['roles', 'permissions', 'users'])
-    expect(pagesFor(viewer)).toEqual(['auth'])
+    // Clusters lists the connections for everyone; Add and Edit on it are a SuperAdmin's (MX-59).
+    expect(pagesFor(viewer)).toEqual(['auth', 'clusters'])
     expect(authPagesFor(viewer)).toEqual(['roles', 'permissions'])
     // Run profiles is a SuperAdmin's, and only where Automation is part of the console (owner-56).
     expect(authPagesFor(me({ automation: true }))).toEqual(['roles', 'permissions', 'users', 'run-profiles'])
@@ -174,21 +176,23 @@ describe('who is offered which page (RB-41, RB-31)', () => {
     expect(authPagesFor(me({ mode: 'none', admin: false, automation: true }))).toEqual(['permissions'])
     const admin = me({ admin: false, roles: ['admin'], user: { subject: 'carol', username: 'carol' } })
     expect(authPagesFor({ ...admin, automation: true })).toEqual(['roles', 'permissions'])
-    expect(pagesFor(admin)).toEqual(['auth'])
+    expect(pagesFor(admin)).toEqual(['auth', 'clusters'])
     expect(authPagesFor(admin)).toEqual(['roles', 'permissions'])
     expect(pagesFor(null)).toEqual([])
     expect(authPagesFor(null)).toEqual([])
   })
 
   it('offers Permissions alone with sign-in off, where there are no users or roles to manage', () => {
-    expect(pagesFor(me({ mode: 'none', admin: false }))).toEqual(['auth'])
+    expect(pagesFor(me({ mode: 'none', admin: false }))).toEqual(['auth', 'clusters'])
     expect(authPagesFor(me({ mode: 'none', admin: false }))).toEqual(['permissions'])
   })
 
-  it('shows a SuperAdmin the seven tabs in order, and a Viewer Auth with Roles and Permissions (CU-18)', () => {
+  it('shows a SuperAdmin the eight tabs in order, and a Viewer Auth with Roles and Permissions, and Clusters (CU-18, MX-59)', () => {
     render(<AdminPageView {...common('#/admin/auth/roles', me())} settings={null} refreshedAt={null} />)
     const tabs = () => [...document.querySelectorAll('[data-admin-page]')].map((a) => a.textContent)
-    expect(tabs()).toEqual(['Auth', 'AI', 'Credentials', 'Settings', 'Logs', 'Toolbox', 'Backup'])
+    expect(tabs()).toEqual(['Auth', 'Clusters', 'AI', 'Credentials', 'Settings', 'Observability', 'Toolbox', 'Backup'])
+    expect(document.querySelector('[data-admin-page="clusters"]')!.getAttribute('href')).toBe('#/admin/clusters')
+    expect(document.querySelector('[data-admin-page="observability"]')!.getAttribute('href')).toBe('#/admin/observability')
     expect(document.querySelector('[data-admin-page="auth"]')!.getAttribute('aria-current')).toBe('page')
     expect(document.querySelector('[data-admin-page="ai"]')!.getAttribute('href')).toBe('#/admin/ai')
     expect(document.querySelector('[data-admin-page="credentials"]')!.getAttribute('href')).toBe('#/admin/credentials')
@@ -196,13 +200,13 @@ describe('who is offered which page (RB-41, RB-31)', () => {
     expect(screen.getByTestId('auth-roles').getAttribute('aria-pressed')).toBe('true')
     cleanup()
     render(<AdminPageView {...common('#/c/dev/admin/auth/permissions', viewer)} settings={null} refreshedAt={null} />)
-    expect(tabs()).toEqual(['Auth'])
+    expect(tabs()).toEqual(['Auth', 'Clusters'])
     expect(document.querySelector('[data-admin-page="auth"]')!.getAttribute('href')).toBe('#/c/dev/admin/auth/roles')
     expect(screen.queryByTestId('auth-users')).toBeNull()
     expect(screen.getByTestId('auth-permissions').getAttribute('aria-pressed')).toBe('true')
     cleanup()
     render(<AdminPageView {...common('#/admin', me({ mode: 'none', admin: false }))} settings={null} refreshedAt={null} />)
-    expect(tabs()).toEqual(['Auth'])
+    expect(tabs()).toEqual(['Auth', 'Clusters'])
     expect(screen.queryByTestId('auth-roles')).toBeNull()
     expect(screen.getByTestId('admin-auth')).toBeTruthy()
   })
@@ -212,6 +216,19 @@ describe('who is offered which page (RB-41, RB-31)', () => {
     render(<AdminPageView {...common('#/admin/users/bob', me())} settings={null} refreshedAt={null} />)
     await waitFor(() => expect(window.location.hash).toBe('#/admin/auth/users/bob'))
     expect(screen.getByTestId('auth-users').getAttribute('aria-pressed')).toBe('true')
+    window.history.replaceState(null, '', '#/')
+  })
+
+  it('leaves a newer address alone while its change is on its way (MX-81)', async () => {
+    window.history.replaceState(null, '', '#/admin/auth/roles')
+    const { rerender } = render(<AdminPageView {...common('#/admin/auth/roles', me())} settings={null} refreshedAt={null} />)
+    // An address of before is typed; the page draws again before its hashchange is handled.
+    window.history.replaceState(null, '', '#/admin/users/bob')
+    rerender(<AdminPageView {...common('#/admin/auth/roles', me())} settings={null} refreshedAt={null} />)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(window.location.hash).toBe('#/admin/users/bob')
+    rerender(<AdminPageView {...common('#/admin/users/bob', me())} settings={null} refreshedAt={null} />)
+    await waitFor(() => expect(window.location.hash).toBe('#/admin/auth/users/bob'))
     window.history.replaceState(null, '', '#/')
   })
 
@@ -357,6 +374,23 @@ describe('Roles (RB-42)', () => {
     render(<RolesPage {...common('#/admin/roles')} />)
     const card = await screen.findByTestId('roles-hidden')
     expect(within(card).getByTestId('roles-yaml').getAttribute('href')).toBe('/api/v1/admin/roles/manifest')
+  })
+})
+
+// MX-36, MX-37: Observability in the place Logs had; Logs is Observability › Activity now.
+describe('Administration › Observability', () => {
+  it('holds the metrics sources, and says where the audit log and the sessions went; an Admin is refused', async () => {
+    serve((_method, url) => (url.endsWith('/admin/metrics/sources') ? { body: { enabled: true, clusters: [] } } : {}))
+    render(<AdminPageView {...common('#/admin/observability', me())} settings={null} refreshedAt={null} />)
+    const page = screen.getByTestId('admin-observability')
+    expect(page.textContent).toContain('Metrics sources')
+    await waitFor(() => expect(page.textContent).toContain('221B asks each cluster’s Prometheus, or a compatible store, and does not collect.'))
+    expect(screen.getByTestId('admin-observability-activity').getAttribute('href')).toBe('#/observability/activity')
+    expect(document.querySelector('[data-admin-page="logs"]')).toBeNull()
+    cleanup()
+    render(<AdminPageView {...common('#/admin/observability', me({ admin: false, roles: ['admin'], user: { subject: 'carol', username: 'carol' } }))} settings={null} refreshedAt={null} />)
+    expect(screen.queryByTestId('admin-observability')).toBeNull()
+    expect(screen.getByTestId('admin-refusal').textContent).toContain('Observability is for SuperAdmins')
   })
 })
 

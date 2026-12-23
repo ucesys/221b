@@ -346,7 +346,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 	why := ""
 	switch {
 	case !run:
-		why = fmt.Sprintf("missed: the console was not running at %s, and a run more than %s late is not made; the next is %s", due.In(sc.Location()).Format("2 Jan 15:04 MST"), Grace, sc.Next(now).In(sc.Location()).Format("2 Jan 15:04 MST"))
+		why = fmt.Sprintf("missed: the console was not running at %s, and a run more than %s late is not made; the next is %s", due.UTC().Format("2 Jan 15:04 UTC"), Grace, sc.Next(now).UTC().Format("2 Jan 15:04 UTC"))
 	case s.running.Load():
 		why = "missed: the previous backup was still running"
 	}

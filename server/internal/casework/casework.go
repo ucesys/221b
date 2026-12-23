@@ -208,7 +208,7 @@ type Analysis struct {
 // fixed. It is the case's only (CF-44): the agents read it when they
 // analyse a case like it (CF-43).
 type RCA struct {
-	// ID is the id Mycroft › RCAs gave it, on a case fixed before wave 6e;
+	// ID is the id Library › RCAs gave it, on a case fixed before wave 6e;
 	// none since.
 	ID string `json:"id,omitempty"`
 	// Case, Title, Cluster and Resource name what it is about.

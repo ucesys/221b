@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ACTIONS, ADMIN_VIEW_PAGES, canUndo, checkInput, followUp, isUndone, markUndone, REGISTRY, runRequest, setAnswering, setToolOpener, setUIMe, showChanges, TAB_SPECS, undo, useAnswering, viewState, type ActionDef } from './uiControl'
 import { holdUnsaved } from './unsaved'
 import type { Me } from '../api/types'
-import { currentRoute, navigate, setRouteForTests, TABS } from './router'
+import { currentRoute, navigate, parseHash, setRouteForTests, TABS } from './router'
 import { tableHandle, tableHandles } from './tables'
 import { useTable } from './useTable'
 import type { ColumnDef } from './table'
@@ -159,6 +159,20 @@ describe('the actions', () => {
       expect((e as { link?: string }).link).toBe('#/c/staging/nodes')
     }
     expect(window.location.hash).toBe('#/pods?status=failing')
+  })
+
+  // MX-34: Alerts moved to Observability with its filters; Sherlock filters and searches it there, and opens it from the old tab id.
+  it('filters and searches Observability › Alerts, opens it from the alerts tab, and opens no object’s details over it', () => {
+    const obs = (q = '') => parseHash('#/observability/alerts?cluster=local' + q)
+    REGISTRY.view_filter!(obs(), { set: { acked: 'hide', kind: 'pods' } })
+    expect(window.location.hash).toBe('#/observability/alerts?cluster=local&acked=hide&kind=pods')
+    REGISTRY.view_search!(obs(), { text: 'web-1' })
+    expect(window.location.hash).toBe('#/observability/alerts?cluster=local&q=web-1')
+    expect(() => REGISTRY.view_details!(obs(), { kind: 'pod', namespace: 'web', name: 'web-1' })).toThrow('not on a tab')
+    REGISTRY.view_open!({ cluster: 'local', view: 'tabs', tab: 'pods', path: [], params: new URLSearchParams() }, { tab: 'alerts', filters: { kind: 'nodes' } })
+    expect(parseHash(window.location.hash)).toMatchObject({ view: 'observability', path: ['alerts'] })
+    expect(parseHash(window.location.hash).params.get('kind')).toBe('nodes')
+    expect(parseHash(window.location.hash).params.get('cluster')).toBe('local')
   })
 
   it('shows only the nodes with errors, and hides acknowledged alerts', () => {
@@ -424,8 +438,11 @@ describe('Sherlock opens Administration and Settings pages the person may open (
     expect(window.location.hash).toBe('#/admin/ai/agents/sherlock')
     open({ page: 'general' })
     expect(window.location.hash).toBe('#/admin/settings/general')
-    open({ page: 'audit-log' })
-    expect(window.location.hash).toBe('#/admin/logs/audit')
+    // Logs moved to Observability › Activity (MX-37): the page ids stay.
+    expect(open({ page: 'audit-log' }).label).toBe('Opened Observability › Activity › Audit log')
+    expect(window.location.hash).toBe('#/observability/activity/audit')
+    open({ page: 'sessions' })
+    expect(window.location.hash).toBe('#/observability/activity/sessions?cluster=local')
     open({ page: 'email' })
     expect(window.location.hash).toBe('#/admin/settings/general/email')
     // Administration › Settings › Repositories (0.12.1, RP-01), and its old name.

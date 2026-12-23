@@ -121,7 +121,7 @@ export function casesAccess(me: Me | null, im: IssueMe | null): CasesAccess {
   const tabs: AIOpsTab[] = []
   if (approver || operator || console || reporter) tabs.push('inbox')
   if (console) tabs.push('jobs')
-  if (console || operator || reporter) tabs.push('mycroft')
+  if (console || operator || reporter) tabs.push('library')
   return { show: tabs.length > 0, approver, operator, reporter, console, superAdmin: !!me && me.admin, asksPages: !!me && (me.admin || (me.roles ?? []).includes('admin')), tabs }
 }
 
@@ -310,6 +310,15 @@ function entryFor<T>(key: string, load: (background: boolean) => Promise<T>): Sh
   e = made
   shared.set(key, e as Shared<unknown>)
   return e
+}
+
+/**
+ * Reads again at once every shared list whose key starts so, that a page
+ * shows: a case changed in its drawer over a page (MX-57) is said at once
+ * by the page's own lists of cases, such as an alert's.
+ */
+export function reloadSharedStarting(prefix: string): void {
+  for (const [key, e] of shared) if (key.startsWith(prefix) && e.listeners.size > 0) e.load()
 }
 
 /** For tests: forgets every shared list. */

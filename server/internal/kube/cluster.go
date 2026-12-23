@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	apiversion "k8s.io/apimachinery/pkg/version"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -128,6 +129,10 @@ type Options struct {
 	// Protobuf asks the API server for protobuf, which is smaller and
 	// faster to decode than JSON for large pod lists.
 	Protobuf bool
+	// Monitors watches the Prometheus Operator's ServiceMonitors and
+	// PodMonitors (MonitorKinds), read only: the chart's metrics.enabled,
+	// which grants their reading. Off, they are never asked for.
+	Monitors bool
 	Logger   *slog.Logger
 }
 
@@ -142,6 +147,7 @@ type Cluster struct {
 	reviews        *kubernetes.Clientset // asks what people may do, within a limit of its own (reviewQPS)
 	people         personClients
 	mc             metadata.Interface
+	dc             dynamic.Interface
 	kinds          []Kind
 	informers      map[string]cache.SharedIndexInformer
 	healthInterval time.Duration
@@ -182,6 +188,8 @@ type watchErr struct {
 	// refused is a kind the console may not list, or the cluster does not
 	// serve: it will not be listed, and counts as settled (kube#7).
 	refused bool
+	// notServed is a kind the cluster does not serve (404).
+	notServed bool
 }
 
 // New prepares a Cluster. Nothing talks to the API server until Run.
@@ -224,6 +232,14 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating the metadata client: %w", err)
 	}
+	// The dynamic client reads the custom resources, in JSON: a custom
+	// resource has no protobuf form.
+	dcfg := rest.CopyConfig(c)
+	dcfg.ContentType, dcfg.AcceptContentTypes = "application/json", "application/json"
+	dc, err := dynamic.NewForConfig(dcfg)
+	if err != nil {
+		return nil, fmt.Errorf("creating the dynamic client: %w", err)
+	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
@@ -238,6 +254,7 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 		cs:             cs,
 		reviews:        reviews,
 		mc:             mc,
+		dc:             dc,
 		informers:      map[string]cache.SharedIndexInformer{},
 		renewals:       map[string]renewal{},
 		healthInterval: o.HealthInterval,
@@ -272,6 +289,17 @@ func New(cfg *rest.Config, o Options) (*Cluster, error) {
 		}
 		cl.informers[k.Name] = inf
 		cl.kinds = append(cl.kinds, k)
+	}
+	// The monitors are cached beside the kinds, not among them: no tab
+	// lists them (Kinds() leaves them out), and Objects reads them.
+	if o.Monitors {
+		for _, k := range MonitorKinds {
+			inf, err := cl.newInformer(k)
+			if err != nil {
+				return nil, err
+			}
+			cl.informers[k.Name] = inf
+		}
 	}
 	return cl, nil
 }
@@ -315,7 +343,18 @@ func (w withoutContext) HandleWarningHeaderWithContext(_ context.Context, code i
 // kinds with bodies the screens read, a metadata-only one for the rest.
 func (c *Cluster) newInformer(k Kind) (cache.SharedIndexInformer, error) {
 	var lw *cache.ListWatch
-	if k.Metadata {
+	switch {
+	case k.Dynamic:
+		res := c.dc.Resource(k.GVR())
+		lw = &cache.ListWatch{
+			ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+				return res.List(ctx, o)
+			},
+			WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+				return res.Watch(ctx, o)
+			},
+		}
+	case k.Metadata:
 		res := c.mc.Resource(k.GVR())
 		lw = &cache.ListWatch{
 			ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
@@ -325,7 +364,7 @@ func (c *Cluster) newInformer(k Kind) (cache.SharedIndexInformer, error) {
 				return res.Watch(ctx, o)
 			},
 		}
-	} else {
+	default:
 		client, err := c.clientFor(k)
 		if err != nil {
 			return nil, err
@@ -622,11 +661,67 @@ func (c *Cluster) Info() Info {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if e := c.watchErrs[k]; now.Sub(e.at) < 2*time.Minute {
+		// The monitors' errors are said on Administration › Observability
+		// (MonitorsState): a cluster without the operator is no fault.
+		if e := c.watchErrs[k]; now.Sub(e.at) < 2*time.Minute && !isMonitorKind(k) {
 			info.Warnings = append(info.Warnings, e.msg)
 		}
 	}
 	return info
+}
+
+// The states of the monitors' listing (MonitorsState).
+const (
+	// MonitorsOff: they are not watched (metrics are off in the chart).
+	MonitorsOff = "off"
+	// MonitorsListing: not listed yet.
+	MonitorsListing = "listing"
+	// MonitorsListed: both kinds are listed, and kept current.
+	MonitorsListed = "listed"
+	// MonitorsAbsent: the cluster serves no such API (no Prometheus
+	// Operator), so no monitor can honour labels.
+	MonitorsAbsent = "absent"
+	// MonitorsRefused: the console may not list them.
+	MonitorsRefused = "refused"
+)
+
+// MonitorsState says whether the operator's monitors are listed, and why
+// not: one of the Monitors… states and, unless listed, why in words.
+func (c *Cluster) MonitorsState() (string, string) {
+	var absent, refused, listing []string
+	watched := false
+	for _, k := range MonitorKinds {
+		inf, ok := c.informers[k.Name]
+		if !ok {
+			continue
+		}
+		watched = true
+		if inf.HasSynced() {
+			continue
+		}
+		c.mu.RLock()
+		e, failed := c.watchErrs[k.Name]
+		c.mu.RUnlock()
+		switch {
+		case failed && e.notServed:
+			absent = append(absent, k.Plural)
+		case failed && e.refused:
+			refused = append(refused, k.Plural)
+		default:
+			listing = append(listing, k.Plural)
+		}
+	}
+	switch {
+	case !watched:
+		return MonitorsOff, "The monitors are not read: metrics are off in the chart (metrics.enabled)."
+	case len(refused) > 0:
+		return MonitorsRefused, "The console may not list " + strings.Join(refused, " and ") + " in this cluster, so the monitors that honour labels cannot be shown: its account needs list and watch on them (monitoring.coreos.com)."
+	case len(listing) > 0:
+		return MonitorsListing, "The monitors are being listed."
+	case len(absent) == len(MonitorKinds):
+		return MonitorsAbsent, "This cluster has no Prometheus Operator monitors (no monitoring.coreos.com API)."
+	}
+	return MonitorsListed, ""
 }
 
 // Ready reports whether the core kinds (nodes, pods and namespaces) have
@@ -1106,8 +1201,17 @@ func (c *Cluster) watchError(resource string) cache.WatchErrorHandlerWithContext
 		msg := describeWatchError(resource, err)
 		c.mu.Lock()
 		refused := apierrors.IsForbidden(err) || apierrors.IsNotFound(err) || apierrors.IsUnauthorized(err)
-		c.watchErrs[resource] = watchErr{msg: msg, at: time.Now(), refused: refused}
+		_, known := c.watchErrs[resource]
+		c.watchErrs[resource] = watchErr{msg: msg, at: time.Now(), refused: refused, notServed: apierrors.IsNotFound(err)}
 		c.mu.Unlock()
+		if isMonitorKind(resource) {
+			// Said once, quietly: most clusters have no operator, and the
+			// page says the rest.
+			if !known {
+				c.log.Info("the Prometheus Operator's monitors are not listed", "resource", resource, "err", err)
+			}
+			return
+		}
 		if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
 			c.log.Error("cannot watch the cluster", "resource", resource, "err", err)
 		} else {

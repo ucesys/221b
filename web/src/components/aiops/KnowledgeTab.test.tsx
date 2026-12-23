@@ -60,7 +60,7 @@ function stub(over: Record<string, Answer> = {}) {
   })
 }
 
-describe('AIOps › Mycroft › Wiki', () => {
+describe('AIOps › Library › Wiki', () => {
   beforeEach(() => stub())
   afterEach(() => {
     cleanup()
@@ -71,7 +71,7 @@ describe('AIOps › Mycroft › Wiki', () => {
     render(<KnowledgeTab route={route(['wiki', 'pages', 'application', 'shop.md'])} />)
     const links = await screen.findAllByTestId('knowledge-page-link')
     expect(links.map((l) => l.textContent)).toEqual(['Application: shop', 'Backup policy'])
-    expect(links[0]!.getAttribute('href')).toBe('#/aiops/mycroft/wiki/pages/application/shop.md')
+    expect(links[0]!.getAttribute('href')).toBe('#/aiops/library/wiki/pages/application/shop.md')
     const page = await screen.findByTestId('knowledge-page')
     expect(screen.getByTestId('knowledge-page-stale')).toBeTruthy()
     expect(screen.getByTestId('knowledge-page-sources').textContent).toContain('Shop, version 4, 2026-10-01')
@@ -87,7 +87,7 @@ describe('AIOps › Mycroft › Wiki', () => {
     fireEvent.change(screen.getByTestId('knowledge-filter'), { target: { value: 'application/sh' } })
     expect(screen.getAllByTestId('knowledge-page-link').map((l) => l.textContent)).toEqual(['Application: shop'])
     fireEvent.change(screen.getByTestId('knowledge-filter'), { target: { value: 'nothing like it' } })
-    expect(screen.getByTestId('knowledge-filter-none').textContent).toContain('search at the top of Mycroft')
+    expect(screen.getByTestId('knowledge-filter-none').textContent).toContain('search at the top of the Library')
     fireEvent.keyDown(screen.getByTestId('knowledge-filter'), { key: 'Escape' })
     expect(screen.getAllByTestId('knowledge-page-link')).toHaveLength(2)
     // The search endpoint of the wiki alone is no longer asked from here.
@@ -141,8 +141,8 @@ describe('AIOps › Mycroft › Wiki', () => {
   it('shows the drafts, and each view has its address', async () => {
     render(<KnowledgeTab route={route(['wiki', 'drafts'])} />)
     expect((await screen.findByTestId('knowledge-drafts')).textContent).toContain('No changes from Mycroft yet.')
-    expect(pageHref('pages/runbook/a b.md')).toBe('#/aiops/mycroft/wiki/pages/runbook/a%20b.md')
-    expect(wikiRoute(parseHash('#/aiops/mycroft/wiki/drafts'))).toEqual({ view: 'drafts', page: '' })
+    expect(pageHref('pages/runbook/a b.md')).toBe('#/aiops/library/wiki/pages/runbook/a%20b.md')
+    expect(wikiRoute(parseHash('#/aiops/library/wiki/drafts'))).toEqual({ view: 'drafts', page: '' })
     expect(wikiRoute(parseHash('#/aiops/knowledge/pages/system/db.md'))).toEqual({ view: 'pages', page: 'pages/system/db.md' })
   })
 
@@ -201,13 +201,13 @@ describe('AIOps › Mycroft › Wiki', () => {
     await waitFor(() => expect(screen.getAllByTestId('knowledge-page-link').map((l) => l.textContent)).toEqual(['Backup policy']))
     expect(only.textContent).toContain('Showing 1 page')
     expect(only.textContent).toContain('1 not approved or gone')
-    expect(within(only).getByTestId('knowledge-only-all').getAttribute('href')).toBe('#/aiops/mycroft/wiki')
+    expect(within(only).getByTestId('knowledge-only-all').getAttribute('href')).toBe('#/aiops/library/wiki')
   })
 })
 
 // A page's own actions (KN-23, KN-24): This is outdated…, Retire page…,
 // Make active again…, and the retired pages listed apart.
-describe('AIOps › Mycroft › Wiki › a page’s actions', () => {
+describe('AIOps › Library › Wiki › a page’s actions', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()

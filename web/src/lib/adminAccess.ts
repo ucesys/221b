@@ -5,8 +5,8 @@
 import type { Me } from '../api/types'
 import { ADMIN_PAGES, AUTH_PAGES, type AdminPage, type AuthPage } from './router'
 
-/** The tabs for SuperAdmins alone: all but Auth (CU-18). */
-export const SUPER_ONLY: ReadonlySet<AdminPage> = new Set<AdminPage>(['ai', 'credentials', 'settings', 'logs', 'toolbox', 'backup'])
+/** The tabs for SuperAdmins alone: all but Auth (CU-18) and Clusters, which everyone reads (MX-59). */
+export const SUPER_ONLY: ReadonlySet<AdminPage> = new Set<AdminPage>(['ai', 'credentials', 'settings', 'observability', 'toolbox', 'backup'])
 
 /** Whether this person is a SuperAdmin; with sign-in off nobody is. */
 export function isSuperAdmin(me: Me | null): boolean {
@@ -19,13 +19,15 @@ export function hasAutomation(me: Me | null): boolean {
 }
 
 /**
- * The tabs this person is offered (RB-41, CU-18): Auth for everyone, the
- * rest for a SuperAdmin. With sign-in off nobody is a SuperAdmin, so it
- * offers Auth alone, with Permissions alone in it (authPagesFor).
+ * The tabs this person is offered (RB-41, CU-18): Auth and Clusters for
+ * everyone (Clusters lists the connections the cluster menu lists; Add and
+ * Edit on it are a SuperAdmin's, MX-59), the rest for a SuperAdmin. With
+ * sign-in off nobody is a SuperAdmin, so it offers Auth, with Permissions
+ * alone in it (authPagesFor), and Clusters.
  */
 export function pagesFor(me: Me | null): AdminPage[] {
   if (!me) return []
-  if (me.mode === 'none') return ['auth']
+  if (me.mode === 'none') return ['auth', 'clusters']
   return ADMIN_PAGES.filter((p) => isSuperAdmin(me) || !SUPER_ONLY.has(p))
 }
 

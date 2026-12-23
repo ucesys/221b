@@ -3,6 +3,7 @@ import type { Pane } from '../lib/sherlock'
 import { AssistantsIcon, CloseIcon, ListIcon, MaximizeIcon, MinimizeIcon, PopInIcon, PopOutIcon, RestoreIcon, SearchIcon } from './Icons'
 import { tabLabel, type SessionView } from '../api/toolbox'
 import { unread, type Reading } from '../lib/loading'
+import { fmtClock } from '../lib/format'
 import { tabState } from './toolbox/SessionPanes'
 
 export type DockMode = 'open' | 'max' | 'min'
@@ -269,13 +270,7 @@ export function Dock(p: Props) {
                   <button className="tb-stab" data-state={st} aria-current={active === t.id} onClick={() => ss.onActive(t.id)} title={t.summary + (t.mine ? '' : ` — ${t.owner}’s`)} data-testid={`dock-tab-${t.id}`}>
                     <span className="rk-dot" />
                     <span className="rk-mono">{tabLabel(t)}</span>
-                    {st === 'ended' ? (
-                      <span className="tb-ttl">ended</span>
-                    ) : st === 'starting' ? (
-                      <span className="tb-ttl">opening</span>
-                    ) : t.ends ? (
-                      <span className="tb-ttl">ends {new Date(t.ends).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                    ) : null}
+                    {st === 'ended' ? <span className="tb-ttl">ended</span> : st === 'starting' ? <span className="tb-ttl">opening</span> : t.ends ? <span className="tb-ttl">ends {fmtClock(t.ends)}</span> : null}
                   </button>
                   <button
                     className="tb-x"

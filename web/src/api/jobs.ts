@@ -6,6 +6,7 @@
 // what each did.
 import { call, post } from './call'
 import { hideAmounts } from '../lib/costs'
+import { serverTimes } from '../lib/format'
 
 /** A schedule as the console keeps it (package schedule's Spec). */
 export interface ScheduleSpec {
@@ -21,7 +22,7 @@ export interface ScheduleSpec {
   timeZone?: string
 }
 
-export type JobEvent = 'alert' | 'report' | 'source' | 'case'
+export type JobEvent = 'alert' | 'report' | 'source' | 'case' | 'anomaly'
 
 export interface JobWhen {
   schedule?: ScheduleSpec
@@ -338,6 +339,22 @@ export interface Job {
   superAdmin?: boolean
   /** No agent does it: it spends no budget and makes no findings. */
   noAI?: boolean
+  /** A word shown beside its name wherever it appears: "no AI" for Lestrade, the watch (Phase 14, MX-21). */
+  badge?: string
+  /** The lanes it runs, of those its kind offers; missing is every lane (Phase 14 M3, decision 15). */
+  lanes?: JobLane[]
+  /** The lanes its kind offers, which its dialog shows as boxes: Lestrade's fast, steady, slow and nightly. Missing for a kind with none. */
+  kindLanes?: JobLane[]
+  /** Its mode, for a kind that has one (the Anomaly triage job, after M3): a pilot records its agent's verdicts and does nothing else; live acts on them. */
+  mode?: JobMode
+  kindModes?: boolean
+  /** The second opinion it asks in a pilot, for a kind that takes one: another provider's model, asked the same question. */
+  second?: SecondOpinion
+  kindSecond?: boolean
+  /** The providers and models a second opinion may name. */
+  secondChoices?: ModelChoice[]
+  /** What the Anomaly triage job's page says of its triages: its count cap, its verdicts of the last days, and how often people overruled them. */
+  triage?: TriageSummary
   whenText: string
   next?: string
   nextText?: string
@@ -365,6 +382,10 @@ export interface JobKind {
   label: string
   agent?: string
   agentName?: string
+  /** A word shown beside its name: "no AI" for Lestrade (MX-21). */
+  badge?: string
+  /** The lanes a job of the kind may run (Phase 14 M3). */
+  lanes?: JobLane[]
   does?: string
   events?: JobEvent[]
   schedulable: boolean
@@ -407,7 +428,52 @@ export interface JobChange {
   on?: boolean
   skipOverlap?: boolean
   catchUp?: boolean
+  /** The lanes ticked, for a kind that offers lanes; every one is every lane. */
+  lanes?: JobLane[]
+  /** Pilot or live, for a kind that has a mode. */
+  mode?: JobMode
+  /** The second opinion, for a kind that takes one; an empty provider is none. */
+  second?: SecondOpinion
 }
+
+/** A job's mode (after M3). */
+export type JobMode = 'pilot' | 'live'
+
+/** A provider, by its id, and one of the models it offers its agents. */
+export interface SecondOpinion {
+  provider: string
+  model: string
+}
+
+/** A provider that can answer, and the models it offers its agents. */
+export interface ModelChoice {
+  provider: string
+  providerName: string
+  models: string[]
+}
+
+/** The triages of the Anomaly triage job, as its page says them (after M3). */
+export interface TriageSummary {
+  /** The option Triages a day, how many were asked today (UTC), and why an anomaly is only listed now. */
+  perDay: number
+  today: number
+  capped?: string
+  /** The days the rest counts over. */
+  days: number
+  verdicts: Record<string, number>
+  failed: number
+  waiting: number
+  notAsked: number
+  /** Verdicts a person acted on since, and how many of them the person went against. */
+  outcomes: number
+  overruled: number
+  /** Triages a second opinion answered too, and how many of the two verdicts were the same. */
+  compared: number
+  agreed: number
+}
+
+/** A lane of Lestrade, the watch (Phase 14 M3, decision 15). */
+export type JobLane = 'fast' | 'steady' | 'slow' | 'nightly'
 
 const put = (body: unknown): RequestInit => ({ method: 'PUT', body: JSON.stringify(body) })
 const enc = encodeURIComponent
@@ -422,7 +488,7 @@ export async function removeJob(id: string): Promise<void> {
     let msg = `The server answered ${res.status}.`
     try {
       const b = (await res.json()) as { error?: string }
-      if (b.error) msg = b.error
+      if (b.error) msg = serverTimes(b.error)
     } catch {
       // Not JSON.
     }
@@ -527,9 +593,15 @@ export function runLimits(r: RunLimits): { key: 'failed' | 'leftOut' | 'notReche
 }
 
 /** A run's note with each line said once, with how many, for runs kept before notes were merged (JR-02); without amounts while costs are hidden (CF-40). */
+/** A run's label as shown: its time in the zone picked (MX-83), the server says it in UTC. */
+export function runLabel(r: { label: string }): string {
+  return serverTimes(r.label)
+}
+
 export function mergedNote(note: string | undefined): string {
   if (!note) return ''
-  const parts = hideAmounts(note).split('; ')
+  // Its times in the zone picked (MX-83): the server says them in UTC.
+  const parts = serverTimes(hideAmounts(note)).split('; ')
   const count = new Map<string, number>()
   for (const p of parts) count.set(p, (count.get(p) ?? 0) + 1)
   return [...count.entries()]

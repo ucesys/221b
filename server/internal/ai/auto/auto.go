@@ -316,6 +316,10 @@ func rule(in RunInput) (effort, tier, about, start string) {
 		return Medium, Standard, "a problem report", ""
 	case in.Event == "source":
 		return Low, Light, "a knowledge source changed", ""
+	// An anomaly's triage, or the AI judge's question (after M3): one
+	// question with no tools, on the light tier.
+	case in.Event == "anomaly":
+		return Low, Light, "an anomaly to triage", ""
 	}
 	start = "on its schedule"
 	if in.Trigger == "manual" {

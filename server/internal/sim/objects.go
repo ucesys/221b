@@ -647,9 +647,15 @@ func (s *Sim) helmReleases(groups map[string]*group, now time.Time) {
 			}
 			rec.Chart.Metadata = kube.HelmChartMetadata{Name: r.chart, Version: version, AppVersion: r.app}
 			name := fmt.Sprintf("sh.helm.release.v1.%s.v%d", r.name, rev)
-			sec := &corev1.Secret{TypeMeta: typeMeta("Secret"), ObjectMeta: objectMeta(r.ns, name, at, map[string]string{
-				"name": r.name, "owner": "helm", "status": status, "version": strconv.Itoa(rev), "modifiedAt": strconv.FormatInt(at.Unix(), 10),
-			}), Type: kube.HelmSecretType, Data: map[string][]byte{"release": kube.EncodeHelmRelease(rec)}}
+			// Helm labels a record createdAt when it makes it and
+			// modifiedAt when it changes it, as when it is superseded
+			// (helm.sh/helm/v4 pkg/storage/driver/secrets.go); when it
+			// was deployed is the record's own (info.last_deployed).
+			lbl := map[string]string{"name": r.name, "owner": "helm", "status": status, "version": strconv.Itoa(rev), "createdAt": strconv.FormatInt(at.Unix(), 10)}
+			if status == "superseded" {
+				lbl["modifiedAt"] = strconv.FormatInt(deployedAt(rev+1).Unix(), 10)
+			}
+			sec := &corev1.Secret{TypeMeta: typeMeta("Secret"), ObjectMeta: objectMeta(r.ns, name, at, lbl), Type: kube.HelmSecretType, Data: map[string][]byte{"release": kube.EncodeHelmRelease(rec)}}
 			s.addLocked(sec)
 		}
 	}

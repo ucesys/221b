@@ -265,8 +265,8 @@ describe('the Inbox as one table (IN-01 to IN-04)', () => {
     expect(drawer.textContent).toContain('Vendor docs')
     expect(screen.getByTestId('knowledge-drawer').textContent).toContain('asked by Bob')
     const href = within(drawer).getByTestId('failed-page-again').getAttribute('href')!
-    expect(href).toBe('#/aiops/mycroft/sources/vendor/' + encodeURIComponent('/blog/old page.html'))
-    expect(parseHash(href).path).toEqual(['mycroft', 'sources', 'vendor', '/blog/old page.html'])
+    expect(href).toBe('#/aiops/library/sources/vendor/' + encodeURIComponent('/blog/old page.html'))
+    expect(parseHash(href).path).toEqual(['library', 'sources', 'vendor', '/blog/old page.html'])
     vi.mocked(knowledge.dismissFailedPage).mockRejectedValueOnce(new Error('someone came first'))
     fireEvent.click(within(drawer).getByTestId('failed-page-dismiss'))
     expect((await within(drawer).findByRole('alert')).textContent).toBe('someone came first')
@@ -917,7 +917,7 @@ describe('the Inbox since wave 6c (CF-35 to CF-38)', () => {
     fireEvent.click(screen.getByTestId('inbox-bulk-close'))
     const box = screen.getByTestId('inbox-bulk-save-fix') as HTMLInputElement
     expect(box.checked).toBe(true)
-    expect(screen.getByTestId('confirm').textContent).toContain('One fix for all of them in Mycroft › Fixes')
+    expect(screen.getByTestId('confirm').textContent).toContain('One fix for all of them in Library › Fixes')
     fireEvent.click(box)
     fireEvent.change(screen.getByTestId('inbox-bulk-text'), { target: { value: 'Restarted them' } })
     fireEvent.click(screen.getByTestId('confirm-ok'))
@@ -1039,8 +1039,9 @@ describe('the Inbox links to the alerts going on (CF-81)', () => {
     const link = screen.getByTestId('inbox-alerts')
     expect(link.tagName).toBe('A')
     expect(link.textContent).toBe('3 alerts now')
-    expect(link.getAttribute('href')).toMatch(/#\/alerts$/)
-    expect(link.getAttribute('title')).toBe('3 alerts going on in Production: open its Alerts tab')
+    // Observability › Alerts with the cluster open chosen (MX-34).
+    expect(link.getAttribute('href')).toMatch(/#\/observability\/alerts\?cluster=local$/)
+    expect(link.getAttribute('title')).toBe('3 alerts going on in Production: open Observability › Alerts on it')
     // On the toolbar's first row, beside the search.
     expect(within(screen.getByTestId('inbox-show').parentElement!).getByTestId('inbox-alerts')).toBe(link)
     cleanup()

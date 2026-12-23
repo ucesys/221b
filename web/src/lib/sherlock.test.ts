@@ -16,6 +16,17 @@ describe('sherlock', () => {
     expect(refTarget({ kind: 'ClusterRole', name: 'admin' }, 'local')).toBeNull()
   })
 
+  it("opens a chart's object on its Metrics tab", () => {
+    expect(parseRef('221b://Pod/web/api-0?tab=metrics')).toEqual({ kind: 'Pod', namespace: 'web', name: 'api-0', tab: 'metrics' })
+    expect(refTarget(parseRef('221b://Pod/web/api-0?tab=metrics')!, 'local')).toEqual({ peek: 'pod:web/api-0@metrics' })
+    expect(refTarget(parseRef('221b://Node/w1?tab=metrics')!, 'local')).toEqual({ peek: 'node:w1@metrics' })
+    expect(refTarget(parseRef('221b://StatefulSet/web/db?tab=metrics')!, 'local')).toEqual({ peek: 'object:StatefulSet/web/db@metrics' })
+    expect(refTarget(parseRef('221b://PersistentVolumeClaim/web/data?tab=metrics')!, 'local')).toEqual({ peek: 'claim:web/data@metrics' })
+    // A Service has no Metrics tab: it opens as it always has.
+    expect(refTarget(parseRef('221b://Service/web/api?tab=metrics')!, 'local')).toEqual({ peek: 'service:web/api' })
+    expect(parseRef('221b://Pod/web/api-0?tab=yaml')).toBeNull()
+  })
+
   it('asks about what is wrong with a pod, or an alert', () => {
     expect(podQuestion({ namespace: 'web', name: 'a', status: 'CrashLoopBackOff' }, 'web', 'a')).toBe('Why does pod web/a keep crashing?')
     expect(podQuestion({ namespace: 'web', name: 'a', status: 'Pending' }, 'web', 'a')).toBe('Why is pod web/a pending?')

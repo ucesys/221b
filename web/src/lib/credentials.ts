@@ -6,6 +6,7 @@
 import type { AuthMethod, CAMode, Draft } from '../api/clusters'
 import type { Tone } from '../api/types'
 import { parse as parseYAML } from 'yaml'
+import { fmtDay } from './format'
 
 export const NAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$/
 export const URL_RE = /^https?:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::(\d{1,5}))?(\/\S*)?$/
@@ -139,9 +140,9 @@ export function expiryOf(claims: Claims | null): { ms: number; far: boolean } {
   return ms <= MAX_DATE_MS ? { ms, far: false } : { ms: 0, far: true }
 }
 
-/** "2026-11-30" */
+/** "2026-11-30", the day in the picked zone (MX-77). */
 function ymd(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10)
+  return fmtDay(ms)
 }
 
 function listText(items: string[]): string {

@@ -102,8 +102,43 @@ func (h *held) search(what string, code int, body string) {
 			h.t.Errorf("%s (%d) shows %s: %.400s", what, code, name, body)
 		}
 	}
-	if code >= 400 && strings.Contains(body, h.port) {
+	if code >= 400 && showsPort(body, h.port) {
 		h.t.Errorf("%s (%d) shows the database's port: %.400s", what, code, body)
+	}
+}
+
+// showsPort says a body names the port: as a number of its own, not five
+// digits inside a longer one. The audit stream's times carry nanoseconds,
+// and a random port's digits turned up inside one of them (December 16,
+// 2026: "11.638079485" for the port 38079).
+func showsPort(body, port string) bool {
+	for i := 0; ; {
+		j := strings.Index(body[i:], port)
+		if j < 0 {
+			return false
+		}
+		at := i + j
+		before := at == 0 || body[at-1] < '0' || body[at-1] > '9'
+		end := at + len(port)
+		after := end == len(body) || body[end] < '0' || body[end] > '9'
+		if before && after {
+			return true
+		}
+		i = at + 1
+	}
+}
+
+func TestThePortIsFoundOnlyAsANumberOfItsOwn(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"time":"2026-12-16T19:15:11.638079485Z"}`:  false,
+		`dial tcp 127.0.0.1:38079: connect: refused`: true,
+		`port 38079`:        true,
+		`38079`:             true,
+		`138079 and 380790`: false,
+	} {
+		if got := showsPort(body, "38079"); got != want {
+			t.Errorf("%q: %v, want %v", body, got, want)
+		}
 	}
 }
 
