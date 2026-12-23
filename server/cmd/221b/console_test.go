@@ -732,6 +732,23 @@ func settled(t *testing.T, c *simCluster, cfg db.Config) {
 	t.Fatal("the console's records did not stand still in a minute")
 }
 
+// migrated waits up to 45 seconds for a scope of the settings to record a
+// one-time migration done (Settings.Migrated).
+func migrated(t *testing.T, cfg db.Config, scope, migration string) {
+	t.Helper()
+	d := dbtest.OpenConfig(t, cfg)
+	for deadline := time.Now().Add(45 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		var done bool
+		err := d.Pool().QueryRow(context.Background(), `SELECT COALESCE(value->'migrated' ? $2, false) FROM settings WHERE scope = $1`, scope, migration).Scan(&done)
+		if err == nil && done {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the settings' %s did not record the migration %q in 45 seconds (%v)", scope, migration, err)
+		}
+	}
+}
+
 // rowsOf is a table's rows, each as JSON cut at 300 characters, for a
 // failure to say which changed. The credentials' rows are left out: their
 // count says enough.
@@ -800,6 +817,12 @@ func TestAStartThatGaveUpLeavesTheRecordsAsTheyWere(t *testing.T) {
 	}
 	resp.Body.Close()
 	settled(t, c, direct)
+	// The first start does its one-time work before it stops: the web
+	// pages added in Mycroft become web sites once the wiki has been read,
+	// at the start or at the knowledge jobs' next turn 30 seconds on (KN-46),
+	// and a start stopped before that left it to the start that followed,
+	// which then changed the settings (CI, December 23, 2026).
+	migrated(t, direct, "knowledge", "web-sites")
 	if err := first.stop(); err != nil {
 		t.Fatal(err)
 	}
