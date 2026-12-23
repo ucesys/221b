@@ -172,7 +172,11 @@ test('a crash-looping pod shows its last termination reason, and its previous co
 test('pod details: containers, environment, volumes, events and logs that start within 2 seconds', async ({ page, request }) => {
   const pods = podRows(await snapshot(request, ['pods']))
   // A running pod with an environment: the console's own in kind, any with a Secret in the simulator.
-  const target = inKind ? pods.find((p) => p.name.startsWith('k8s-console-221b') && p.status === 'Running')! : pods.find((p) => p.status === 'Running' && p.name.startsWith('api-'))!
+  // The console's are its Deployment's, <release>-<template hash>-<5 characters>: the bundled
+  // database's pod, k8s-console-221b-db-0, starts with the release's name too, and came first in a
+  // CI run (December 23, 2026).
+  const consolePod = /^k8s-console-221b-[bcdfghjklmnpqrstvwxz2-9]{6,10}-[bcdfghjklmnpqrstvwxz2-9]{5}$/
+  const target = inKind ? pods.find((p) => consolePod.test(p.name) && p.status === 'Running')! : pods.find((p) => p.status === 'Running' && p.name.startsWith('api-'))!
   await open(page, `#/pods?open=${encodeURIComponent(target.key)}`)
   const panel = page.getByTestId('pod-panel')
   await expect(panel.getByRole('heading', { level: 2 })).toHaveText(target.name)
