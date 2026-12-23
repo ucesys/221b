@@ -84,6 +84,10 @@ cleanup() {
       kubectl -n "$NS" describe pods
       kubectl get events -A --sort-by=.lastTimestamp | tail -40
       kubectl -n "$NS" logs -l app.kubernetes.io/name=221b-db --tail=100 --all-containers --prefix
+      # Every audit record of the run: which command, by whom, and when.
+      echo "--- the console's audit log"
+      kubectl -n "$NS" logs -l app.kubernetes.io/name=221b --tail=-1 --all-containers | grep '"action"'
+      echo "--- the console's log"
       kubectl -n "$NS" logs -l app.kubernetes.io/name=221b --tail=200 --all-containers
     } > "$WORK/diagnostics.log" 2>&1 || true
     # CI reports the file on its own, so the log's tail shows the failure.

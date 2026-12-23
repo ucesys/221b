@@ -469,7 +469,12 @@ jobs:
         if: failure()
         with:
           name: playwright-report-${{ matrix.k8s }}
-          path: web/playwright-report
+          # The cluster's diagnostics too, whole: the annotation shows its
+          # last 3000 bytes, and the audit log in it says which command
+          # changed what (a worker left cordoned, December 22, 2026).
+          path: |
+            web/playwright-report
+            bin/e2e/diagnostics.log
           retention-days: 7
 
   # Two replicas in kind, losing a follower and then the leader: the

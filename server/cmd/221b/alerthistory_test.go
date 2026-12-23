@@ -166,10 +166,16 @@ func TestTheHistoryOfAlertsIsKeptWithoutAnAlertJobAndOverARestart(t *testing.T) 
 	if again.url == "" {
 		t.Fatalf("the console did not start again:\n%s", again.logs.String())
 	}
-	// Give the new console's recorder time for many looks.
+	// The new console's recorder looks once it leads and its cluster is
+	// listed, which a busy machine took more than 2 seconds for (CI,
+	// December 22, 2026): the row goes on once it has looked, and still
+	// after many looks more, never ended and opened again.
+	goesOn := func(r map[string]alerthistory.Alert) bool {
+		return len(r) == 2 && r[id].Ended == nil && r[id].Seen.After(open[id].Seen)
+	}
+	seen := waitFor("after the restart the alert goes on in its row "+id, goesOn)[id].Seen
 	time.Sleep(2 * time.Second)
-	after := rows()
-	if len(after) != 2 || after[id].Ended != nil || !after[id].Seen.After(open[id].Seen) {
-		t.Errorf("after the restart the alert did not go on in its row %s: %+v", id, after)
+	if after := rows(); !goesOn(after) || !after[id].Seen.After(seen) {
+		t.Errorf("after the restart's looks the alert did not go on in its row %s: %+v", id, after)
 	}
 }
