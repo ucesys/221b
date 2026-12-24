@@ -244,6 +244,27 @@ source: mined from C-41
 	}
 }
 
+// A profile test on a kind that has no profile is refused, with why: it
+// would never fire. Any other detector takes the kind.
+func TestAProfileTestIsRefusedOnAKindWithNoProfile(t *testing.T) {
+	form := func(kind, detector string) string {
+		return "id: engine.leak\ntitle: A leak\napplies_to: " + kind + "\ndetector: " + detector + "\nmetric: engine_buffers\nfires: at once\nhold: 30m\npredicts: a kill\noutcome: restarted\nwithin: 2h\nseverity: warning\n"
+	}
+	for _, kind := range []string{"Job", "CronJob", "PersistentVolumeClaim"} {
+		if _, errs := Parse(form(kind, "rising-floor")); len(errs) != 1 || errs[0].Field != "applies_to" {
+			t.Errorf("%s: %+v", kind, errs)
+		}
+		if _, errs := Parse(form(kind, "invariant-break")); len(errs) != 0 {
+			t.Errorf("%s with another detector: %+v", kind, errs)
+		}
+	}
+	for _, kind := range []string{"Pod", "ReplicaSet", "Deployment", "Node"} {
+		if _, errs := Parse(form(kind, "rising-floor")); len(errs) != 0 {
+			t.Errorf("%s: %+v", kind, errs)
+		}
+	}
+}
+
 func TestUpperLead(t *testing.T) {
 	for s, want := range map[string]time.Duration{
 		"10 to 15 minutes, sometimes less": 15 * time.Minute,
@@ -251,6 +272,9 @@ func TestUpperLead(t *testing.T) {
 		"about 90 s":                       90 * time.Second,
 		"a day or 2 days":                  48 * time.Hour,
 		"soon":                             0,
+		"30 seconds to 5 minutes":          5 * time.Minute,
+		"90 minutes to 2 hours":            2 * time.Hour,
+		"5 minutes in 95% of cases":        5 * time.Minute,
 		"15":                               0,
 	} {
 		if got := upperLead(s); got != want {

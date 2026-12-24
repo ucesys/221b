@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/prometheus/model/labels"
+
 	"github.com/ucesys/221b/server/internal/firetest"
 	"github.com/ucesys/221b/server/internal/profiles"
 	"github.com/ucesys/221b/server/internal/signatures"
@@ -129,15 +131,47 @@ func constantMetrics(list []stats.Profile) []constantMetric {
 	return out
 }
 
-// covers says whether a signature in pilot or live watches a metric: its
-// break is the signature's, not an anomaly.
-func covers(watched []signatures.Watched, metric string) bool {
+// coverage is what a signature in pilot or live watches a metric on.
+type coverage struct {
+	version signatures.Version
+	// spaces are the metric's own matchers of the namespace.
+	spaces []*labels.Matcher
+}
+
+// coverages are the signatures' by their metric's name.
+func coverages(watched []signatures.Watched) map[string][]coverage {
+	out := map[string][]coverage{}
 	for _, wt := range watched {
-		if _, name, err := metricSelector(wt.Version.Metric, ""); err == nil && name == metric {
-			return true
+		ms, err := promParser.ParseMetricSelector(wt.Version.Metric)
+		if err != nil {
+			continue
+		}
+		name, cv := "", coverage{version: wt.Version}
+		for _, m := range ms {
+			switch {
+			case m.Name == labels.MetricName && m.Type == labels.MatchEqual:
+				name = m.Value
+			case m.Name == "namespace":
+				cv.spaces = append(cv.spaces, m)
+			}
+		}
+		if name != "" {
+			out[name] = append(out[name], cv)
 		}
 	}
-	return false
+	return out
+}
+
+// covers says whether one of a metric's signatures watches it on an
+// object: its break is the signature's, not an anomaly. One that applies
+// to a namespace, a kind or a label covers the metric there alone.
+func (w *Watch) covers(cluster string, by []coverage, obj firetest.Object) bool {
+	return slices.ContainsFunc(by, func(cv coverage) bool {
+		v := cv.version
+		return (v.AppliesNamespace == "" || v.AppliesNamespace == obj.Namespace) &&
+			!slices.ContainsFunc(cv.spaces, func(m *labels.Matcher) bool { return !m.Matches(obj.Namespace) }) &&
+			takesKind(v.AppliesKind, obj) && w.applies(cluster, v.AppliesSelector, obj)
+	})
 }
 
 // constantBreaks looks for the breaks of the cluster's watched constant
@@ -151,8 +185,16 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 		w.laneQuiet.Failed(w.o.Logger, "the profiles cannot be read: no constant series is watched until they are", err)
 		return
 	}
-	cms := slices.DeleteFunc(constantMetrics(list), func(m constantMetric) bool { return covers(watched, m.name) })
+	by := coverages(watched)
+	cms := constantMetrics(slices.DeleteFunc(slices.Clone(list), func(p stats.Profile) bool {
+		return p.WatchedFor == stats.WatchedNamespace && p.Kind == stats.ProfileConstant && w.covers(c.ID, by[p.Metric], p.Object)
+	}))
 	if len(cms) == 0 {
+		// Nothing is watched any more, and the breaks open still end.
+		w.count(func(s *dayCounts) { s.constantsOn(c.ID, 0) })
+		if o, ok := w.prepare(ctx, &laneLook{w: w, c: c, scrape: firetest.DefaultScrape, now: now, lane: LaneFast}); ok {
+			w.restingBreaks(ctx, o, nil, breakHold)
+		}
 		return
 	}
 	q, scrape, err := w.querier(ctx, c.ID)
@@ -260,14 +302,20 @@ func (w *Watch) constantBreaks(ctx context.Context, c Cluster, watched []signatu
 			w.settle(ctx, o, a, &x)
 		}
 	}
-	// A break waiting for its verdict is confirmed when it comes credible;
-	// one with no new break for breakHold ends.
+	w.restingBreaks(ctx, o, seen, max(breakHold, 2*turns))
+}
+
+// restingBreaks are the cluster's open breaks with no new one in this
+// look: one waiting for its verdict is confirmed when it comes credible,
+// and one with no new break for hold ends.
+func (w *Watch) restingBreaks(ctx context.Context, o *observeLook, seen map[string]bool, hold time.Duration) {
+	now := o.l.now
 	for i := range o.open {
 		a := &o.open[i]
 		if a.Kind != AlertKindAnomaly || a.Check != profiles.CheckConstantBreak || seen[a.ID] {
 			continue
 		}
-		if now.Sub(a.Seen) >= max(breakHold, 2*turns) {
+		if now.Sub(a.Seen) >= hold {
 			if _, err := w.o.Anomalies.EndAnomaly(ctx, a.ID, now, AnomalyReturned); err != nil {
 				w.o.Logger.Warn("a constant break cannot be ended", "anomaly", a.ID, "err", err)
 			}

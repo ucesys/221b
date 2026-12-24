@@ -2,6 +2,7 @@ package lestrade
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -22,7 +23,8 @@ import (
 // every step over the window, as the steady lane would have run it; a
 // seasonal departure with its three earlier seasons. The
 // store is asked once for the window (in chunks within the client's
-// points), with the floors once, and the test slides over the points. The
+// points, and a cut answer again in halves, so that no pod is left out),
+// with the floors once, and the test slides over the points. The
 // hook is told no cluster, so an object's profile is worked out from the
 // history replayed (classify; none without it), not read from the
 // profiles kept.
@@ -34,6 +36,9 @@ func ReplayProfileTests(tests map[string]stats.TestFunc, classify stats.Classify
 		}
 		if step <= 0 {
 			step = SteadyEvery
+		}
+		if neverProfiled(spec.AppliesKind) {
+			return nil, errors.New(notOnKind(spec.Detector, spec.AppliesKind))
 		}
 		sel, name, err := metricSelector(spec.Metric, spec.AppliesNamespace)
 		if err != nil {
@@ -53,7 +58,7 @@ func ReplayProfileTests(tests map[string]stats.TestFunc, classify stats.Classify
 		if spec.Detector == firetest.DetectorSeasonalDeparture {
 			back = time.Duration(earlierSeasons) * stats.Seasons[len(stats.Seasons)-1]
 		}
-		series, err := rangeChunked(ctx, q, query, from.Add(-window-back), to, step)
+		series, err := firetest.RangeWhole(ctx, q, query, from.Add(-window-back).Truncate(step), to, step)
 		if err != nil {
 			return nil, err
 		}
@@ -63,7 +68,7 @@ func ReplayProfileTests(tests map[string]stats.TestFunc, classify stats.Classify
 			if err != nil {
 				return nil, err
 			}
-			if floors, err = rangeChunked(ctx, q, fq, from.Add(-window), to, noCycle); err != nil {
+			if floors, err = firetest.RangeWhole(ctx, q, fq, from.Add(-window).Truncate(noCycle), to, noCycle); err != nil {
 				return nil, err
 			}
 		}
@@ -79,7 +84,7 @@ func ReplayProfileTests(tests map[string]stats.TestFunc, classify stats.Classify
 		var hits []firetest.Hit
 		for _, k := range order {
 			g := groups[k]
-			if spec.AppliesKind != "" && !strings.EqualFold(spec.AppliesKind, g.obj.Kind) {
+			if !takesKind(spec.AppliesKind, g.obj) {
 				continue
 			}
 			pooled := profiles.Pool(g.series)
@@ -140,37 +145,4 @@ func peersBetween(ss []metrics.Series, from, to time.Time) []metrics.Series {
 		}
 	}
 	return out
-}
-
-// rangeChunked asks a query over a long window in chunks of at most
-// firetest.MaxPoints points a series, and joins each series' points.
-func rangeChunked(ctx context.Context, q firetest.Querier, query string, from, to time.Time, step time.Duration) ([]metrics.Series, error) {
-	span := step * time.Duration(firetest.MaxPoints-1)
-	byKey := map[string]*metrics.Series{}
-	var order []string
-	for start := from.Truncate(step); start.Before(to); start = start.Add(span + step) {
-		end := start.Add(span)
-		if end.After(to) {
-			end = to
-		}
-		res, err := q.QueryRange(ctx, query, metrics.Range{Start: start, End: end, Step: step})
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range res.Series {
-			k := fmt.Sprint(s.Labels)
-			x, ok := byKey[k]
-			if !ok {
-				x = &metrics.Series{Labels: s.Labels}
-				byKey[k] = x
-				order = append(order, k)
-			}
-			x.Points = append(x.Points, s.Points...)
-		}
-	}
-	out := make([]metrics.Series, 0, len(order))
-	for _, k := range order {
-		out = append(out, *byKey[k])
-	}
-	return out, nil
 }

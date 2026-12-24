@@ -152,6 +152,7 @@ func (b *building) moments(ctx context.Context) {
 				b.cutf("%s, the hours before: %v", ch.Title, err)
 				continue
 			}
+			b.partly(ch.Title, win.Cut, base.Cut)
 			if len(win.Series) == 0 || len(base.Series) == 0 {
 				continue
 			}

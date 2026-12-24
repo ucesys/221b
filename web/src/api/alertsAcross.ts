@@ -144,7 +144,8 @@ export function byCluster(asked: string[], a: AlertsAnswer): ClusterAlerts[] {
       error,
       unasked,
       began: failed ? had?.began : began.get(id),
-      own: failed ? had?.own : (own.get(id) ?? []),
+      // Nor does one whose Prometheus did not answer this time.
+      own: failed || c.own?.state === 'failed' ? had?.own : (own.get(id) ?? []),
       ownState: failed ? had?.ownState : c.own,
     }
   })
@@ -155,27 +156,48 @@ function every(): string[] {
 }
 
 let reading = 0
+/** The request each cluster's alerts shown are from: an older one's late answer does not replace them. */
+const shownBy = new Map<string, number>()
+/** The requests not answered yet, with when each was sent. */
+const waiting = new Map<number, number>()
+/** How long a request may go unanswered before the next is sent beside it. */
+const PATIENCE_MS = 60_000
 
 function readAll() {
   const asked = every()
   if (asked.length === 0) return
   const mine = ++reading
+  waiting.set(mine, Date.now())
+  // The clusters no later request has answered for.
+  const mineToShow = () => {
+    if (!waiting.delete(mine)) return []
+    const ids = asked.filter((id) => mine > (shownBy.get(id) ?? 0))
+    for (const id of ids) shownBy.set(id, mine)
+    return ids
+  }
   readAlerts(asked).then(
     (a) => {
-      if (mine !== reading) return
-      for (const c of byCluster(asked, a)) read.set(c.cluster, c)
+      const ids = mineToShow()
+      if (ids.length === 0) return
+      for (const c of byCluster(ids, a)) read.set(c.cluster, c)
       changed()
     },
     (e: unknown) => {
-      if (mine !== reading) return
+      const ids = mineToShow()
+      if (ids.length === 0) return
       const error = e instanceof Error ? e.message : String(e)
-      for (const id of asked) {
-        const had = read.get(id)
-        read.set(id, { cluster: id, rows: had?.rows ?? [], loaded: had?.loaded ?? false, error, began: had?.began })
-      }
+      // All that was read before stays, the cluster's own alerts too.
+      for (const id of ids) read.set(id, { rows: [], loaded: false, ...read.get(id), cluster: id, error, unasked: undefined })
       changed()
     },
   )
+}
+
+/** Reads the alerts again, unless the answer to a request sent lately is still awaited: a cluster slower than EVERY_MS is asked as fast as it answers. */
+function readAgain() {
+  const last = Math.max(0, ...waiting.values())
+  if (Date.now() - last < PATIENCE_MS) return
+  readAll()
 }
 
 /** For tests: forgets what was read and stops reading. */
@@ -186,7 +208,8 @@ export function resetAlertsAcrossForTests(): void {
   if (timer) clearInterval(timer)
   timer = null
   version = 0
-  reading = 0
+  shownBy.clear()
+  waiting.clear()
 }
 
 /**
@@ -199,7 +222,7 @@ function want(clusters: string[]): () => void {
   const before = new Set(every())
   wanted.set(id, clusters)
   if (clusters.some((c) => !before.has(c))) readAll()
-  if (!timer) timer = setInterval(readAll, EVERY_MS)
+  if (!timer) timer = setInterval(readAgain, EVERY_MS)
   return () => {
     wanted.delete(id)
     if (wanted.size === 0 && timer) {

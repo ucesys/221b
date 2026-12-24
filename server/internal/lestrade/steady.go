@@ -159,6 +159,8 @@ type laneLook struct {
 	reach                 time.Time
 	reachRead, reachKnown bool
 	seasonal              int
+	// taken counts the objects of the kind a signature applies to.
+	taken int
 	// stale are the object and check pairs (staleKey) whose series had no
 	// point in the last StaleAfter, which the look judged nothing on;
 	// fresh says some series of the look had one, so the store is current
@@ -176,6 +178,53 @@ type laneLook struct {
 	// query and window, each object's pooled: the vCPU of memory, threads,
 	// sockets and open files is read once a look.
 	pooledRead map[string]map[string][]metrics.Point
+	// What the look could not judge, for the ending of what it did not
+	// find: judged are the object, check and metric (judgeKey) it judged;
+	// held those a planned change is under way on, or has just been, with
+	// too little data since it, and those whose floors a cut left out;
+	// unread the checks and metrics (readKey)
+	// whose series were not all read. short says that an answer was cut
+	// since it was last cleared.
+	judged, held, unread map[string]bool
+	short                bool
+}
+
+// readKey names a check's series for laneLook.unread; judgeKey an object's
+// for laneLook.judged and held. A signature's metrics share their checks
+// (metric.level-shift), so the metric is part of both.
+func readKey(check, metric string) string { return check + "|" + metric }
+
+func judgeKey(o firetest.Object, check, metric string) string {
+	return objKey(o) + "|" + readKey(check, metric)
+}
+
+func mark(m *map[string]bool, k string) {
+	if *m == nil {
+		*m = map[string]bool{}
+	}
+	(*m)[k] = true
+}
+
+// regrow is how long after a change an object's series are too short to
+// say that an anomaly of it is over: a pod's first minutes, and the least
+// points a level or a trend is read from.
+const regrow = stats.LevelWarmUp + stats.TrendMinPoints*laneStep
+
+// unjudgedFor is how long an anomaly no look can judge stays open, from
+// when it was last found: a workload scaled again and again, or beyond
+// every answer's cut, then ends as no data.
+const unjudgedFor = maxWindow
+
+// unjudged says whether the look could not judge what an open anomaly is
+// about: a change on its object is under way or just over, or its object
+// was missing from an answer that was cut or failed. Such a look says
+// nothing of whether the anomaly is over.
+func (l *laneLook) unjudged(a Anomaly) bool {
+	k := judgeKey(a.Object, a.Check, a.Finding.Metric)
+	if l.judged[k] || l.stale[staleKey(a.Object, a.Check)] {
+		return false
+	}
+	return l.held[k] || l.unread[readKey(a.Check, a.Finding.Metric)]
 }
 
 // staleKey names an object's check for laneLook.stale.
@@ -293,6 +342,7 @@ func (l *laneLook) rangeOf(ctx context.Context, query string, window, step time.
 		return nil, err
 	}
 	if len(cut) > 0 {
+		l.short = true
 		l.w.o.Logger.Warn("a lane's answer was cut: the objects beyond it are not evaluated", "cluster", l.c.ID, "cut", strings.Join(cut, "; "))
 	}
 	return series, nil
@@ -310,6 +360,7 @@ func (l *laneLook) rangeWhole(ctx context.Context, s *subject, query string, win
 	end := l.now.Truncate(step)
 	list, short, err := profiles.WholeRange(ctx, l.q, query, s.by, metrics.Range{Start: end.Add(-window), End: end, Step: step})
 	if short != "" {
+		l.short = true
 		l.w.o.Logger.Warn("a lane's answer was cut: the objects beyond it are not evaluated", "cluster", l.c.ID, "item", s.item.Key, "cut", short)
 	}
 	return list, err
@@ -474,6 +525,7 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 	w := l.w
 	tests := laneTests(l.lane, s.tests)
 	window := l.window(s)
+	l.short = false
 	var series []metrics.Series
 	if whole {
 		var cuts []string
@@ -494,6 +546,13 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 	if err != nil {
 		return nil, false, err
 	}
+	// The objects beyond a cut are not judged in this look.
+	if l.short {
+		for _, t := range tests {
+			mark(&l.unread, readKey(s.check(t), s.metric))
+		}
+	}
+	l.short = false
 	leak := slices.Contains(tests, stats.FindingLeak)
 	needFloors := leak || slices.Contains(tests, stats.FindingRisingFloor) || slices.Contains(tests, stats.FindingTrendToLimit) || slices.Contains(tests, stats.FindingNotComingBack)
 	floors := map[string]*objectSeries{}
@@ -508,6 +567,7 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			return nil, false, err
 		}
 	}
+	floorsCut := l.short
 	// The pods' other metric and restarts, for the leak test (MX-63),
 	// asked once for the subject, as its own series are. Without them the
 	// test still runs: it then says the vCPU was not read, and knows of no
@@ -533,9 +593,10 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 	}
 	for _, k := range order {
 		g := groups[k]
-		if s.appliesKind != "" && !strings.EqualFold(s.appliesKind, g.obj.Kind) {
+		if !takesKind(s.appliesKind, g.obj) {
 			continue
 		}
+		l.taken++
 		var prof *stats.Profile
 		if p, ok := s.profiles[k]; ok {
 			prof = &p
@@ -559,6 +620,9 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 		// A change under way holds the tests' judgement (decision 21).
 		if w.o.Planned != nil {
 			if _, ok := w.o.Planned.UnderWay(ctx, g.obj, l.now); ok {
+				for _, test := range mine {
+					mark(&l.held, judgeKey(g.obj, s.check(test), s.metric))
+				}
 				continue
 			}
 		}
@@ -575,6 +639,9 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 		}
 		var changes []stats.Span
 		words := ""
+		// Whether what this look does not find is over (unjudged): not
+		// with the object's floors beyond a cut, nor just after a change.
+		whole := !floorsCut || floors[k] != nil
 		if c, ok := l.lastChange(ctx, g.obj); ok {
 			since := c.Span.To.Add(planned.Settle)
 			points, fl = after(points, since), after(fl, since)
@@ -589,6 +656,14 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 			c.Span.To = since
 			changes = append(changes, c.Span)
 			words = changeWords(c.Span)
+			whole = whole && !l.now.Before(since.Add(regrow))
+		}
+		judges := &l.judged
+		if !whole {
+			judges = &l.held
+		}
+		for _, test := range mine {
+			mark(judges, judgeKey(g.obj, s.check(test), s.metric))
 		}
 		var limit *stats.Limit
 		switch {
@@ -599,7 +674,9 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 		case s.limitBelow:
 			limit = &stats.Limit{Value: 0, Text: s.limitText, Below: true}
 		}
-		if limit == nil && prof != nil && prof.Limit != nil {
+		// The profile's limit is for a subject that asks for none: where one
+		// was asked and has no answer, the object has no limit now.
+		if limit == nil && s.limitQuery == "" && prof != nil && prof.Limit != nil {
 			l := *prof.Limit
 			limit = &l
 		}
@@ -675,6 +752,32 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 		w.o.Logger.Debug("what the workloads' other metric did cannot be read", "cluster", l.c.ID, "item", s.title, "err", err)
 	}
 	return out, false, nil
+}
+
+// takesKind says whether a signature's applies_to kind ("" for any) takes
+// an object as the profile tests see it: a pod is judged with its
+// workload, its series pooled, so a signature on pods takes every
+// workload, and one on ReplicaSets their Deployments.
+func takesKind(kind string, obj firetest.Object) bool {
+	switch {
+	case kind == "" || strings.EqualFold(kind, obj.Kind):
+		return true
+	case strings.EqualFold(kind, "Pod"):
+		return workloadResources[obj.Kind] != ""
+	case strings.EqualFold(kind, "ReplicaSet"):
+		return obj.Kind == "Deployment"
+	}
+	return false
+}
+
+// neverProfiled says a kind has no profile a test could judge it by
+// (signatures.ProfileTestKind): a signature saved before the form refused
+// it says so.
+func neverProfiled(kind string) bool { return !signatures.ProfileTestKind(kind) }
+
+// notOnKind is why such a signature is not evaluated.
+func notOnKind(test, kind string) string {
+	return fmt.Sprintf("the profile test %s cannot judge a %s, which has no profile", test, kind)
 }
 
 // after are the points at or after a moment.
@@ -947,6 +1050,10 @@ func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Quer
 		return firetest.Verdict{State: firetest.VerdictNoData, NoData: firetest.NoSeries,
 			Reason: "not evaluated on this cluster: the profile test " + v.Detector + " is not wired"}, nil
 	}
+	if neverProfiled(v.AppliesKind) {
+		return firetest.Verdict{State: firetest.VerdictNoData, NoData: firetest.NoObject,
+			Reason: "not evaluated on this cluster: " + notOnKind(v.Detector, v.AppliesKind)}, nil
+	}
 	sel, name, err := metricSelector(v.Metric, v.AppliesNamespace)
 	if err != nil {
 		return firetest.Verdict{}, fmt.Errorf("the metric %q: %w", v.Metric, err)
@@ -982,6 +1089,12 @@ func (w *Watch) profileSignature(ctx context.Context, c Cluster, q firetest.Quer
 				return firetest.Verdict{State: firetest.VerdictNoData, NoData: firetest.NoSeries,
 					Reason: fmt.Sprintf("not evaluated on this cluster: no such series (%s matches none)", name)}, nil
 			}
+		}
+		// Series, and none of the kind it applies to: said, not taken for
+		// a test that found nothing.
+		if v.AppliesKind != "" && l.taken == 0 {
+			return firetest.Verdict{State: firetest.VerdictNoData, NoData: firetest.NoObject,
+				Reason: fmt.Sprintf("not evaluated on this cluster: nothing it applies to (no %s has %s)", v.AppliesKind, name)}, nil
 		}
 		return firetest.Verdict{State: firetest.VerdictFine}, nil
 	}
@@ -1026,6 +1139,9 @@ func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.
 		founds, err := l.evaluate(ctx, s)
 		if err != nil {
 			w.failed(s.title+" on "+c.ID, err.Error())
+			for _, t := range laneTests(lane, s.tests) {
+				mark(&l.unread, readKey(s.check(t), s.metric))
+			}
 			continue
 		}
 		for _, t := range laneTests(lane, s.tests) {

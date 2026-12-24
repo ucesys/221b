@@ -316,6 +316,57 @@ func TestTheWatcherDiagnosesWhatFiresAfterItsFirstLook(t *testing.T) {
 	}
 }
 
+// TestTheWatcherForgetsAnAlertOnlyOnceItIsKnownToHaveStopped: an empty
+// answer after a restart of Prometheus, or one that was cut, makes nothing
+// that fired before new; an alert gone for ForgetAfter is.
+func TestTheWatcherForgetsAnAlertOnlyOnceItIsKnownToHaveStopped(t *testing.T) {
+	at := zero
+	firing, cut := []string{"A", "B"}, false
+	n := 0
+	w := NewWatcher(Options{
+		Clusters: func() []Cluster { return []Cluster{{ID: "prod"}} },
+		Source: func(context.Context, string) (Source, error) {
+			return Source{Querier: answering(func() metrics.Result {
+				var r metrics.Result
+				for _, a := range firing {
+					r.Series = append(r.Series, metrics.Series{Labels: map[string]string{"alertname": a, "alertstate": "firing", "severity": "warning"}, Points: []metrics.Point{{T: at, V: 1}}})
+				}
+				if cut {
+					r.Cut = []string{"only the first 1000 series are kept"}
+				}
+				return r
+			})}, nil
+		},
+		Diagnose: func(jobs.Event) int { n++; return 1 },
+		Now:      func() time.Time { return at },
+	})
+	look := func(what string, after time.Duration, isCut bool, want int, names ...string) {
+		t.Helper()
+		at, firing, cut = at.Add(after), names, isCut
+		if got := w.Look(context.Background()); got != want {
+			t.Fatalf("%s: %d diagnosed, want %d", what, got, want)
+		}
+	}
+	look("the first look", 0, false, 0, "A", "B")
+	look("Prometheus restarted", 30*time.Second, false, 0)
+	look("and holds them back", 10*time.Minute, false, 0)
+	look("the same fire again", time.Minute, false, 0, "A", "B")
+	look("a cut answer", time.Minute, true, 0, "A")
+	look("a cut answer much later", 2*ForgetAfter, true, 0, "A")
+	look("whole again", time.Minute, false, 0, "A", "B")
+	look("B stops", time.Minute, false, 0, "A")
+	look("for long enough", ForgetAfter, false, 0, "A")
+	look("and fires again", time.Minute, false, 1, "A", "B")
+}
+
+// answering answers every question the same way.
+type answering func() metrics.Result
+
+func (a answering) Query(context.Context, string, time.Time) (metrics.Result, error) { return a(), nil }
+func (a answering) QueryRange(context.Context, string, metrics.Range) (metrics.Result, error) {
+	return a(), nil
+}
+
 // TestTheEventOfAnError: a critical alert is diagnosed as an error, so a
 // job that takes only errors takes it.
 func TestTheEventOfAnError(t *testing.T) {

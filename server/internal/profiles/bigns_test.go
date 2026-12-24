@@ -470,7 +470,8 @@ func TestManyClaimsAndNodesAreProfiled(t *testing.T) {
 }
 
 // A namespace one answer holds costs what it did before it could be read
-// in pieces: these are the numbers of that build.
+// in pieces: these are the numbers of that build, and one question more for
+// each metric with constant series, since when each object has it.
 func TestASmallNamespaceAsksNoMoreThanBefore(t *testing.T) {
 	c := &clock{t: t0}
 	for _, test := range []struct {
@@ -478,10 +479,12 @@ func TestASmallNamespaceAsksNoMoreThanBefore(t *testing.T) {
 		pods []madePod
 		// before is how many queries the same pass asked before MX-48.
 		before int
+		// constants is how many metrics have constant series.
+		constants int
 	}{
-		{"3 pods", made("shop", "StatefulSet", "db", 3, 1, t0), 17},
-		{"50 pods, flat restarts", made("quiet", "Deployment", "web", 50, 1, t0), 19},
-		{"55 pods, half of them replaced", slices.Concat(made("shop", "Deployment", "web", 27, 2, t0), made("shop", "StatefulSet", "db", 1, 1, t0)), 19},
+		{"3 pods", made("shop", "StatefulSet", "db", 3, 1, t0), 17, 2},
+		{"50 pods, flat restarts", made("quiet", "Deployment", "web", 50, 1, t0), 19, 2},
+		{"55 pods, half of them replaced", slices.Concat(made("shop", "Deployment", "web", 27, 2, t0), made("shop", "StatefulSet", "db", 1, 1, t0)), 19, 2},
 	} {
 		capped, _ := madeStore(madeSeries(test.pods, t0, Step))
 		pass, _ := passOver(t, c, capped, PassOptions{Catalogue: itemsOf("workload.memory-floor", "workload.restarts"),
@@ -489,7 +492,7 @@ func TestASmallNamespaceAsksNoMoreThanBefore(t *testing.T) {
 			Signatures: func(context.Context) ([]SignatureMetric, error) {
 				return []SignatureMetric{{Metric: "queue_limit"}}, nil
 			}}, nil)
-		if pass.State != PassDone || capped.queries > test.before || pass.Queries != capped.queries {
+		if pass.State != PassDone || capped.queries > test.before+test.constants || pass.Queries != capped.queries {
 			t.Errorf("%s: %d queries, %d before: %+v", test.name, capped.queries, test.before, pass)
 		}
 		t.Logf("%s: %d queries, %d before", test.name, capped.queries, test.before)

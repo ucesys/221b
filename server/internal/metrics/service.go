@@ -155,7 +155,7 @@ func (s *Service) ClientFor(ctx context.Context, src Source, cfg *rest.Config) (
 		if cfg == nil {
 			return nil, errNotRunning
 		}
-		t, err = NewProxyTransport(cfg, src)
+		t, err = NewProxyTransport(cfg, src, s.o.Limits.MaxBody)
 	case KindDirect:
 		var use *credentials.Use
 		if src.Credential != "" {

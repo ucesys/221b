@@ -205,6 +205,13 @@ describe("Prometheus' alerts", () => {
     expect(screen.getByTestId('alert-own-unread').textContent).toBe('lakehouse-prod: its Prometheus alerts are not shown: Prometheus’ alerts cannot be read from the cluster’s store: unreachable')
   })
 
+  it('say that those shown are of the read before where the last could not be made', () => {
+    alerts[0]!.own = [own({})]
+    alerts[0]!.ownState = { state: 'failed', message: 'unreachable' }
+    render(<Page />)
+    expect(screen.getByTestId('alert-own-unread').textContent).toBe('lakehouse-prod: its Prometheus alerts are as last read: unreachable')
+  })
+
   it('come from the answer of the moment As of, and a moment before the reach says so', async () => {
     const then: AlertsAnswer = {
       asOf: '2026-12-04T16:28:00Z',

@@ -224,9 +224,14 @@ func (w *Watch) anomalies(ctx context.Context, l *laneLook, founds []found, eval
 		if l.leakHolds(a) {
 			continue
 		}
+		// One the look could not judge is not over for it.
+		unjudged := l.unjudged(a)
+		if unjudged && l.now.Sub(a.Seen) < unjudgedFor {
+			continue
+		}
 		if l.now.Sub(a.Seen) >= 2*w.o.Steady-w.o.Steady/2 {
 			reason := AnomalyReturned
-			if l.stopped(a) {
+			if unjudged || l.stopped(a) {
 				reason = AnomalyNoData
 			}
 			if _, err := w.o.Anomalies.EndAnomaly(ctx, a.ID, l.now, reason); err != nil {
@@ -598,9 +603,13 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 		if a.Kind != AlertKindTrend || seen[a.ID] || !evaluated[a.Check] {
 			continue
 		}
+		unjudged := l.unjudged(a)
+		if unjudged && l.now.Sub(a.Seen) < unjudgedFor {
+			continue
+		}
 		if l.now.Sub(a.Seen) >= 2*w.o.Slow-w.o.Slow/2 {
 			reason := AnomalyReturned
-			if l.stopped(a) {
+			if unjudged || l.stopped(a) {
 				reason = AnomalyNoData
 			}
 			if _, err := w.o.Anomalies.EndAnomaly(ctx, a.ID, l.now, reason); err != nil {

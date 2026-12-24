@@ -158,7 +158,7 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
           {pod ? 'Open pod' : 'Open node'}
         </a>
       )}
-      <a className="rk-btn" href={observabilityHref('signatures', [w.signatureId])} data-testid="early-warning-signature">
+      <a className="rk-btn" href={observabilityHref('signatures', [], { open: w.signatureId })} data-testid="early-warning-signature">
         Open signature
       </a>
       <button className="rk-btn" style={{ marginLeft: 'auto' }} onClick={onClose}>
@@ -177,7 +177,7 @@ export function EarlyWarning({ id, now, clusterName, onClose, onToast }: Props) 
         </>
       )}
       Early warning ·{' '}
-      <a className="rk-link rk-mono" href={observabilityHref('signatures', [w.signatureId])}>
+      <a className="rk-link rk-mono" href={observabilityHref('signatures', [], { open: w.signatureId })}>
         {w.check}
       </a>{' '}
       · {clusterName(w.cluster)}

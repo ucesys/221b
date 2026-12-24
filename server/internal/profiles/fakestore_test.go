@@ -132,6 +132,24 @@ func (f *fakeStore) eval(e parser.Expr, end time.Time) []fakeSeries {
 		}
 		return out
 	case *parser.Call:
+		// Since when each series is there: min_over_time(timestamp(x)[14d:1h]).
+		if sq, ok := e.Args[0].(*parser.SubqueryExpr); ok && e.Func.Name == "min_over_time" {
+			ts, ok := sq.Expr.(*parser.Call)
+			if !ok || ts.Func.Name != "timestamp" {
+				break
+			}
+			var out []fakeSeries
+			for _, s := range unnamed(f.eval(ts.Args[0], end)) {
+				for t := end.Add(-sq.Range).Truncate(sq.Step).Add(sq.Step); !t.After(end); t = t.Add(sq.Step) {
+					if _, ok := s.at(t); ok {
+						v := float64(t.Unix())
+						out = append(out, fakeSeries{labels: s.labels, key: s.key, at: func(time.Time) (float64, bool) { return v, true }})
+						break
+					}
+				}
+			}
+			return out
+		}
 		m, ok := e.Args[0].(*parser.MatrixSelector)
 		if !ok {
 			break
@@ -164,11 +182,23 @@ func (f *fakeStore) eval(e parser.Expr, end time.Time) []fakeSeries {
 			return right
 		}
 		if e.Op == parser.LUNLESS {
+			key := func(s fakeSeries) string {
+				if !e.VectorMatching.On {
+					return unnamed([]fakeSeries{s})[0].key
+				}
+				ls := map[string]string{}
+				for _, l := range e.VectorMatching.MatchingLabels {
+					ls[l] = s.labels[l]
+				}
+				return seriesKey(ls)
+			}
 			gone := map[string]bool{}
 			for _, s := range f.eval(e.RHS, end) {
-				gone[s.key] = true
+				if _, ok := s.at(end); ok {
+					gone[key(s)] = true
+				}
 			}
-			return slices.DeleteFunc(slices.Clone(left), func(s fakeSeries) bool { return gone[unnamed([]fakeSeries{s})[0].key] })
+			return slices.DeleteFunc(slices.Clone(left), func(s fakeSeries) bool { return gone[key(s)] })
 		}
 	case *parser.AggregateExpr:
 		return aggregated(e, f.eval(e.Expr, end))

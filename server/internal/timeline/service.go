@@ -159,6 +159,18 @@ func (b *building) cutf(format string, args ...any) {
 	b.cut = append(b.cut, fmt.Sprintf(format, args...))
 }
 
+// partly says that a source's answer was cut, so that a line missing from
+// the timeline is not taken for nothing having happened.
+func (b *building) partly(what string, cuts ...[]string) {
+	var why []string
+	for _, c := range cuts {
+		why = append(why, c...)
+	}
+	if len(why) > 0 {
+		b.cutf("part of %s (%s): narrow the window, or pick an object", what, strings.Join(slices.Compact(why), "; "))
+	}
+}
+
 // Build is the timeline req asks for, as v may see it: each source read in
 // turn, the console's records filtered by v.May, the store's through v's
 // Querier, the lines in order (decision 28) and the chart of the earliest
@@ -743,10 +755,12 @@ func (b *building) restarts(ctx context.Context) {
 		b.cutf("the restarts in kube-state-metrics: %v", err)
 		return
 	}
+	b.partly("the restarts in kube-state-metrics", res.Cut)
 	reasons, err := b.v.Querier.QueryRange(ctx, reasonQ, r)
 	if err != nil {
 		b.cutf("why containers stopped, in kube-state-metrics: %v", err)
 	}
+	b.partly("why containers stopped, in kube-state-metrics", reasons.Cut)
 	for _, s := range res.Series {
 		ns, pod, ctr := s.Labels["namespace"], s.Labels["pod"], s.Labels["container"]
 		for i := 1; i < len(s.Points); i++ {
@@ -817,6 +831,7 @@ func (b *building) nodeConditions(ctx context.Context) {
 			b.cutf("the nodes the pods ran on: %v", err)
 			return
 		}
+		b.partly("the nodes the pods ran on", res.Cut)
 		for _, s := range res.Series {
 			if n := s.Labels["node"]; n != "" {
 				nodes = append(nodes, n)
@@ -841,6 +856,7 @@ func (b *building) nodeConditions(ctx context.Context) {
 		b.cutf("the nodes' conditions in kube-state-metrics: %v", err)
 		return
 	}
+	b.partly("the nodes' conditions in kube-state-metrics", res.Cut)
 	for _, s := range res.Series {
 		node, cond := s.Labels["node"], s.Labels["condition"]
 		what := "not ready"
@@ -907,11 +923,12 @@ func (b *building) clusterAlerts(ctx context.Context) {
 	if b.res != nil {
 		resolve = func(l map[string]string) metrics.Object { return b.res.Resolve(l, nil) }
 	}
-	list, _, err := clusteralerts.Firings(ctx, b.v.Querier, b.req.Cluster, b.req.From, b.req.To, b.step(), b.st, resolve)
+	list, cut, err := clusteralerts.Firings(ctx, b.v.Querier, b.req.Cluster, b.req.From, b.req.To, b.step(), b.st, resolve)
 	if err != nil {
 		b.cutf("Prometheus' alerts: %v", err)
 		return
 	}
+	b.partly("Prometheus' alerts", cut)
 	for _, f := range list {
 		o := b.withWorkload(f.Object)
 		if !f.Began || !b.relates(o) {

@@ -52,6 +52,15 @@ const (
 	ownContainers = `container!="",container!="POD"`
 )
 
+// podLimit is a pod's limit, the sum of its containers', where every
+// container that uses the metric has one. A pod with one container that
+// has none (an application beside a sidecar with a limit) is not bounded
+// by the others' sum: its whole use was measured against the sidecar's.
+func podLimit(limit, used string) string {
+	return `sum by (namespace, pod) (` + limit + `) unless on (namespace, pod) (` +
+		`count by (namespace, pod, container) (` + used + `{namespace=$namespace,` + ownContainers + `}) unless on (namespace, pod, container) ` + limit + `)`
+}
+
 var catalogue = []Item{
 	// Nodes first (decision 13).
 	{Key: "node.memory-available", Title: "Memory available", ObjectKind: ObjectNode, Metric: "node_memory_MemAvailable_bytes", By: ByInstance, Unit: "bytes",
@@ -82,12 +91,12 @@ var catalogue = []Item{
 	// Then workloads, namespace by namespace.
 	{Key: "workload.memory-floor", Title: "Memory floor", ObjectKind: ObjectWorkload, Metric: "container_memory_working_set_bytes", By: ByPod, Unit: "bytes",
 		Query:      `sum by (namespace, pod) (container_memory_working_set_bytes{namespace=$namespace,` + ownContainers + `})`,
-		LimitQuery: `sum by (namespace, pod) (kube_pod_container_resource_limits{namespace=$namespace,resource="memory"})`, LimitText: "the memory limit",
+		LimitQuery: podLimit(`kube_pod_container_resource_limits{namespace=$namespace,resource="memory"}`, `container_memory_working_set_bytes`), LimitText: "the memory limit",
 		Tests:  []string{stats.FindingLeak, stats.FindingNotComingBack, stats.FindingLevelShift, stats.FindingTrendToLimit},
 		Checks: []string{"the release rolled out before the floor began to rise", "the workload's restarts and OOM kills", "whether only some of its pods climb"}},
 	{Key: "workload.threads", Title: "Threads of the process", ObjectKind: ObjectWorkload, Metric: "container_threads", By: ByPod, Unit: "count",
 		Query:      `sum by (namespace, pod) (container_threads{namespace=$namespace,` + ownContainers + `})`,
-		LimitQuery: `sum by (namespace, pod) (container_threads_max{namespace=$namespace,` + ownContainers + `} > 0)`, LimitText: "the container's limit (threads_max, where the kubelet exports it)",
+		LimitQuery: podLimit(`(container_threads_max{namespace=$namespace,`+ownContainers+`} > 0)`, `container_threads`), LimitText: "the container's limit (threads_max, where the kubelet exports it)",
 		Tests:  []string{stats.FindingLeak, stats.FindingTrendToLimit},
 		Checks: []string{"a pool that grows and is never given back", "the release rolled out before it began", "whether only some of its pods climb"}},
 	{Key: "workload.cpu-throttling", Title: "vCPU throttling", ObjectKind: ObjectWorkload, Metric: "container_cpu_cfs_throttled_periods_total", By: ByPod, Unit: "ratio",
@@ -96,7 +105,7 @@ var catalogue = []Item{
 		Checks: []string{"the workload's vCPU limit against its use", "the load it serves", "the node it runs on"}},
 	{Key: "workload.cpu", Title: "vCPU in use", ObjectKind: ObjectWorkload, Metric: "container_cpu_usage_seconds_total", By: ByPod, Unit: "vcpu",
 		Query:      `sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=$namespace,` + ownContainers + `}[5m]))`,
-		LimitQuery: `sum by (namespace, pod) (kube_pod_container_resource_limits{namespace=$namespace,resource="cpu"})`, LimitText: "the vCPU limit",
+		LimitQuery: podLimit(`kube_pod_container_resource_limits{namespace=$namespace,resource="cpu"}`, `container_cpu_usage_seconds_total`), LimitText: "the vCPU limit",
 		Tests:  []string{stats.FindingLevelShift, stats.FindingSeasonalDeparture, stats.FindingFlatTop},
 		Checks: []string{"the load it serves", "the release rolled out before it moved", "throttling against its vCPU limit"}},
 	{Key: "workload.restarts", Title: "Restarts", ObjectKind: ObjectWorkload, Metric: "kube_pod_container_status_restarts_total", By: ByPod, Unit: "count", Counter: true,

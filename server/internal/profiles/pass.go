@@ -1312,6 +1312,28 @@ func (r *run) constants(ctx context.Context, namespace string) ([]stats.Profile,
 			return nil, err
 		}
 		slices.SortStableFunc(order, func(a, b *constantSeries) int { return strings.Compare(a.first, b.first) })
+		if len(order) == 0 {
+			continue
+		}
+		// Since when each object has the metric, on its pods of now or of
+		// before: one that has it for less than a profile needs is not
+		// known to be constant.
+		if err := r.eachConstant(ctx, namespace, name, fmt.Sprintf(`min_over_time(timestamp(%s)[%s:%s])`, sel, look, lookback(constantSince)), func(obj firetest.Object, list []metrics.Series, _ bool) {
+			o := objs[keyText(obj)]
+			if o == nil {
+				return
+			}
+			for _, s := range list {
+				if len(s.Points) == 0 {
+					continue
+				}
+				if at := time.Unix(int64(s.Points[len(s.Points)-1].V), 0).UTC(); o.since.IsZero() || at.Before(o.since) {
+					o.since = at
+				}
+			}
+		}); err != nil {
+			return nil, err
+		}
 		for _, g := range order {
 			// One whose series could not all be read is not watched: the
 			// pass says so.
@@ -1320,6 +1342,16 @@ func (r *run) constants(ctx context.Context, namespace string) ([]stats.Profile,
 			}
 			values := g.values
 			ex := r.exclusions(g.obj)
+			// The first moment asked is up to a step after the history's
+			// start: a series there then has all of it.
+			start := r.from
+			if !g.since.Before(r.from.Add(2 * constantSince)) {
+				start = g.since
+			}
+			excluded := covered(ex, start, r.to)
+			if g.since.IsZero() || r.to.Sub(start)-excluded < stats.MinHistory {
+				continue
+			}
 			if g.changed > 0 {
 				// A series of the object changed: only within the spans known
 				// to be abnormal may it stay constant.
@@ -1335,7 +1367,7 @@ func (r *run) constants(ctx context.Context, namespace string) ([]stats.Profile,
 			pr := stats.Profile{Object: firetest.Object{Cluster: r.cluster, Kind: g.obj.Kind, Namespace: g.obj.Namespace, Name: g.obj.Name},
 				WatchedFor: stats.WatchedNamespace, Metric: name, Query: withPods([]*labels.Matcher{labels.MustNewMatcher(labels.MatchEqual, labels.MetricName, name)}, g.obj),
 				Kind: stats.ProfileConstant, Counter: strings.HasSuffix(name, "_total"), Constant: &v, Median: v, Min: v, Max: v, Low: v, High: v,
-				HistoryStart: r.from, HistoryEnd: r.to, Series: g.series, Exclusions: ex, Excluded: covered(ex, r.from, r.to)}
+				HistoryStart: start, HistoryEnd: r.to, Series: g.series, Exclusions: ex, Excluded: excluded}
 			out = append(out, pr)
 		}
 		if len(out) >= r.limit {
@@ -1356,7 +1388,14 @@ type constantSeries struct {
 	// could be read.
 	first string
 	short bool
+	// since is when the object first had the metric in the history, to
+	// within constantSince.
+	since time.Time
 }
+
+// constantSince is the step at which the start of a constant's history is
+// looked for.
+const constantSince = time.Hour
 
 // eachConstant asks a query of a namespace's metric now, whole, and gives
 // its series by object, an object's in one or more pieces.

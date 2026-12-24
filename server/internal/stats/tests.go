@@ -344,8 +344,11 @@ func RateAboveHistory(in Input) Result {
 	}
 	from := p.now.Add(-time.Hour)
 	hour := since(p.points, from)
-	// The increase runs from the last point before the hour.
-	if before := until(p.points, from); len(before) > 0 {
+	// The increase runs from the last point before the hour, unless points
+	// are missing there: what the counter rose by while the store did not
+	// scrape is not the hour's, and the profile counts no such step either
+	// (HourlyIncrease).
+	if before := until(p.points, from); len(before) > 0 && from.Sub(before[len(before)-1].T) <= 2*stepOf(p.points) {
 		hour = append([]metrics.Point{before[len(before)-1]}, hour...)
 	}
 	if len(hour) < 2 {
@@ -565,13 +568,20 @@ func LevelShift(in Input) Result {
 		times = NoisyShiftSpread
 	}
 	need := shiftNeed(times*spread, base, in.Limit)
+	least := "at least " + number(ShiftShare*100) + "% of the level"
+	if need <= 0 {
+		// A series at 0 nearly always has no level and no spread to
+		// measure a move by: it is measured by the furthest it went.
+		need = ShiftShare * math.Max(math.Abs(pr.Min), math.Abs(pr.Max))
+		least = "at least " + number(ShiftShare*100) + "% of the furthest it went"
+	}
 	recentPts := since(pts, p.now.Add(-Held))
 	if len(recentPts) == 0 {
 		return fine("no points in the last %s past a pod's first %s", duration(Held), duration(LevelWarmUp))
 	}
 	recent := Median(valuesOf(recentPts))
 	side := sgn(recent - base)
-	if need <= 0 || math.Abs(recent-base) < need {
+	if recent == base || math.Abs(recent-base) < need {
 		return fine("moved by %s, under the %s it needs", value(math.Abs(recent-base), p.u), value(need, p.u))
 	}
 	if inRange(*pr, recent) {
@@ -638,7 +648,6 @@ func LevelShift(in Input) Result {
 	if !changed {
 		test = "the change point test does not place it yet (" + pWords(pv) + "), so the onset is where it left its usual level"
 	}
-	least := "at least " + number(ShiftShare*100) + "% of the level"
 	if lim := in.Limit; lim != nil && !lim.Below && lim.Value > 0 {
 		least += " and " + number(LimitShare*100) + "% of " + limitWords(*lim, p.u)
 	}

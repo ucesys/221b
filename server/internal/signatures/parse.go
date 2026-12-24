@@ -67,6 +67,15 @@ const maxSpan = 7 * 24 * time.Hour
 // The kinds a signature may apply to, as people write them.
 var appliesKinds = []string{"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Node", "PersistentVolumeClaim"}
 
+// ProfileTestKind says whether a profile test can judge a kind of
+// applies_to ("" for any): profiles are kept of Deployments, StatefulSets
+// and DaemonSets, which take in their pods and ReplicaSets, and of nodes
+// for a signature's metric, not of a Job's pods, which do not last, nor of
+// a claim's.
+func ProfileTestKind(kind string) bool {
+	return kind != "Job" && kind != "CronJob" && kind != "PersistentVolumeClaim"
+}
+
 // The outcomes of the list, in the design's order.
 var outcomeKinds = []string{firetest.OutcomeRestarted, firetest.OutcomeOOMKilled, firetest.OutcomeNotReady, firetest.OutcomeGone, firetest.OutcomeNodeNotReady}
 
@@ -168,6 +177,9 @@ func Parse(text string) (Version, []FieldError) {
 		}
 	}
 	profileTest := slices.Contains(firetest.ProfileTestDetectors, v.Detector)
+	if f, ok := get("applies_to"); ok && profileTest && !ProfileTestKind(v.AppliesKind) {
+		bad(f, "%s compares with a profile, and a %s has none: apply it to a Deployment, a StatefulSet, a DaemonSet, a Pod or a Node, or use another detector", v.Detector, v.AppliesKind)
+	}
 	if f, ok := get("condition"); ok {
 		if s, ok := single(f); ok {
 			switch {
@@ -658,25 +670,22 @@ func parsePercent(s string) (int, bool) {
 var leadFigure = regexp.MustCompile(`(\d+)`)
 var leadUnit = regexp.MustCompile(`(?i)\b(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)\b`)
 
-// upperLead is the largest figure of a lead time in words, in the unit
-// that follows it ("10 to 15 minutes, sometimes less" is 15 minutes); 0
-// when it gives none.
+// upperLead is the longest time a lead time in words names, each figure in
+// the unit that follows it ("10 to 15 minutes, sometimes less" is 15
+// minutes, "30 seconds to 5 minutes" 5); 0 when it names none.
 func upperLead(s string) time.Duration {
-	best, at := -1, -1
+	var best time.Duration
 	for _, m := range leadFigure.FindAllStringSubmatchIndex(s, -1) {
-		n, _ := strconv.Atoi(s[m[2]:m[3]])
-		if n > best {
-			best, at = n, m[3]
+		n, err := strconv.Atoi(s[m[2]:m[3]])
+		u := leadUnit.FindStringSubmatch(s[m[3]:])
+		if err != nil || u == nil || strings.HasPrefix(s[m[3]:], "%") {
+			continue
 		}
+		// Beyond maxSpan every figure is the same: twice it is cut there.
+		d := unit(strings.ToLower(u[1]))
+		best = max(best, time.Duration(min(n, int(maxSpan/d)))*d)
 	}
-	if best <= 0 {
-		return 0
-	}
-	u := leadUnit.FindStringSubmatch(s[at:])
-	if u == nil {
-		return 0
-	}
-	return time.Duration(best) * unit(strings.ToLower(u[1]))
+	return best
 }
 
 // FieldLine is the line of the form a field is on; 0 when it has none.

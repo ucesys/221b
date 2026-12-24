@@ -166,6 +166,9 @@ test('fabric-drop raises its early warning within a scrape and a look, listed un
   const drawer = page.getByTestId('early-warning')
   await expect(drawer.getByTestId('early-warning-raised-by')).toHaveText('Lestrade, the watch · no AI')
   await expect(drawer.getByTestId('early-warning-state')).toContainText('Waiting for the outcome')
+  // Its signature is one click away, open, not the list alone.
+  await drawer.getByTestId('early-warning-signature').click()
+  await expect(page.getByTestId('signature-drawer')).toContainText(CHECK)
 })
 
 // NEEDS PART A and the warning the test above raised.

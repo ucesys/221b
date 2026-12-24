@@ -93,6 +93,62 @@ describe('the alerts of every cluster, in one request', () => {
     expect(result.current[0]!.rows.map((r) => r.key)).toEqual(['pod:web/a'])
     expect(result.current[0]!.loaded).toBe(true)
   })
+
+  it('keeps the cluster’s Prometheus alerts too when the request fails, or its store does not answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const prom = { cluster: 'local', key: 'prometheus:X:1', kind: 'prometheus' as const, objectKind: 'Pod', name: 'a', severity: 'warning' as AlertRow['severity'] }
+    const send = (a: AlertsAnswer) => new Response(JSON.stringify(a), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const read = (alerts: AlertsAnswer['alerts'], state: 'read' | 'failed') => () => send(answer({ clusters: [{ id: 'local', own: { state } }], alerts }))
+    const tick = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+    reply = read([prom], 'read')
+    const { result } = renderHook(() => useAlertsAcross(['local']))
+    await waitFor(() => expect(result.current[0]!.own).toHaveLength(1))
+    reply = () => new Response(JSON.stringify({ error: 'the database is away' }), { status: 503, headers: { 'Content-Type': 'application/json' } })
+    await tick()
+    expect(result.current[0]).toMatchObject({ error: 'the database is away', ownState: { state: 'read' } })
+    expect(result.current[0]!.own!.map((a) => a.key)).toEqual(['prometheus:X:1'])
+    reply = read([], 'failed')
+    await tick()
+    expect(result.current[0]).toMatchObject({ error: '', ownState: { state: 'failed' } })
+    expect(result.current[0]!.own).toHaveLength(1)
+    // Read, and none fires any more.
+    reply = read([], 'read')
+    await tick()
+    expect(result.current[0]!.own).toEqual([])
+  })
+
+  it('shows the answer of a cluster slower than the reading, and asks again only after it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const waits: ((r: Response) => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((done) => waits.push(done))),
+    )
+    const say = (key: string) => new Response(JSON.stringify(answer({ clusters: [{ id: 'local' }], alerts: [{ ...answer().alerts[0]!, key, row: row(key) }] })), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const { result } = renderHook(() => useAlertsAcross(['local']))
+    const pass = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    await pass(40_000)
+    expect(waits).toHaveLength(1)
+    waits[0]!(say('first'))
+    await pass(10)
+    expect(result.current[0]!.rows.map((r) => r.key)).toEqual(['first'])
+    // One never answered does not stop the reading, and its late answer does not replace a newer one.
+    await pass(15_000)
+    expect(waits).toHaveLength(2)
+    await pass(75_000)
+    expect(waits).toHaveLength(3)
+    waits[2]!(say('third'))
+    await pass(10)
+    waits[1]!(say('second'))
+    await pass(10)
+    expect(result.current[0]!.rows.map((r) => r.key)).toEqual(['third'])
+  })
 })
 
 describe('as of a past moment', () => {

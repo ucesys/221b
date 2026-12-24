@@ -9,6 +9,8 @@ What changed in each release of 221B, for people who use it and people who insta
 - **A role that only reads changes nothing** (the owner, December 23, 2026). A Viewer, a SuperViewer and someone with no role of 221B are refused every request that would change something, with a 403; [docs/roles-and-users.md](docs/roles-and-users.md) lists what stays open to them. What they could do until now and no longer can: acknowledge alerts, anomalies and early warnings; open a case for an anomaly, diagnose, dismiss and restore it; prepare a Watson card for a change, or approve another person's; and edit jobs. **People whose rights to change a cluster come from Kubernetes alone, with no Admin or SuperAdmin role of 221B, can no longer make changes through the console**: give them the role.
 - **Jobs' editors are Admin or none** (Administration › AI › Jobs, `jobs.editors`): SuperViewer and Viewer are no longer choices, and where one was saved it is passed over; an Admin saved beside it stays.
 - **Nodes' and volumes' metrics follow the rights to list nodes and volumes** for everyone, those who see every namespace too.
+- **More may be found after the upgrade.** A constant metric that a signature watches in one namespace is watched for a change everywhere else again, and a jump of a metric that is nearly always 0 is an anomaly now. The profiles' own changes (a pod's limit, how long a metric has been constant) take effect with the first nightly pass.
+- **A signature whose detector is a profile test no longer takes `applies_to` Job, CronJob or PersistentVolumeClaim**: those have no profile, so it never fired. One saved so says on its row that it is not evaluated, and why; its form is refused when it is next saved.
 
 ### Changed
 
@@ -19,6 +21,20 @@ What changed in each release of 221B, for people who use it and people who insta
 ### Fixed
 
 - **An anomaly rated high no longer leaves Anomalies 30 days after it began**, nor does one still active: the first waits until a person dismisses it, and neither is pushed out of the list by newer ones that ended.
+- **An anomaly or a trend no longer ends as returned when the look could not judge it**: while a change is under way on its object, for the 45 minutes after it has settled, and when the store's answer was cut before the object or failed. Ended so, it was held off for six hours while the metric was still off.
+- **A metric that is nearly always 0 can have a level shift**: its move is measured by the furthest it went.
+- **A pod is measured against its containers' limits only where every one of them has one.** A pod whose sidecar alone has a memory or vCPU limit was rated high risk for being near it.
+- **What a counter rose by while Prometheus did not scrape is not the last hour's**: an outage of the store raised false anomalies of restarts and errors.
+- **A new application's metric is constant only after a day**, and an anomaly says over how long it was. Minutes after the first deploy it was *constant over 14 days*.
+- **A signature covers a constant metric where it applies**, by namespace, kind and label, not in every namespace; and an anomaly of a constant metric ends though no constant metric is left to watch.
+- **A profile test takes `applies_to` Pod and ReplicaSet**, judged with their workload; it never fired on them.
+- **A backtest of a profile test leaves no pod out**: an answer that is cut is asked again in halves, and one that stays cut fails the backtest.
+- **A lead time of "30 seconds to 5 minutes" is 5 minutes**, not 30 seconds.
+- **The Timeline says when it shows part of what there is**, for restarts, nodes' conditions, Prometheus' alerts and what moved most.
+- **An answer of Prometheus through the API server is read to 32 MiB and no further**, and the requests to a metrics source set by address share their connections.
+- **Alerts that fired before Prometheus restarted are not diagnosed again** when it fires them again; one is new once it has not fired for 30 minutes.
+- **Alerts keeps Prometheus' alerts when a refresh fails**, marked as last read, and shows those of a cluster that takes longer than 15 seconds to answer.
+- **Open signature on an early warning opens the signature**, not the list.
 - **Install monitoring can be proposed again** after its card was refused, discarded or lapsed: the application kept for it is removed with it.
 
 ## 0.15.0 (2026-12-22)

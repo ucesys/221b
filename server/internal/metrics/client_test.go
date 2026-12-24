@@ -2,18 +2,24 @@ package metrics
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"k8s.io/client-go/rest"
 
+	"github.com/ucesys/221b/server/internal/certpin"
 	"github.com/ucesys/221b/server/internal/credentials"
 )
 
@@ -402,13 +408,86 @@ func TestDirectSourceSendsItsCredential(t *testing.T) {
 	}
 }
 
+// A proxy source reads an answer to its limit and no further, and says it
+// was too large.
+func TestAProxySourceStopsReadingAtItsLimit(t *testing.T) {
+	const max = 64 << 10
+	var sent atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		block := []byte(strings.Repeat("x", 32<<10))
+		for range 2048 { // 64 MiB
+			n, err := w.Write(block)
+			sent.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	tr, err := NewProxyTransport(&rest.Config{Host: srv.URL}, Source{Cluster: "lab", Kind: KindProxy, Namespace: "monitoring", Service: "p", Port: 9090}, max)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tr.Get(ctxT(t), "/api/v1/query", nil)
+	if err != nil || len(resp.Body) != max+1 {
+		t.Fatalf("read %d bytes, want %d: %v", len(resp.Body), max+1, err)
+	}
+	var se *StoreError
+	if _, err := NewClient(tr, Limits{MaxBody: max}, nil, nil, nil).Query(ctxT(t), &fakeScoper{}, "up", time.Time{}); !errors.As(err, &se) || !se.TooLarge {
+		t.Fatalf("not said too large: %v", err)
+	}
+	srv.Close()
+	if n := sent.Load(); n >= 1024*32<<10 {
+		t.Fatalf("the whole answer was read: %d bytes", n)
+	}
+}
+
+// The clients made for one store, look after look, share its connections;
+// what is trusted otherwise does not.
+func TestDirectClientsShareTheirConnections(t *testing.T) {
+	var conns atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "{}") }))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	for range 5 {
+		tr, err := NewDirectTransport(Source{Kind: KindDirect, Address: srv.URL}, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tr.Get(ctxT(t), "/api/v1/query", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := conns.Load(); n != 1 {
+		t.Fatalf("%d connections for 5 requests one after the other, want 1", n)
+	}
+	p := &clientPool{by: map[clientKey]*http.Client{}}
+	plain := p.of(certpin.Trust{}, nil)
+	if p.of(certpin.Trust{}, nil) != plain || p.of(certpin.Trust{Pin: "AA"}, nil) == plain ||
+		p.of(certpin.Trust{}, &tls.Certificate{Certificate: [][]byte{{1}}}) == p.of(certpin.Trust{}, &tls.Certificate{Certificate: [][]byte{{2}}}) {
+		t.Fatal("a client is shared by what it trusts and the certificate it shows, and by those alone")
+	}
+	for i := range 2 * maxDirectClients {
+		p.of(certpin.Trust{Pin: strconv.Itoa(i)}, nil)
+	}
+	if len(p.by) != maxDirectClients {
+		t.Fatalf("%d clients kept", len(p.by))
+	}
+}
+
 // A proxy source asks through the API server's service proxy, in the one
 // form the Role names, with GET alone.
 func TestProxySourceGoesThroughTheServiceProxy(t *testing.T) {
 	p := newProm(t)
 	p.prefix = "/api/v1/namespaces/monitoring/services/prometheus-operated:9090/proxy"
 	src := Source{Cluster: "lab", Kind: KindProxy, Namespace: "monitoring", Service: "prometheus-operated", Port: 9090}
-	tr, err := NewProxyTransport(&rest.Config{Host: p.srv.URL}, src)
+	tr, err := NewProxyTransport(&rest.Config{Host: p.srv.URL}, src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +520,7 @@ func TestProxySourceGoesThroughTheServiceProxy(t *testing.T) {
 	p.answer("/api/v1/query", vectorOne)
 	src.PathPrefix = "/select/0/prometheus"
 	p.prefix = "/api/v1/namespaces/monitoring/services/prometheus-operated:9090/proxy/select/0/prometheus"
-	tr, _ = NewProxyTransport(&rest.Config{Host: p.srv.URL}, src)
+	tr, _ = NewProxyTransport(&rest.Config{Host: p.srv.URL}, src, 0)
 	if _, err := NewClient(tr, Limits{}, nil, nil, nil).Query(ctx, &fakeScoper{}, "up", time.Time{}); err != nil {
 		t.Errorf("under a path: %v", err)
 	}

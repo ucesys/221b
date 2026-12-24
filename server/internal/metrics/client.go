@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -663,17 +665,49 @@ type proxyTransport struct {
 }
 
 // NewProxyTransport reaches src's Service through the API server cfg
-// names. Only GET is sent: get on services/proxy allows nothing else.
-func NewProxyTransport(cfg *rest.Config, src Source) (Transport, error) {
+// names, and reads at most max bytes of an answer (one more, which says it
+// was longer). Only GET is sent: get on services/proxy allows nothing else.
+func NewProxyTransport(cfg *rest.Config, src Source, max int64) (Transport, error) {
 	if src.Kind != KindProxy {
 		return nil, ErrNoSource
 	}
+	if max <= 0 {
+		max = DefaultLimits.MaxBody
+	}
+	// The REST client reads an answer whole, however long: its body ends
+	// at the limit instead. The configuration is the cluster's, so a copy
+	// is wrapped.
+	cfg = rest.CopyConfig(cfg)
+	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return cappedTransport{rt, max} })
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
 	return &proxyTransport{rc: cs.CoreV1().RESTClient(), key: "proxy " + cfg.Host + " " + proxyPath(src.Namespace, src.Service, src.Port, src.PathPrefix, ""),
 		namespace: src.Namespace, service: src.Service, prefix: src.PathPrefix, port: src.Port}, nil
+}
+
+// cappedTransport gives at most max+1 bytes of an answer.
+type cappedTransport struct {
+	rt  http.RoundTripper
+	max int64
+}
+
+func (t cappedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.rt.RoundTrip(req)
+	if err != nil {
+		return resp, err
+	}
+	resp.Body = cappedBody{io.LimitReader(resp.Body, t.max+1), resp.Body}
+	return resp, nil
+}
+
+// WrappedRoundTripper is the transport it caps, for client-go.
+func (t cappedTransport) WrappedRoundTripper() http.RoundTripper { return t.rt }
+
+type cappedBody struct {
+	io.Reader
+	io.Closer
 }
 
 func (t *proxyTransport) Key() string { return t.key }
@@ -717,12 +751,60 @@ func NewDirectTransport(src Source, use *credentials.Use, max int64) (Transport,
 	if use != nil {
 		trust, cert = use.Trust(), use.Certificate()
 	}
+	return &directTransport{base: strings.TrimRight(src.Address, "/"), use: use, hc: directClients.of(trust, cert), max: max}, nil
+}
+
+// clientKey is what a direct connection is made with: what it trusts and
+// the client certificate it shows ("" for none). A credential in a header
+// is each request's own, so it is no part of it.
+type clientKey struct {
+	trust certpin.Trust
+	cert  string
+}
+
+// clientPool keeps the HTTP client of each clientKey, so that the requests
+// to a store share its connections: a Client is made for each look and
+// each page.
+type clientPool struct {
+	mu sync.Mutex
+	by map[clientKey]*http.Client
+}
+
+// maxDirectClients is how many are kept: a certificate that is renewed
+// leaves its client behind, and past this one is dropped.
+const maxDirectClients = 32
+
+var directClients = &clientPool{by: map[clientKey]*http.Client{}}
+
+func (p *clientPool) of(trust certpin.Trust, cert *tls.Certificate) *http.Client {
+	k := clientKey{trust: trust}
+	if cert != nil {
+		h := sha256.New()
+		for _, der := range cert.Certificate {
+			h.Write(der)
+		}
+		k.cert = string(h.Sum(nil))
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if hc, ok := p.by[k]; ok {
+		return hc
+	}
+	if len(p.by) >= maxDirectClients {
+		for old, hc := range p.by {
+			// A request under way keeps its connection.
+			hc.CloseIdleConnections()
+			delete(p.by, old)
+			break
+		}
+	}
 	base := &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second}
 	hc := &http.Client{Transport: certpin.Transport(base, trust, cert), CheckRedirect: func(*http.Request, []*http.Request) error {
 		// A redirect could take the credential elsewhere: it is not followed.
 		return http.ErrUseLastResponse
 	}}
-	return &directTransport{base: strings.TrimRight(src.Address, "/"), use: use, hc: hc, max: max}, nil
+	p.by[k] = hc
+	return hc
 }
 
 func (t *directTransport) Key() string {

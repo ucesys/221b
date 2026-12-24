@@ -118,6 +118,11 @@ func TestRateAboveHistory(t *testing.T) {
 		return base
 	})
 	mustNotFire(t, "two in an hour", RateAboveHistory, in, Fine)
+	// What it rose by while the store did not scrape is not the hour's: six
+	// hours of a slow rise, and one step since the points came back.
+	gap := append(made(now.Add(-7*time.Hour), pstep, 3, func(int) float64 { return base }), made(now.Add(-20*time.Minute), pstep, 5, func(int) float64 { return base + 12 })...)
+	in.Points = gap
+	mustNotFire(t, "after an outage of the store", RateAboveHistory, in, Fine)
 	in.Profile = profileOf(made(t0, pstep, days(2), func(int) float64 { return 3 }), false)
 	mustNotFire(t, "not a counter", RateAboveHistory, in, Fine)
 }
@@ -157,6 +162,39 @@ func TestSeasonalDeparture(t *testing.T) {
 
 // sinDay is a day's rhythm at the profile's step.
 func sinDay(i int) float64 { return math.Sin(2 * math.Pi * float64(i) / 288) }
+
+// A series at 0 nearly always has no level and no spread: its move is
+// measured by the furthest it went, not left unseen.
+func TestALevelShiftOfASeriesNearlyAlwaysAtZero(t *testing.T) {
+	history := made(t0.Add(-14*24*time.Hour), pstep, days(14), func(i int) float64 {
+		if i%200 == 7 {
+			return 0.4
+		}
+		return 0
+	})
+	pr := profileOf(history, false)
+	if pr.Median != 0 || pr.MAD != 0 || pr.Kind == ProfileConstant {
+		t.Fatalf("the profile: %+v", pr)
+	}
+	step := func(to float64) []metrics.Point {
+		return made(t0, pstep, 85, func(i int) float64 {
+			if i >= 72 {
+				return to
+			}
+			return 0
+		})
+	}
+	pts := step(0.3)
+	in := input("workload.cpu-throttling", "container_cpu_cfs_throttled_periods_total", pts[84].T, pts, pr)
+	f := mustFire(t, "a jump from 0", LevelShift, in, pts[72].T, 0)
+	if f.Value != 0.3 || f.Baseline != 0 || !strings.Contains(f.Basis, "10% of the furthest it went") {
+		t.Errorf("the shift: %+v", f)
+	}
+	in.Points = step(0.01)
+	mustNotFire(t, "a move too small beside what it did before", LevelShift, in, Fine)
+	in.Points = step(0)
+	mustNotFire(t, "still at 0", LevelShift, in, Fine)
+}
 
 func TestLevelShift(t *testing.T) {
 	r := noise(61)

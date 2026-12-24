@@ -57,6 +57,21 @@ func rangeSeries(ctx context.Context, q Querier, query string, from, to time.Tim
 	return out, nil
 }
 
+// RangeWhole asks query over [from, to] at step as a backtest reads it:
+// each series' points whole, however many answers they take; an error
+// where even the shortest span's answer is cut.
+func RangeWhole(ctx context.Context, q Querier, query string, from, to time.Time, step time.Duration) ([]metrics.Series, error) {
+	list, err := rangeSeries(ctx, q, query, from, to, step)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]metrics.Series, len(list))
+	for i, s := range list {
+		out[i] = *s
+	}
+	return out, nil
+}
+
 // inChunks asks query over [from, to] at step, a chunk of at most
 // MaxPoints points at a time; a chunk whose answer the client cut is asked
 // again in halves.

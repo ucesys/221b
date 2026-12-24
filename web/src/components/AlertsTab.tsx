@@ -923,6 +923,8 @@ export function AlertsTab({ route, me, now, onToast, clusters, alerts, chosen, o
     ? (answer?.clusters ?? []).filter((c) => (!chosen || c.id === chosen) && c.own).map((c) => ({ cluster: c.id, state: c.own! }))
     : shownClusters.filter((a) => a.ownState).map((a) => ({ cluster: a.cluster, state: a.ownState! }))
   const ownStopped = ownStates.filter((o) => o.state.state === 'refused' || o.state.state === 'failed' || o.state.state === 'too-early')
+  // Those whose alerts of the read before are still shown.
+  const ownKept = new Set(asOf ? [] : shownClusters.filter((a) => a.own?.length).map((a) => a.cluster))
   const ownSince = ownStates
     .map((o) => o.state.since)
     .filter((x): x is string => !!x)
@@ -1045,7 +1047,7 @@ export function AlertsTab({ route, me, now, onToast, clusters, alerts, chosen, o
       )}
       {ownStopped.length > 0 && (
         <p className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5 }} data-testid="alert-own-unread">
-          {ownStopped.map((o) => `${names.get(o.cluster) ?? o.cluster}: its Prometheus alerts are not shown: ${o.state.message ?? o.state.state}`).join(' · ')}
+          {ownStopped.map((o) => `${names.get(o.cluster) ?? o.cluster}: its Prometheus alerts are ${o.state.state === 'failed' && ownKept.has(o.cluster) ? 'as last read' : 'not shown'}: ${o.state.message ?? o.state.state}`).join(' · ')}
         </p>
       )}
       <DataTable<AlertItem>

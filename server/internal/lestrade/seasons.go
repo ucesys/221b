@@ -68,7 +68,7 @@ func (l *laneLook) earlierSeasons(ctx context.Context, s *subject, groups map[st
 		if !ok || p.Kind != stats.ProfileSeasonal || p.Season <= 0 {
 			continue
 		}
-		if s.appliesKind != "" && !strings.EqualFold(s.appliesKind, groups[k].obj.Kind) {
+		if !takesKind(s.appliesKind, groups[k].obj) {
 			continue
 		}
 		if s.testsFor != nil && !slices.Contains(s.testsFor(&p), stats.FindingSeasonalDeparture) {

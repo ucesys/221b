@@ -18,11 +18,17 @@ import (
 // under the job's severity setting, as watchAlerts does for Kubernetes'
 // alerts. What fires when it first looks at a cluster counts as seen, so
 // that a restart or a failover does not diagnose everything again; an
-// alert that stops firing is forgotten, and diagnosed again if it fires
-// again. It keeps nothing but what it has seen, in memory.
+// alert that has not fired for ForgetAfter is forgotten, and diagnosed
+// again if it fires again. It keeps nothing but what it has seen, in memory.
 
 // Every is how often the watcher looks.
 const Every = 30 * time.Second
+
+// ForgetAfter is how long an alert stays seen once it no longer fires. A
+// Prometheus that restarts answers with no alert until it has evaluated
+// its rules again, and holds one back for its grace period (10 minutes as
+// built in): what fires then is what fired before.
+const ForgetAfter = 30 * time.Minute
 
 // Cluster is a cluster the watcher looks at.
 type Cluster struct{ ID, Name string }
@@ -57,9 +63,10 @@ type Options struct {
 type Watcher struct {
 	o  Options
 	mu sync.Mutex
-	// seen are the alerts firing at the last look, by cluster and key;
-	// a cluster absent was never looked at.
-	seen map[string]map[string]bool
+	// seen are the alerts seen firing, by cluster and key, each with when
+	// a look first found it firing no more (zero while it fires); a
+	// cluster absent was never looked at.
+	seen map[string]map[string]time.Time
 }
 
 // NewWatcher makes a Watcher.
@@ -73,7 +80,7 @@ func NewWatcher(o Options) *Watcher {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Watcher{o: o, seen: map[string]map[string]bool{}}
+	return &Watcher{o: o, seen: map[string]map[string]time.Time{}}
 }
 
 // Run looks every interval until ctx ends.
@@ -96,7 +103,7 @@ func (w *Watcher) Run(ctx context.Context) {
 func (w *Watcher) Look(ctx context.Context) int {
 	if w.o.Leads != nil && !w.o.Leads() {
 		w.mu.Lock()
-		w.seen = map[string]map[string]bool{}
+		w.seen = map[string]map[string]time.Time{}
 		w.mu.Unlock()
 		return 0
 	}
@@ -115,17 +122,30 @@ func (w *Watcher) lookAt(ctx context.Context, c Cluster) int {
 	if err != nil || src.Querier == nil {
 		return 0
 	}
-	alerts, _, err := Read(ctx, src.Querier, ReadOptions{Cluster: c.ID, Alerts: src.Alerts, Store: src.Store, Resolve: src.Resolve})
+	alerts, cut, err := Read(ctx, src.Querier, ReadOptions{Cluster: c.ID, Alerts: src.Alerts, Store: src.Store, Resolve: src.Resolve})
 	if err != nil {
 		w.o.Logger.Warn("Prometheus' alerts cannot be read", "cluster", c.ID, "err", err)
 		return 0
 	}
-	now := map[string]bool{}
+	at := w.o.Now()
+	now := map[string]time.Time{}
 	for _, a := range alerts {
-		now[a.Key] = true
+		now[a.Key] = time.Time{}
 	}
 	w.mu.Lock()
 	before, looked := w.seen[c.ID]
+	for k, gone := range before {
+		if _, fires := now[k]; fires {
+			continue
+		}
+		// An answer that was cut does not say what it left out stopped.
+		if gone.IsZero() && len(cut) == 0 {
+			gone = at
+		}
+		if gone.IsZero() || at.Sub(gone) < ForgetAfter {
+			now[k] = gone
+		}
+	}
 	w.seen[c.ID] = now
 	w.mu.Unlock()
 	if !looked {
@@ -134,7 +154,7 @@ func (w *Watcher) lookAt(ctx context.Context, c Cluster) int {
 	}
 	n := 0
 	for _, a := range alerts {
-		if before[a.Key] || w.o.Diagnose == nil {
+		if _, seen := before[a.Key]; seen || w.o.Diagnose == nil {
 			continue
 		}
 		n++

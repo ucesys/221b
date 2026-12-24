@@ -615,3 +615,29 @@ func TestTheObjectsOwnChartsAreTheViewers(t *testing.T) {
 		}
 	}
 }
+
+// cutStore answers every range cut.
+type cutStore struct{ firetest.Querier }
+
+func (c cutStore) QueryRange(ctx context.Context, q string, r metrics.Range) (metrics.Result, error) {
+	res, err := c.Querier.QueryRange(ctx, q, r)
+	res.Cut = []string{"the answer was cut to 250000 points"}
+	return res, err
+}
+
+// A timeline drawn from answers that were cut says which, so that a
+// restart that is missing is not taken for none.
+func TestATimelineSaysWhatWasCut(t *testing.T) {
+	d := newDay(t)
+	ans, err := d.svc.Build(context.Background(), Viewer{Querier: cutStore{d.as(t, consoleGrant)}, May: everyone}, Request{Cluster: cluster, Object: engine, From: zero.Add(-9 * time.Hour), To: zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, what := range []string{"part of the restarts in kube-state-metrics", "part of why containers stopped", "part of the nodes' conditions", "part of Prometheus' alerts"} {
+		if !slices.ContainsFunc(ans.Cut, func(c string) bool {
+			return strings.HasPrefix(c, what) && strings.Contains(c, "(the answer was cut to 250000 points)")
+		}) {
+			t.Errorf("%s: not said in %v", what, ans.Cut)
+		}
+	}
+}

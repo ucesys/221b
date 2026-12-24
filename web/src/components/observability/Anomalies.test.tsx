@@ -249,7 +249,7 @@ describe('Observability › Anomalies', () => {
     expect(within(drawer).getByTestId('early-warning-chart').textContent).toContain('You may not list pods in analytics')
     // Its case, its pod and the objects of the warning open over the page (MX-57, MX-58).
     expect(screen.getByTestId('early-warning-case').getAttribute('href')).toBe('#/observability/anomalies/ew-1?peek=case%3A52')
-    expect(screen.getByTestId('early-warning-signature').getAttribute('href')).toContain('#/observability/signatures/sig-1')
+    expect(screen.getByTestId('early-warning-signature').getAttribute('href')).toContain('#/observability/signatures?open=sig-1')
     expect(screen.getByTestId('early-warning-object').textContent).toBe('Open pod')
     expect(screen.getByTestId('early-warning-object').getAttribute('href')).toBe('#/observability/anomalies/ew-1?peek=pod%3Aanalytics%2Fengine-executor-3')
     expect(within(drawer).getByTestId('early-warning-object-name-link').getAttribute('data-peek')).toBe('pod:analytics/engine-executor-3')
