@@ -1,0 +1,159 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"k8s.io/client-go/rest"
+
+	"github.com/ucesys/221b/server/internal/automation"
+	"github.com/ucesys/221b/server/internal/clusters"
+	"github.com/ucesys/221b/server/internal/kv"
+	"github.com/ucesys/221b/server/internal/sherlock"
+	"github.com/ucesys/221b/server/internal/sim"
+	"github.com/ucesys/221b/server/internal/watson"
+)
+
+// saysAPI is a Messages API that answers every request with one text, and
+// keeps what the last request held.
+type saysAPI struct {
+	mu   sync.Mutex
+	text string
+	last string
+}
+
+func (f *saysAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	f.last = string(b)
+	text := f.text
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "text/event-stream")
+	ev := func(name, data string) { fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data) }
+	ev("message_start", `{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}`)
+	ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)
+	ev("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, text))
+	ev("content_block_stop", `{"type":"content_block_stop","index":0}`)
+	ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`)
+	ev("message_stop", `{"type":"message_stop"}`)
+}
+
+func (f *saysAPI) sent() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.last
+}
+
+// sherlockSays is a console with Automation on a cluster of the kind env,
+// whose model answers every request with answer.
+func sherlockSays(t *testing.T, env, answer string) (autoEnv, *saysAPI, *kv.Memory) {
+	t.Helper()
+	model := &saysAPI{text: answer}
+	api := httptest.NewServer(model)
+	t.Cleanup(api.Close)
+	cluster := httptest.NewServer(sim.New(sim.Options{Nodes: 6, Pods: 60, Seed: 7}))
+	t.Cleanup(cluster.Close)
+	kept := &kv.Memory{}
+	st := automation.NewStore(kept, nil)
+	eng := automation.NewEngine(automation.Options{Store: st, Exec: noExec{}})
+	keys := sherlock.NewKeys(nil, "", nil)
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv, cl, m, aud, local, store := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {
+		o.Watson = watson.New(watson.Options{Audit: o.Audit, Logger: quiet})
+		o.Automation, o.AutomationStore = eng, st
+		o.Sherlock = sherlock.New(sherlock.Options{Client: &sherlock.Client{BaseURL: api.URL, Key: keys.Key},
+			Settings: func() sherlock.Settings { return sherlock.Settings{Model: "claude-opus-5-5"} }, Audit: o.Audit, Logger: quiet})
+		o.SherlockKeys = keys
+	})
+	if err := keys.Set(context.Background(), "sk-ant-test-key-0123456789", "test"); err != nil {
+		t.Fatal(err)
+	}
+	local.restCfg = &rest.Config{Host: cluster.URL}
+	if err := m.SetLocal(context.Background(), clusters.Spec{Name: "Here", Env: env, Mode: clusters.ModeWrite}, local, store); err != nil {
+		t.Fatal(err)
+	}
+	enableSherlock(t, srv, cl, `{"clusters":{"local":true},"model":"claude-opus-5-5","dailyUSD":20,"monthlyUSD":200}`)
+	return autoEnv{srv: srv, c: cl, store: st, engine: eng, audit: aud, local: local}, model, kept
+}
+
+// On production a changed value waits for a person unless Sherlock said,
+// in a form the console can read, that it is safe: an answer in prose,
+// cut, empty or about a script it does not name counts as no answer
+// (PT-01; AU-20, FU-05). The question says the value before and after.
+func TestAValueNobodyCouldWeighWaitsOnProductionPT01(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		env          string
+		want         int
+	}{
+		{"it needs approval", `{"scripts":[{"script":"reads v1","why":"another region is another target","decision":"approval"}]}`, clusters.EnvProduction, http.StatusAccepted},
+		{"it is safe", `{"scripts":[{"script":"reads v1","why":"only named in the output","decision":"safe"}]}`, clusters.EnvProduction, http.StatusOK},
+		{"in prose", "The script reads needs a person's approval: ZONE picks the region it works on.", clusters.EnvProduction, http.StatusAccepted},
+		{"without the version", `{"scripts":[{"script":"reads","why":"another region is another target","decision":"approval"}]}`, clusters.EnvProduction, http.StatusAccepted},
+		{"a word it was not given", `{"scripts":[{"script":"reads v1","why":"x","decision":"probably fine"}]}`, clusters.EnvProduction, http.StatusAccepted},
+		{"no script at all", `{"scripts":[]}`, clusters.EnvProduction, http.StatusAccepted},
+		{"cut", `{"scripts":[{"script":"reads v1"`, clusters.EnvProduction, http.StatusAccepted},
+		{"in prose, off production", "It needs a person's approval.", clusters.EnvDevelopment, http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, model, _ := sherlockSays(t, c.env, c.answer)
+			st := e.store
+			approved(t, st, "reads", valuesScript)
+			if err := st.SetVariables(context.Background(), clusters.LocalID, allNodes, automation.FleetVariables{Values: map[string]string{"ZONE": "eu"}}); err != nil {
+				t.Fatal(err)
+			}
+			code, body := e.do(t, "PUT", "/api/v1/automation/fleets/_all/variables", `{"values":{"ZONE":"asia"}}`)
+			vars, err := st.Variables(context.Background(), clusters.LocalID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := map[int]string{http.StatusOK: "asia", http.StatusAccepted: "eu"}[c.want]
+			if code != c.want || vars[allNodes].Values["ZONE"] != now {
+				t.Errorf("answered %d with ZONE %q, want %d with %q: %.300s", code, vars[allNodes].Values["ZONE"], c.want, now, body)
+			}
+			if q := model.sent(); !strings.Contains(q, `ZONE: \"eu\" -\u003e \"asia\"`) {
+				t.Errorf("the question does not say the value before and after: %.400s", q)
+			}
+		})
+	}
+}
+
+// The question gives each changed value before and after, node by node, but
+// for the parameters that hold a secret, which are named only: one any
+// fleet of the cluster marks sensitive, one a script declares secret and
+// one whose name looks like a secret's (PT-01; DB-71).
+func TestAChangedSecretIsNamedOnlyPT01(t *testing.T) {
+	const script = "#!/bin/sh\n# 221b:describe says the site\n# 221b:privilege nobody\n# 221b:dry-run yes\n" +
+		"# 221b:param ZONE optional z\n# 221b:param SITE optional s\n# 221b:param PIN secret p\n# 221b:param DB_PASSWORD optional d\n# 221b:param LIMIT optional l\n" +
+		"if [ \"$DRY_RUN\" = 1 ]; then echo dry; exit 0; fi\necho \"$ZONE $LIMIT\"\n"
+	e, model, _ := sherlockSays(t, clusters.EnvDevelopment, `{"scripts":[{"script":"reads v1","why":"only named in the output","decision":"safe"}]}`)
+	approved(t, e.store, "reads", script)
+	set := func(body string) string {
+		if code, b := e.do(t, "PUT", "/api/v1/automation/fleets/_all/variables", body); code != http.StatusOK {
+			t.Fatalf("%d %.300s", code, b)
+		}
+		return model.sent()
+	}
+	set(`{"values":{"ZONE":"eu","SITE":"site-old","PIN":"1234-old","DB_PASSWORD":"old-one"},"nodes":{"w-1":{"LIMIT":"2"}}}`)
+	if err := e.store.SetVariables(context.Background(), clusters.LocalID, "gpu", automation.FleetVariables{Values: map[string]string{"SITE": "gpu-one"}, Sensitive: []string{"SITE"}}); err != nil {
+		t.Fatal(err)
+	}
+	got := set(`{"values":{"ZONE":"asia","SITE":"site-new","PIN":"1234-new","DB_PASSWORD":"new-one"},"nodes":{"w-1":{"LIMIT":"9"},"w-2":{"ZONE":"us"}}}`)
+	for _, want := range []string{"Changed parameters: DB_PASSWORD, LIMIT, PIN, SITE, ZONE", `LIMIT on w-1: \"2\" -\u003e \"9\"`, `ZONE: \"eu\" -\u003e \"asia\"`, `ZONE on w-2: (none) -\u003e \"us\"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the question lacks %s:\n%.900s", want, got)
+		}
+	}
+	for _, secret := range []string{"1234-old", "1234-new", "old-one", "new-one", "site-old", "site-new"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("the question holds %q", secret)
+		}
+	}
+}

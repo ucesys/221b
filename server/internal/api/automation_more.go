@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kube"
+	"github.com/ucesys/221b/server/internal/scrub"
 	"github.com/ucesys/221b/server/internal/watson"
 )
 
@@ -305,7 +307,7 @@ func (s *Server) weighChange(r *http.Request, cluster string, production bool, b
 	if err != nil {
 		return nil, "the scripts could not be read: " + err.Error()
 	}
-	return s.weighScripts(r, cluster, production, scripts, append(append([]string(nil), before.Sensitive...), after.Sensitive...), changed, true)
+	return s.weighScripts(r, cluster, production, scripts, append(append([]string(nil), before.Sensitive...), after.Sensitive...), changed, before, after, true)
 }
 
 // weighScripts weighs changed values for the scripts given, with the
@@ -318,7 +320,7 @@ func (s *Server) weighChange(r *http.Request, cluster string, production bool, b
 // could not be read): the rule cannot tell every way a value changes what
 // a script does, and Sherlock is the second look (the review of November
 // 24, 2026, finding 15).
-func (s *Server) weighScripts(r *http.Request, cluster string, production bool, scripts []automation.Script, sensitive, changed []string, sherlock bool) ([]automation.ImpactItem, string) {
+func (s *Server) weighScripts(r *http.Request, cluster string, production bool, scripts []automation.Script, sensitive, changed []string, before, after automation.FleetVariables, sherlock bool) ([]automation.ImpactItem, string) {
 	items := automation.Impact(scripts, automation.FleetVariables{Sensitive: sensitive}, changed)
 	safe := 0
 	for _, i := range items {
@@ -349,6 +351,9 @@ func (s *Server) weighScripts(r *http.Request, cluster string, production bool, 
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Changed parameters: %s\n", strings.Join(changed, ", "))
+	for _, l := range s.toldValues(r.Context(), cluster, scripts, sensitive, before, after, changed) {
+		b.WriteString("- " + l + "\n")
+	}
 	for _, i := range items {
 		if i.Decision != automation.ImpactSafe {
 			continue
@@ -366,19 +371,84 @@ func (s *Server) weighScripts(r *http.Request, cluster string, production bool, 
 		return unweighed("it failed"), "Sherlock could not weigh this change: " + err.Error()
 	}
 	var ans struct {
-		Raise []struct {
-			Script string `json:"script"`
-			Why    string `json:"why"`
-		} `json:"raise"`
+		Scripts []struct {
+			Script   string `json:"script"`
+			Why      string `json:"why"`
+			Decision string `json:"decision"`
+		} `json:"scripts"`
 	}
-	if err := json.Unmarshal([]byte(jsonIn(text)), &ans); err != nil {
+	if err := json.Unmarshal([]byte(jsonIn(text)), &ans); err != nil || len(ans.Scripts) == 0 {
 		return unweighed("its answer could not be read"), "Sherlock's answer about this change could not be read."
 	}
-	raised := map[string]string{}
-	for _, x := range ans.Raise {
-		raised[x.Script] = x.Why
+	said := map[string]automation.Weighed{}
+	for _, x := range ans.Scripts {
+		said[strings.TrimSpace(x.Script)] = automation.Weighed{Decision: strings.ToLower(strings.TrimSpace(x.Decision)), Why: x.Why}
 	}
-	return automation.RaiseImpact(items, raised), ""
+	return automation.RaiseImpact(items, said, production), ""
+}
+
+// toldValues are the changed parameters' values as Sherlock is told them.
+// A name that any fleet of the cluster marks sensitive is hidden wherever
+// it is on the cluster (DB-71), and so is one a script declares secret;
+// where the marks cannot be read, no value is told.
+func (s *Server) toldValues(ctx context.Context, cluster string, scripts []automation.Script, sensitive []string, before, after automation.FleetVariables, changed []string) []string {
+	all, err := s.opts.AutomationStore.Variables(ctx, cluster)
+	if err != nil {
+		return nil
+	}
+	hidden := append(automation.SensitiveNames(all), sensitive...)
+	for _, sc := range scripts {
+		for _, v := range sc.Versions {
+			for _, p := range v.Header.Params {
+				if p.Secret {
+					hidden = append(hidden, p.Name)
+				}
+			}
+		}
+	}
+	return changedValues(before, after, changed, hidden)
+}
+
+// changedValues says each changed parameter's value before and after, but
+// those of the names hidden and of one whose name looks like a secret's:
+// the scrubber knows a value by the name just before it, which the new
+// value here does not have.
+func changedValues(before, after automation.FleetVariables, changed, hidden []string) []string {
+	var out []string
+	say := func(where, name string, b, a map[string]string) {
+		old, had := b[name]
+		now, has := a[name]
+		if had == has && old == now {
+			return
+		}
+		word := func(v string, ok bool) string {
+			switch {
+			case !ok:
+				return "(none)"
+			case automation.IsHidden(v):
+				return "(hidden)"
+			}
+			return strconv.Quote(clipText(scrub.Text(v), 300))
+		}
+		out = append(out, name+where+": "+word(old, had)+" -> "+word(now, has))
+	}
+	for _, name := range changed {
+		if slices.Contains(hidden, name) || scrub.SecretName(name) {
+			continue
+		}
+		say("", name, before.Values, after.Values)
+		nodes := map[string]bool{}
+		for n := range before.Nodes {
+			nodes[n] = true
+		}
+		for n := range after.Nodes {
+			nodes[n] = true
+		}
+		for _, n := range slices.Sorted(maps.Keys(nodes)) {
+			say(" on "+n, name, before.Nodes[n], after.Nodes[n])
+		}
+	}
+	return out
 }
 
 func jsonIn(text string) string {

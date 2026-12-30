@@ -164,14 +164,24 @@ func ConditionRE(name string) *regexp.Regexp {
 	return regexp.MustCompile(`(?m)(` + cond + `|` + command + `|` + expansion + `|` + arithmetic + `)`)
 }
 
+// Weighed is Sherlock's word on a script: safe or approval, and why.
+type Weighed struct{ Decision, Why string }
+
 // RaiseImpact applies Sherlock's opinion: it can only make an item
-// stricter.
-func RaiseImpact(items []ImpactItem, raised map[string]string) []ImpactItem {
+// stricter. A script it says nothing readable of needs approval where
+// strict (production), and stays as the console's rule has it elsewhere.
+func RaiseImpact(items []ImpactItem, said map[string]Weighed, strict bool) []ImpactItem {
 	out := append([]ImpactItem(nil), items...)
 	for i := range out {
-		why, ok := raised[fmt.Sprintf("%s v%d", out[i].Script, out[i].Version)]
-		if ok && out[i].Decision == ImpactSafe {
-			out[i].Decision, out[i].Why, out[i].By = ImpactApproval, why, "sherlock"
+		if out[i].Decision != ImpactSafe {
+			continue
+		}
+		w, ok := said[fmt.Sprintf("%s v%d", out[i].Script, out[i].Version)]
+		switch {
+		case ok && w.Decision == ImpactApproval:
+			out[i].Decision, out[i].Why, out[i].By = ImpactApproval, w.Why, "sherlock"
+		case (!ok || w.Decision != ImpactSafe) && strict:
+			out[i].Decision, out[i].Why = ImpactApproval, "Sherlock's answer did not say whether it is safe, and on production that needs approval"
 		}
 	}
 	return out

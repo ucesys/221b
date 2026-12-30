@@ -383,7 +383,7 @@ func TestAChangeThatMattersWaitsAndSherlockOnlyAddsToTheList(t *testing.T) {
 	if got := Impact(scripts, FleetVariables{Sensitive: []string{"MODE"}}, []string{"MODE"}); got[1].Decision != ImpactApproval || !strings.Contains(got[1].Why, "sensitive") {
 		t.Fatalf("%+v", got)
 	}
-	raised := RaiseImpact(items, map[string]string{"pass v3": "it matters", "cond v3": "never mind"})
+	raised := RaiseImpact(items, map[string]Weighed{"pass v3": {ImpactApproval, "it matters"}, "cond v3": {ImpactSafe, "never mind"}}, true)
 	if raised[1].Decision != ImpactApproval || raised[1].By != "sherlock" {
 		t.Fatalf("%+v", raised)
 	}
