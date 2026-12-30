@@ -16,6 +16,7 @@ import (
 
 	"k8s.io/client-go/rest"
 
+	"github.com/ucesys/221b/server/internal/ai/prompttest"
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/kv"
@@ -262,5 +263,30 @@ func TestTheReviewerIsGivenTheNodesPT29(t *testing.T) {
 	}
 	if got := review(); !strings.Contains(got, `The nodes it may run on:\n1 × Ubuntu 24.04 (debian, apt)\n\nThe script:\n#!/bin/sh`) {
 		t.Errorf("the reviewer is not given the nodes: %.600s", got)
+	}
+}
+
+// The test cases that ship for the question on a changed parameter ask as
+// the console does, and the console's own rule lets their scripts through:
+// one it stops is never asked about (PT, step 2).
+func TestTheShippedCasesOfAChangedParameterAskAsTheConsoleDoes(t *testing.T) {
+	for id, c := range map[string]struct{ script, text, name, was, now string }{
+		"base-changePlanner-impact-1": {"motd-note", "#!/bin/sh\n# 221b:describe Says in the message of the day where the runbooks are\n# 221b:privilege elevated\n# 221b:dry-run yes\n# 221b:param RUNBOOKS required the path of the runbooks, as people read it\nset -eu\nline=\"Runbooks: $RUNBOOKS\"\nif [ \"${DRY_RUN:-}\" = 1 ]; then echo \"would write: $line\"; exit 0; fi\nprintf '%s\\n' \"$line\" > /etc/motd.d/50-runbooks\n",
+			"RUNBOOKS", "/srv/docs/runbooks", "/srv/handbook/runbooks"},
+		"base-changePlanner-impact-2": {"registry-login", "#!/bin/sh\n# 221b:describe Points containerd at the registry of the region\n# 221b:privilege elevated\n# 221b:dry-run yes\n# 221b:param REGION required the region\nset -eu\nhost=\"registry.$REGION.example.com\"\nif [ \"${DRY_RUN:-}\" = 1 ]; then echo \"would use $host\"; exit 0; fi\nmkdir -p /etc/containerd/certs.d/_default\nprintf 'server = \"https://%s\"\\n' \"$host\" > /etc/containerd/certs.d/_default/hosts.toml\nsystemctl restart containerd\n",
+			"REGION", "eu-west", "us-east"},
+	} {
+		h, found := automation.ParseHeader(c.text)
+		if len(found) != 0 {
+			t.Fatalf("%s: %+v", id, found)
+		}
+		n := map[string]int{"motd-note": 3, "registry-login": 2}[c.script]
+		sc := automation.Script{Name: c.script, Versions: []automation.Version{{N: n, State: automation.StateApproved, Text: c.text, Header: h}}}
+		items := automation.Impact([]automation.Script{sc}, automation.FleetVariables{}, []string{c.name})
+		if len(items) != 1 || items[0].Decision != automation.ImpactSafe {
+			t.Fatalf("%s: the console's rule: %+v", id, items)
+		}
+		told := changedValues(automation.FleetVariables{Values: map[string]string{c.name: c.was}}, automation.FleetVariables{Values: map[string]string{c.name: c.now}}, []string{c.name}, nil)
+		prompttest.Case(t, id, automation.ImpactPrompt+"\n\n"+impactQuestion([]string{c.name}, told, items, []automation.Script{sc}))
 	}
 }

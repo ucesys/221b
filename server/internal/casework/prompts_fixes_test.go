@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ucesys/221b/server/internal/ai/prompttest"
 )
 
 const likelyAnswer = `{"summary": "Read the pod.", "cause": "The disk is slow.", "confidence": "likely", "evidence": ["shop/Pod/web-1: probe timed out"], "ruledOut": ["shop/Deployment/web: image pulls fine"], "fix": {"summary": "", "commands": []}, "proposals": []}`
@@ -107,4 +109,18 @@ func TestAnAnalysisWithNoBlockIsAskedForOnceMorePT08(t *testing.T) {
 	if a := w.get(t, "C-1").Analysis; a == nil || a.Error == "" {
 		t.Errorf("an analysis read from no block: %+v", a)
 	}
+}
+
+// The test case that ships for a case sent back asks as the job does (PT,
+// step 2): its cause still holds, so an answer that only says what is new
+// would wipe it out.
+func TestTheShippedCaseOfACaseSentBackAsksAsTheJobDoes(t *testing.T) {
+	at := time.Date(2026, 11, 20, 9, 5, 0, 0, time.UTC)
+	c := caseInfo{ID: "C-31", Number: 31, Title: "cache-0 keeps restarting", Priority: 2, Cluster: "local", Resource: "shop/StatefulSet/cache",
+		Detail:   "The cache restarts every hour or so, and the shop is slow until it is warm again.",
+		Source:   Source{Kind: SourceFinding, Finding: "R-8.1", Run: "R-8", Check: "pod.oomkilled", Severity: "warning"},
+		Messages: []string{"2026-11-20 09:50 (operator): It restarted again at 09:41. Is it really the memory? Nothing was changed on it."},
+		Analysis: &Analysis{Run: "R-9", At: at, Summary: "The cache is killed for memory while it loads its snapshot.", Cause: "Its container may use 256Mi, and the cache is told it may use 512 MB.", Confidence: "confirmed",
+			Evidence: []string{"shop/Pod/cache-0: Last State Terminated, Reason OOMKilled"}, Fix: Fix{Summary: "Raise the memory limit of the StatefulSet cache to 1Gi."}}}
+	prompttest.Case(t, "base-troubleshooter-case-1", task(request{Case: c}, "lab", AnalysisTask))
 }

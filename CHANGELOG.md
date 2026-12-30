@@ -20,6 +20,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **The agents' instructions and the jobs' tasks are reworded** (the review of December 30, 2026, [docs/prompts-review.md](docs/prompts-review.md)). Wiggins calls a harm a case also where a rollout explains it; a case's second analysis gives the whole analysis again; the Change planner asks for a number it was not given and no longer assumes one; the forms of the answers show the choices and ask for the reasons first. An agent whose built-in text was edited keeps the edited text.
 - **A reply at high effort or above may take 64,000 tokens**, its thinking included, on a Claude model (16,000 before): the most urgent cases' analyses had the least room for their answer. The spending limits hold as before.
 - **An agent is told more where it works**: that nobody is there to answer, in a job's hand-over; what Watson runs, where it checks a command; and the nodes' operating systems, for the Script reviewer.
+- **More test cases ship for the agents**: Wiggins, the alert diagnosis, a case sent back, a changed parameter and a request that leaves its number open, each asked in the job's own words.
 - **A test case an agent fails says why each point was missed**, in the grader's words, and a whole test of the instructions in force counts as the check of the agent's baseline: the console does not pay for the same cases again at its next start.
 
 ### Fixed

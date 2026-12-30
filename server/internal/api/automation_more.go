@@ -349,24 +349,10 @@ func (s *Server) weighScripts(r *http.Request, cluster string, production bool, 
 	if !sherlock {
 		return items, "Sherlock weighs these values again when the run is asked for, and may still ask for approval."
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Changed parameters: %s\n", strings.Join(changed, ", "))
-	for _, l := range s.toldValues(r.Context(), cluster, scripts, sensitive, before, after, changed) {
-		b.WriteString("- " + l + "\n")
-	}
-	for _, i := range items {
-		if i.Decision != automation.ImpactSafe {
-			continue
-		}
-		for _, sc := range scripts {
-			if v, ok := sc.Version(i.Version); ok && sc.Name == i.Script {
-				fmt.Fprintf(&b, "\n--- %s v%d ---\n%s\n", i.Script, i.Version, v.Text)
-			}
-		}
-	}
+	question := impactQuestion(changed, s.toldValues(r.Context(), cluster, scripts, sensitive, before, after, changed), items, scripts)
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	text, err := s.opts.Sherlock.CompleteAs(ctx, s.agentID(ai.ChangePlanner), s.watsonWho(r).Audit, cluster, "weigh a parameter change", automation.ImpactPrompt, b.String())
+	text, err := s.opts.Sherlock.CompleteAs(ctx, s.agentID(ai.ChangePlanner), s.watsonWho(r).Audit, cluster, "weigh a parameter change", automation.ImpactPrompt, question)
 	if err != nil {
 		return unweighed("it failed"), "Sherlock could not weigh this change: " + err.Error()
 	}
@@ -385,6 +371,27 @@ func (s *Server) weighScripts(r *http.Request, cluster string, production bool, 
 		said[strings.TrimSpace(x.Script)] = automation.Weighed{Decision: strings.ToLower(strings.TrimSpace(x.Decision)), Why: x.Why}
 	}
 	return automation.RaiseImpact(items, said, production), ""
+}
+
+// impactQuestion is what Sherlock is asked about a change: the parameters,
+// their values as told, and the scripts the console's own rule lets through.
+func impactQuestion(changed, told []string, items []automation.ImpactItem, scripts []automation.Script) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Changed parameters: %s\n", strings.Join(changed, ", "))
+	for _, l := range told {
+		b.WriteString("- " + l + "\n")
+	}
+	for _, i := range items {
+		if i.Decision != automation.ImpactSafe {
+			continue
+		}
+		for _, sc := range scripts {
+			if v, ok := sc.Version(i.Version); ok && sc.Name == i.Script {
+				fmt.Fprintf(&b, "\n--- %s v%d ---\n%s\n", i.Script, i.Version, v.Text)
+			}
+		}
+	}
+	return b.String()
 }
 
 // toldValues are the changed parameters' values as Sherlock is told them.

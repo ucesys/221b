@@ -34,3 +34,27 @@ func TestGoldenPrompts(t *testing.T) {
 	// tools (after M3).
 	prompttest.Check(t, "job.metric-verdict", VerdictSystem+"\n\n"+verdictTask(Alert{Name: "minio_heal_objects_errors_total", Reason: "counter", Message: "Number of objects whose heal failed."}, "lakehouse-prod"))
 }
+
+// The test cases that ship for the alert diagnosis ask as the job does
+// (PT, step 2).
+func TestTheShippedCasesAskAsTheJobsDo(t *testing.T) {
+	for id, a := range map[string]Alert{
+		"base-troubleshooter-alert-1": {Kind: "pods", Severity: SeverityError, Namespace: "shop", Name: "orders-5b7d9c-kx2lm", Status: "CrashLoopBackOff", Reason: "BackOff", Message: "Back-off restarting failed container orders"},
+		"base-troubleshooter-alert-2": {Kind: "nodes", Severity: SeverityError, Name: "worker-3", Status: "NotReady", Reason: "NodeStatusUnknown", Message: "Kubelet stopped posting node status."},
+	} {
+		a.Cluster = "local"
+		w := setup(t)
+		w.s.o.Alerts = func(context.Context) []Alert { return []Alert{a} }
+		w.s.RegisterBuiltins()
+		w.agents.text = "Fine.\n\n```json\n{\"findings\": []}\n```"
+		on(t, w.s, KindAlert, Change{Clusters: &[]string{"local"}})
+		if _, err := w.s.RunNow(context.Background(), KindAlert, Person{Email: "bob"}); err != nil {
+			t.Fatal(err)
+		}
+		w.s.Wait()
+		w.agents.mu.Lock()
+		task := w.agents.calls[len(w.agents.calls)-1].Task
+		w.agents.mu.Unlock()
+		prompttest.Case(t, id, task)
+	}
+}
