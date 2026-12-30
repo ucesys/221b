@@ -17,6 +17,8 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Acting on an anomaly takes the role that works the cases**: opening a case for it, diagnosing, dismissing and restoring it are for those named by `cases.approverRoles` or `issues.operatorRoles`, an Admin and a SuperAdmin as built in. The drawer offers them to nobody else.
 - **Applying a metrics source's Role adds to what is there**: where a Role and RoleBinding `221b-metrics` exist already, their other rules and accounts stay, and the card says so.
 - **More of a command is hidden where it is recorded**: every form of a label selector, and a line that was refused or cannot be read, when it labels or annotates a Secret.
+- **A reply at high effort or above may take 64,000 tokens**, its thinking included, on a Claude model (16,000 before): the most urgent cases' analyses had the least room for their answer. The spending limits hold as before.
+- **An agent is told more where it works**: that nobody is there to answer, in a job's hand-over; what Watson runs, where it checks a command; and the nodes' operating systems, for the Script reviewer.
 
 ### Fixed
 
@@ -36,6 +38,17 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Alerts keeps Prometheus' alerts when a refresh fails**, marked as last read, and shows those of a cluster that takes longer than 15 seconds to answer.
 - **Open signature on an early warning opens the signature**, not the list.
 - **Install monitoring can be proposed again** after its card was refused, discarded or lapsed: the application kept for it is removed with it.
+- **On production a changed parameter waits when Sherlock's answer about it cannot be read**, or leaves out a script. An answer in prose, cut, or naming a script without its version let the value through at once. Sherlock is told the value before and after, but never a secret's.
+- **A likely cause stays likely**: a case's second analysis, its RCA's draft and Sherlock in its conversation were told it as the cause.
+- **A long case's analysis reads its latest messages**, where it read the first twenty, and a report's triage the reporter's latest ten.
+- **Wiggins is told when lines were left out for length.** It was told that nothing had changed when the rollout before the trouble was the first line to go; the last five changes now stay.
+- **Text from outside stays in its place**: a wiki source could pass for a person's correction, a title on the page for the console's words, and a Prometheus rule's message for the person's question.
+- **Moving into AIOps no longer ends a conversation with Sherlock** on a model that checks its earlier thinking against its instructions.
+- **A job's run says when its agent's reply was cut** at its length limit, and fails when the model refused; both counted as finished.
+- **A second try for a job's findings keeps the task and its validation rules**, and a case's analysis, an RCA's draft and a report's triage have one too.
+- **The daily digest says what it was not given**: on a busy day it covered the newest 300 records and called them the day.
+- **Mycroft is given a page whole to rewrite**, up to 64 KiB; a page over 16 KiB lost its end.
+- **Sherlock's short form is no longer told to use two tools it does not have**, and the tools' descriptions say their own windows and pages right.
 
 ## 0.15.0 (2026-12-22)
 
