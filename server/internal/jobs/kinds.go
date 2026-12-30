@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -297,13 +298,21 @@ func (s *Service) runAlert(ctx context.Context, env *RunEnv) (Outcome, error) {
 }
 
 // digestLines are what the digest summarizes: the audit log's last day,
-// and the runs of the jobs, newest first, at most so many.
+// and the runs of the jobs, newest first, at most so many. A list that is
+// cut ends with what it leaves out, so that a digest of a busy day does not
+// read as one of its last hours.
 func (s *Service) digestLines(ctx context.Context, since time.Time) ([]string, []string) {
 	var events, runs []string
 	if s.o.Audit != nil {
 		if list, err := s.o.Audit.Events(ctx); err == nil {
+			left := map[string]int{}
+			total := 0
 			for _, e := range list {
-				if e.Time.Before(since) || len(events) >= 300 {
+				if e.Time.Before(since) {
+					continue
+				}
+				if total++; len(events) >= 300 {
+					left[e.Action]++
 					continue
 				}
 				who := e.Who.Email
@@ -322,14 +331,28 @@ func (s *Service) digestLines(ctx context.Context, since time.Time) ([]string, [
 				}
 				events = append(events, line)
 			}
+			if n := total - len(events); n > 0 {
+				var by []string
+				for _, a := range slices.Sorted(maps.Keys(left)) {
+					by = append(by, fmt.Sprintf("%s %d", a, left[a]))
+				}
+				events = append(events, fmt.Sprintf("(the newest %d of the day's %d records; the %d older ones, by action: %s)", len(events), total, n, strings.Join(by, ", ")))
+			}
 		}
 	}
 	if rec, err := s.loadRuns(ctx); err == nil {
+		total := 0
 		for _, r := range rec.Runs {
-			if r.Started.Before(since) || len(runs) >= 100 {
+			if r.Started.Before(since) {
+				continue
+			}
+			if total++; len(runs) >= 100 {
 				continue
 			}
 			runs = append(runs, fmt.Sprintf("%s %s %s: %s, %d findings (%d cases opened or reopened), %d proposals, $%.2f %s", r.Started.UTC().Format("2006-01-02 15:04"), r.ID, r.Label, r.Status, len(r.Findings), r.Open(), len(r.Proposals), r.CostUSD, r.Note))
+		}
+		if n := total - len(runs); n > 0 {
+			runs = append(runs, fmt.Sprintf("(the newest %d of the day's %d runs; %d older ones left out)", len(runs), total, n))
 		}
 	}
 	return events, runs
