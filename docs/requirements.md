@@ -1662,3 +1662,18 @@ It is built in four steps, each useful without the next:
 - [ ] **M4. Learn**: signatures suggested from closed cases, similar cases, the Capacity review. *Moved to the next release* (the owner, December 22, 2026): 0.15.0 is released with M1 to M3 and what was built after M3.
 
 This phase changes one line of the Scope above, changed with M1: the console keeps a history of its alerts (and, from M3, a small snapshot of a case's evidence), and still no metrics or logs; it reads metrics from each cluster's own Prometheus.
+
+## Home: one row for each problem
+
+Asked for on December 30, 2026, and agreed the same day, for 0.15.1. Nothing is built. The home page of MX-59 becomes one list with a row for each problem, in place of its six lists. A row gathers the alerts, anomalies, early warnings, case and proposed change of one problem, tied by what 221B has recorded, and ends in the one step that moves it for the person looking. Under the list are the last 24 hours of each cluster, with the changes marked, and beside it what is coming and what the agents did. Someone who sees a few namespaces gets their apps in place of the clusters. The design, with each requirement and how it is proved, is [home.md](home.md). The session that builds it starts from [home-handover.md](home-handover.md).
+
+It is built in six steps, each useful without the next:
+
+- [ ] **1. The rules**: HM-01 to HM-05, what shares a row, what starts one, how severe it is, the order and the step, as a package with no input or output
+- [ ] **2. The server's answer**: HM-06 to HM-11, everything that waits for approval, what is late, a cluster that cannot be reached, each person's rights, and 3 seconds for each source
+- [ ] **3. The page**: HM-12 to HM-17, the heading, an opened row, *Take it*, marks and keyboard; the page of MX-59 goes
+- [ ] **4. The last 24 hours**: HM-18 to HM-21, the bars, the changes, the table of clusters or namespaces, and the record of when 221B was watching
+- [ ] **5. What comes, what was done, and a quiet day**: HM-22 to HM-26
+- [ ] **6. The apps**: HM-27
+
+Once built it replaces the page of MX-59 and the card of GS-06; Getting started stays in the top bar (MX-40) and in Settings.

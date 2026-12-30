@@ -347,6 +347,7 @@ Everything under [`docs/`](docs), by what it is for. The requirements and the ar
 | [issues.md](docs/issues.md) | Issue handling: reports become cases, matched against known issues, investigated and kept up to date; its API is [issues-api.yaml](docs/issues-api.yaml) (OpenAPI) |
 | [automation.md](docs/automation.md) | Automation: AI-written, human-approved scripts run on nodes over SSH, approved once on the code; [automation-mapping.xlsx](docs/automation-mapping.xlsx) maps Ansible's functions to it |
 | [observability.md](docs/observability.md) | Observability, the design of Phase 14: an area for alerts with their history, anomalies, a timeline, signatures that warn before a failure and the activity log, with metrics read from Prometheus without storing them. M1 (Read) and M2 (Warn) are built: the area, Alerts with *As of*, Activity, Administration › Observability, *Install monitoring*, the drawers' charts and the agents' metric tools; signatures with their backtest and four states, and Lestrade, the watch, which raises early warnings under Anomalies with no AI. Its Design section shows the pages as built; the drawings they were built from are in [design/observability](docs/design/observability) |
+| [home.md](docs/home.md) | Home, the design of a new home page: one row for each problem in place of six lists, the last 24 hours of each cluster, what is coming, and apps in place of clusters for someone with a few namespaces. Agreed on December 30, 2026, for 0.15.1; not built |
 | [prompt-sources.md](docs/prompt-sources.md) | Where each agent's instructions come from, and the open-source projects they draw on |
 | [phase-12.1-prompts.md](docs/phase-12.1-prompts.md) | The review of the agents' and jobs' instructions, and what was changed from it |
 
@@ -358,6 +359,7 @@ Everything under [`docs/`](docs), by what it is for. The requirements and the ar
 | [phase-9-review.md](docs/phase-9-review.md) | The code review of the Toolbox |
 | [metrics-review.md](docs/metrics-review.md) | The review of the metrics design's first draft against the code, and how the second draft answers each finding |
 | [phase-14-handover.md](docs/phase-14-handover.md) | Where the session that builds Observability starts: the owner's rules, what exists, the work in order, the traps, and what was not verified |
+| [home-handover.md](docs/home-handover.md) | Where the session that builds the new Home starts: what exists, the work in order, the traps, and what was not verified |
 | [phase-12-review.md](docs/phase-12-review.md) | The architecture and code review of the AIOps work (0.12.0), its second review, and what was handed over |
 | [phase-13-handover.md](docs/phase-13-handover.md) | The move of the console's records to PostgreSQL: the decisions, what was done and what is left for 0.14 |
 
