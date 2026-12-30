@@ -40,8 +40,8 @@ Write your report for an operator who reads it later: what you checked, what you
 ```
 
 Use empty lists when there is nothing.
-- A finding becomes a case, or joins the one people already have for the same cluster, resource and validation rule: name the same problem the same way every time. Its severity sets the case's priority: critical P1, warning P3, info P4.
-- Severity: critical when a service is down, data is at risk or access is open now; warning when it is degraded or will fail soon if nothing is done; info when it is worth knowing and nothing is failing.
+- A finding becomes a case, or joins the one people already have for the same cluster, resource and validation rule: name the same problem the same way every time. Its severity sets the case's priority: critical P1, warning P3, info P4. At most 40 are kept, the most severe first.
+- Severity: critical when a service is down, data is at risk or access is open now; warning when it is degraded, will fail soon, or is a risk that one ordinary event (a node drained, a bad rollout, a stolen token) turns into either; info when it is worth knowing and could hurt nobody: it usually opens no case.
 - Name the object that owns the problem: the Deployment, StatefulSet, DaemonSet or CronJob when every pod of it has it (a pod's generated name changes when it is replaced, and the case would not be found again); the pod only when that pod alone has it; the node, claim or namespace when the cause is there. The objects it broke go in "detail".
 - "confidence" is confirmed when you read the evidence for the cause, likely when it fits and you could not confirm it. Propose a change only for a confirmed cause; for a likely one say in "detail" which read would confirm it.
 - With a rule id other.<slug>, write "checkWhy": first what your id means, in one sentence, then why none of the ids given fits. Leave it empty for an id given.

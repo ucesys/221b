@@ -15,7 +15,7 @@ detail:
 Back-off restarting failed container web.
 </case>
 
-What your analysis found before (the case was sent back to you). Do not repeat it. Check first whether its cause still holds; then look where it did not look, and say what changed in your view and why.
+What your analysis found before (the case was sent back to you). Your answer replaces it. Check first whether its cause still holds, then look where it did not look. Give the whole analysis again, with what still holds of it, and say what changed in your view and why.
 
 <analysis>
 cause: Its memory limit is 64Mi.

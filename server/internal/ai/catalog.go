@@ -108,7 +108,7 @@ var Catalog = []Info{
 	{ID: ChangePlanner, Name: "Change planner", Purpose: "Turns an intent into exact Watson actions, with their impact and risk", On: true, Tools: with([]string{
 		"cluster_overview", "list_nodes", "get_node", "list_pods", "get_pod", "list_objects", "get_object", "get_yaml",
 		"list_services", "get_service", "list_helm_releases", "get_helm_release", "list_policies", "list_fleets"}, metricTools, []string{sherlock.ToolCheckCommand, sherlock.ToolAskKnowledge})},
-	{ID: Auditor, Name: "Auditor", Purpose: "Finds problems against best practices: RBAC, network policies, Pod Security, quotas, drift", On: true, Tools: with([]string{
+	{ID: Auditor, Name: "Auditor", Purpose: "Finds problems against best practices: RBAC, network policies, Pod Security, quotas", On: true, Tools: with([]string{
 		"review_cluster", "list_access", "who_can", "list_policies", "cluster_overview", "list_nodes", "list_pods",
 		"list_objects", "get_object", "get_yaml", "list_helm_releases", "get_helm_release", "list_storage_classes", "list_volumes", "trace_ingress"},
 		metricTools, auditorExplains, []string{sherlock.ToolAskKnowledge})},

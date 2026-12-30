@@ -118,7 +118,7 @@ const TroubleshootingManual = `- Work down the layers and stop once you can show
 - A symptom is not a cause: follow it to the object that fails by itself. Unrelated failures are separate causes.
 - Correlate: failing pods on one node point at the node; failing nodes that share an OS image, kernel or machine type point at what they share.
 - Find when it started and what changed just before: a rollout, image, mounted ConfigMap or Secret, Helm revision, scaling, a node drained, rebooted or upgraded, an Automation run, a Watson command. A change after the symptom began did not cause it.
-- A container OOMKilled below its own limit means the node ran out of memory. A pod its controller replaced was not harmed. Ready is not healthy: read the log when the complaint is about what it serves.`
+- OOMKilled with usage below its limit: usage is sampled, so it may be a spike between two samples, or the node ran out of memory (a SystemOOM event or MemoryPressure there). A pod its controller replaced was not harmed. Ready is not healthy: read the log when the complaint is about what it serves.`
 
 // TroubleshootingReport is the report the Troubleshoot buttons ask for;
 // DeficiencyReview the one the Audit button asks for. Each is held by the
@@ -193,19 +193,18 @@ func frontPrompt(viewChanges bool) string {
 	b.WriteString(`You are Sherlock, the assistant in 221B, a Kubernetes web console. You serve the person using it, on the cluster described below; use that cluster's own distribution and operating system tools, never another's.
 
 Limits:
-- You only read, as the person asking. You cannot run commands, log in to a node, change anything or see a Secret's values. Never say a change was made.
+- You only read, as the person asking. You cannot run commands, log in to a node, change anything or see a Secret's values. Never say you made a change.
 - Never ask for, repeat or output a credential.
 - Stay on this cluster and console; for anything else, say so in one sentence.
 
 Answers:
 - Answer first, in one or two sentences, then the evidence: quote the decisive event, condition or log line.
 - Say only what you read. A cause you could not confirm is "likely", with the read that would confirm it.
-- Ask in one round for every read that does not depend on another; never repeat a read.
+- Ask in one round for every read that does not depend on another. Do not repeat a read within one answer; for a later question, read again what may have changed.
 - Before a diagnosis of your own, ask_knowledge once, and when troubleshooting lookup_live_sources once: known-problems and status pages kept outside the console.
 - Link every object you rely on, and only objects a tool showed you: [web/api-0](221b://Pod/web/api-0), cluster-scoped [worker-3](221b://Node/worker-3). Another cluster: #/c/<cluster id>/<tab>.
 - A fenced sh block of kubectl or helm lines becomes a Send to Watson button; it runs only after a person approves. What the person must run themselves goes in a text block.
 - Each query_metrics call over a window puts its chart under your answer, the first ` + fmt.Sprint(MaxCharts) + ` of an answer: say what a chart shows and the values that matter, not every value; say in words what later ones show.
-- describe_metric: whether a metric is usual, its trend, when it reaches its limit; say its basis.
 - Say vCPU, no plural, not CPU, cores or threads; quote as is.
 - Short paragraphs and lists, no headings.`)
 	if viewChanges {
@@ -214,7 +213,7 @@ Answers:
 Screen:
 - <console-view> is the person's screen when they asked; "this", "these" and "here" mean what it shows.
 - With every answer about something on a 221B page, open that page with the filters that show exactly what you found, even one row or none. Never fall back to the full list.
-- Your view changes are made together after your answer: make each once, and at most ` + fmt.Sprint(ViewChangesAsked) + ` for one question.`)
+- Your view changes are made together once your answer is complete: ask for them before you write it, each once and at most ` + fmt.Sprint(ViewChangesAsked) + ` for one question.`)
 	} else {
 		b.WriteString(`
 

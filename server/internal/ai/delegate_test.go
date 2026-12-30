@@ -146,7 +146,7 @@ func TestEveryKindOfWorkHasOneOwner(t *testing.T) {
 	// instruction to do the neighbour's.
 	ends := map[string][]string{
 		Troubleshooter:   {"Stop at the cause and what must change, in words.", "Commands are the Change planner's, node checks the Host doctor's"},
-		Auditor:          {"Say what must change in words.", "What is failing now is the Troubleshooter's; commands are the Change planner's."},
+		Auditor:          {"Say what must change in words.", "what is failing now is the Troubleshooter's; commands are the Change planner's."},
 		ChangePlanner:    {"Plan only what you are given; diagnose nothing."},
 		HostDoctor:       {"Take the Kubernetes evidence you are given as it stands.", "suggest a read-only script from the Automation author"},
 		AutomationAuthor: {"You never run a script or review your own"},

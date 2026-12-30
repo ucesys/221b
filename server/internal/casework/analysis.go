@@ -555,7 +555,7 @@ func task(req request, cluster, instructions string) string {
 			// The case was sent back (PM-J5): the earlier analysis, what people
 			// wrote on the case since, which may say why, and what to do
 			// with both.
-			b.WriteString("What your analysis found before (the case was sent back to you). Do not repeat it. Check first whether its cause still holds; then look where it did not look, and say what changed in your view and why.\n\n")
+			b.WriteString("What your analysis found before (the case was sent back to you). Your answer replaces it. Check first whether its cause still holds, then look where it did not look. Give the whole analysis again, with what still holds of it, and say what changed in your view and why.\n\n")
 			b.WriteString(jobs.Quote("analysis", strings.Join(was, "\n")))
 			b.WriteString("\n\n")
 			if len(c.Messages) > 0 {
