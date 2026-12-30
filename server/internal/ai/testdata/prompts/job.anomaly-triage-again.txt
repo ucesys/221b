@@ -5,5 +5,5 @@ Your answer below did not check: its verdict is "maybe"; it is case, watch or di
 </answer>
 
 ```json
-{"verdict": "case", "reason": "one or two sentences a person can check", "confidence": "medium", "title": "a case's title, for a case", "priority": "P3"}
+{"harm": "what is harmed or will be soon, or none", "explained": "what in the task explains it, or nothing", "verdict": "case|watch|dismiss", "reason": "one or two sentences a person can check", "confidence": "low|medium|high", "title": "a case's title, for a case", "priority": "P2|P3|P4, for a case"}
 ```

@@ -97,6 +97,8 @@ type chartPart struct {
 	head   string
 	points []metrics.Point
 	unread string
+	// say writes a value in the unit the anomaly's sentence uses.
+	say func(float64) string
 }
 
 // datedSections are the dated lists, in the order the packet says them.
@@ -117,6 +119,7 @@ func (w *Watch) packet(ctx context.Context, a *Anomaly) triagePacket {
 	harm := w.readHarm(ctx, a.Cluster, now).of(a.Object)
 	parts := packetParts{anomaly: w.anomalyPart(ctx, a, harm), dated: map[string][]packetLine{}, matches: map[string][]string{}}
 	parts.chart = w.chartPart(ctx, a, from, to)
+	parts.chart.say = saying(a)
 	parts.dated["changes"] = w.changeLines(ctx, a, from, to)
 	parts.dated["events"] = w.eventLines(a, from, to)
 	parts.dated["alerts"] = w.alertLines(ctx, a, from, to)
@@ -216,7 +219,11 @@ func renderPacket(p packetParts) string {
 		c.WriteString("\n" + p.chart.unread)
 	}
 	for _, pt := range p.chart.points {
-		fmt.Fprintf(&c, "\n%s %s", pt.T.UTC().Format("01-02 15:04"), packetNumber(pt.V))
+		say := p.chart.say
+		if say == nil {
+			say = packetNumber
+		}
+		fmt.Fprintf(&c, "\n%s %s", pt.T.UTC().Format("01-02 15:04"), say(pt.V))
 	}
 	parts = append(parts, jobs.Quote("chart", c.String()))
 	empty := map[string]string{
@@ -255,7 +262,20 @@ func linesText(list []packetLine, empty string, left int) string {
 	return strings.Join(out, "\n")
 }
 
-// number is a value as the packet says it: four significant figures.
+// saying writes an anomaly's values as its sentence does: 3.17 GiB, not
+// 3.4e+09, which a light model has to convert before it can compare.
+func saying(a *Anomaly) func(float64) string {
+	declared, metric := unitOfCheck(a.Check), a.Finding.Metric
+	return func(v float64) string {
+		if math.IsNaN(v) || math.IsInf(v, 0) || stats.UnitName(declared, metric) == "" {
+			return packetNumber(v)
+		}
+		return stats.Value(v, declared, metric)
+	}
+}
+
+// packetNumber is a value of no known unit as the packet says it: four
+// significant figures.
 func packetNumber(v float64) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return "none"
@@ -284,16 +304,13 @@ func objectWords(o firetest.Object) string {
 // anomalyPart is the anomaly and its finding, with the harm on its object
 // (MX-67).
 func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly, harm Harm) string {
-	f := a.Finding
+	f, say := a.Finding, saying(a)
 	var b strings.Builder
 	fmt.Fprintf(&b, "check: %s\nobject: %s\nsentence: %s\n", a.Check, objectWords(a.Object), clipText(a.Sentence, 500))
 	fmt.Fprintf(&b, "found by: %s (%s)\n", f.Kind, FindingWords(f.Kind))
 	fmt.Fprintf(&b, "began: %s; confirmed: %s\n", when(firstTime(f.Onset, a.Began)), confirmedWords(a))
 	if f.Metric != "" {
 		fmt.Fprintf(&b, "metric: %s\n", f.Metric)
-	}
-	if unit := stats.UnitName(unitOfCheck(a.Check), f.Metric); unit != "" {
-		fmt.Fprintf(&b, "its values below and in the chart are in: %s\n", unit)
 	}
 	if a.Risk.Level != "" {
 		fmt.Fprintf(&b, "risk, rated with no AI: %s. %s\n", a.Risk.Level, a.Risk.Reason)
@@ -309,7 +326,7 @@ func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly, harm Harm) string {
 	}
 	fmt.Fprintf(&b, "signs of harm on it now: %s\n", harm.Words())
 	if f.Leak != nil {
-		fmt.Fprintf(&b, "leak: %s\n", leakWords(*f.Leak))
+		fmt.Fprintf(&b, "leak: %s\n", leakWords(*f.Leak, say))
 	}
 	if f.Together != nil {
 		fmt.Fprintf(&b, "its other metric: %s\n", togetherWords(*f.Together))
@@ -317,21 +334,21 @@ func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly, harm Harm) string {
 	if f.Peers != nil && f.Peers.Of > 0 {
 		fmt.Fprintf(&b, "replicas showing it: %d of %d\n", f.Peers.Showing, f.Peers.Of)
 	}
-	fmt.Fprintf(&b, "value now: %s; usual level: %s\n", packetNumber(f.Value), packetNumber(f.Baseline))
+	fmt.Fprintf(&b, "value now: %s; usual level: %s\n", say(f.Value), say(f.Baseline))
 	switch p := w.profileOf(ctx, a); {
 	case p == nil:
 	case p.Counter && p.Constant == nil:
 		// A counter's percentiles are of its running total: its usual range
 		// is what it rises by in an hour.
-		fmt.Fprintf(&b, "usual range: a counter, up by at most %s in any hour of its profile's history\n", packetNumber(p.MaxHourlyIncrease))
+		fmt.Fprintf(&b, "usual range: a counter, up by at most %s in any hour of its profile's history\n", say(p.MaxHourlyIncrease))
 	default:
-		fmt.Fprintf(&b, "usual range: %s to %s (its profile's 1st to 99th percentile; median %s)\n", packetNumber(p.Low), packetNumber(p.High), packetNumber(p.Median))
+		fmt.Fprintf(&b, "usual range: %s to %s (its profile's 1st to 99th percentile; median %s)\n", say(p.Low), say(p.High), say(p.Median))
 	}
 	if f.Profile != "" {
 		fmt.Fprintf(&b, "profile: %s\n", f.Profile)
 	}
 	if f.Limit != nil {
-		fmt.Fprintf(&b, "limit: %s (%s)\n", packetNumber(f.Limit.Value), firstNonEmpty(f.Limit.Text, "its limit"))
+		fmt.Fprintf(&b, "limit: %s (%s)\n", say(f.Limit.Value), firstNonEmpty(f.Limit.Text, "its limit"))
 	}
 	if f.Peers != nil && f.Peers.Words != "" {
 		fmt.Fprintf(&b, "peers: %s\n", f.Peers.Words)
@@ -407,7 +424,7 @@ func FindingWords(kind string) string {
 // leakWords say what the leak test found (MX-63): its stage, how long it
 // climbed, on how many pods, whether their vCPU followed it, its restarts
 // and its ceiling.
-func leakWords(l stats.Leak) string {
+func leakWords(l stats.Leak, say func(float64) string) string {
 	s := fmt.Sprintf("stage %s; its floor climbed for %s", firstNonEmpty(l.Stage, "none"), hoursWords(l.ClimbFor))
 	if l.PodsOf > 0 {
 		s += fmt.Sprintf(", on %d of %d pods", l.Pods, l.PodsOf)
@@ -421,7 +438,7 @@ func leakWords(l stats.Leak) string {
 		s += fmt.Sprintf("; its pods restarted or were killed %s while it climbed", plural(l.Restarts, "once", fmt.Sprintf("%d times", l.Restarts)))
 	}
 	if l.Ceiling != 0 {
-		s += "; it stays at " + packetNumber(l.Ceiling)
+		s += "; it stays at " + say(l.Ceiling)
 	}
 	return s
 }

@@ -86,7 +86,7 @@ func TestWigginsIsNotAskedAboutALowRisk(t *testing.T) {
 	}
 	calls := w.runner.asked()
 	if len(calls) != 1 || !strings.Contains(calls[0].Task, "risk, rated with no AI: medium. An alert is open on it: pod alert on query-engine-7c8b5-m9q4z, failed: OOMKilled.") ||
-		!strings.Contains(calls[0].Task, "are in: bytes") {
+		!strings.Contains(calls[0].Task, "GiB; usual level: ") {
 		t.Fatalf("the question: %+v", calls)
 	}
 	if l := w.w.triageEvent(&a, Triage{ID: "t"}, t0).Label; !strings.HasPrefix(l, "Triage of A-1, workload.memory-floor on query-engine at ") {

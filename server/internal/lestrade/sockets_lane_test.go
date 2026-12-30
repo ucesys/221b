@@ -155,7 +155,7 @@ func TestSocketsAndOpenFilesAreNamedInThePacketAndTheRiskMX80(t *testing.T) {
 			Leak: &stats.Leak{Stage: stats.LeakClimbing, ClimbFor: 10 * time.Hour, Pods: 1, PodsOf: 3}}
 		a := Anomaly{Cluster: "c1", Check: c.check, Object: leakEngine, Finding: f}
 		got := m.w.anomalyPart(context.Background(), &a, Harm{Read: true})
-		if !strings.Contains(got, "its values below and in the chart are in: "+c.unit+"\n") || !strings.Contains(got, "leak: stage climbing") {
+		if !strings.Contains(got, "value now: 500 "+c.unit+"; usual level: 400 "+c.unit+"\n") || !strings.Contains(got, "leak: stage climbing") {
 			t.Errorf("%s's packet:\n%s", c.check, got)
 		}
 		load := farAbove

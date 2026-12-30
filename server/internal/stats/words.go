@@ -75,6 +75,9 @@ func UnitName(declared, metric string) string {
 		unitBytesPerSec: "bytes a second", unitPerSec: "events a second"}[u]
 }
 
+// Value says a value in the unit a metric's sentences use: "3.17 GiB".
+func Value(v float64, declared, metric string) string { return value(v, unitFor(declared, metric)) }
+
 // unitFor is the unit a catalogue gives (a metrics.Unit constant), or the
 // one the metric's name says when it gives none.
 func unitFor(declared, metric string) unit {

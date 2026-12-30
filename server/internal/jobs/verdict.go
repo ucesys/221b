@@ -164,7 +164,7 @@ func verdictTask(a Alert, cluster string) string {
 Answer in one or two sentences, then end with exactly one fenced block of JSON, and nothing after it:
 
 `+"```json"+`
-{"credible": true, "why": "one sentence a person can check"}
+{"why": "one sentence a person can check", "credible": true|false}
 `+"```", cluster, Quote("metric", "name: "+a.Name+"\ntype: "+firstNonEmpty(a.Reason, "unknown")+"\nhelp: "+firstNonEmpty(a.Message, "none")))
 }
 
@@ -214,7 +214,7 @@ func (s *Service) runVerdict(ctx context.Context, env *RunEnv) (Outcome, bool, e
 	}
 	b, ok := readVerdict(res.Text)
 	if !ok && strings.TrimSpace(res.Text) != "" {
-		again, err := env.Complete(ctx, a.Cluster, VerdictSystem, RepairTask+"\n\n"+Quote("answer", clip(res.Text, maxRepairAnswer))+"\n\nThe block is "+"```json\n"+`{"credible": true, "why": "one sentence"}`+"\n```")
+		again, err := env.Complete(ctx, a.Cluster, VerdictSystem, RepairTask+"\n\n"+Quote("answer", clip(res.Text, maxRepairAnswer))+"\n\nThe block is "+"```json\n"+`{"why": "one sentence", "credible": true|false}`+"\n```")
 		if err == nil {
 			b, ok = readVerdict(again.Text)
 		}

@@ -269,7 +269,7 @@ type triageAnswer struct {
 }
 
 // triageForm is the answer's form, as the task and the repair give it.
-const triageForm = "```json\n" + `{"verdict": "case", "reason": "one or two sentences a person can check", "confidence": "medium", "title": "a case's title, for a case", "priority": "P3"}` + "\n```"
+const triageForm = "```json\n" + `{"harm": "what is harmed or will be soon, or none", "explained": "what in the task explains it, or nothing", "verdict": "case|watch|dismiss", "reason": "one or two sentences a person can check", "confidence": "low|medium|high", "title": "a case's title, for a case", "priority": "P2|P3|P4, for a case"}` + "\n```"
 
 // checkTriage reads and checks an answer: its block (or the answer itself,
 // when it is JSON alone), its verdict, reason and confidence, and for a
@@ -325,9 +325,7 @@ func triageTask(clusterName, cluster, packet string) string {
 
 Answer with exactly one fenced block of JSON, and nothing after it:
 
-%s
-
-verdict is case, watch or dismiss; confidence is low, medium or high; title and priority (P2, P3 or P4) are for a case only.`, clusterName, cluster, packet, triageForm)
+%s`, clusterName, cluster, packet, triageForm)
 }
 
 // repairTriage asks once more, with what was wrong and the answer.

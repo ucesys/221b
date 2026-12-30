@@ -9,12 +9,11 @@ sentence: query-engine: memory working set moved from 2.1 GiB to 3.4 GiB.
 found by: level-shift (a level shift)
 began: 2026-12-16 09:10 UTC; confirmed: 2026-12-16 09:25 UTC, by an open alert there
 metric: container_memory_working_set_bytes
-its values below and in the chart are in: bytes
 risk, rated with no AI: medium. An alert is open on it: pod alert on query-engine-7c8b5-m9q4z, failed: OOMKilled.
 signs of harm on it now: An alert is open on it: pod alert on query-engine-7c8b5-m9q4z, failed: OOMKilled.
 its other metric: vCPU rose by 4% over the same span: the two did not move together
 replicas showing it: 1 of 3
-value now: 3.4e+09; usual level: 2.1e+09
+value now: 3.4 GiB; usual level: 2.1 GiB
 profile: oscillating
 peers: 1 of 3 replicas
 detail: memory working set moved from 2.1 GiB to 3.4 GiB
@@ -24,12 +23,12 @@ basis: median of 30 minutes against 4.0 × MAD of its profile
 <chart>
 the series, as written: sum(container_memory_working_set_bytes{namespace="analytics",pod=~"query-engine-.+"})
 from 2026-12-16 07:10 UTC to 2026-12-16 09:40 UTC; time (UTC) and value:
-12-16 07:40 2.1e+09
-12-16 08:10 2.1e+09
-12-16 08:40 2.1e+09
-12-16 09:10 3.4e+09
-12-16 09:40 3.4e+09
-12-16 10:10 3.4e+09
+12-16 07:40 2.1 GiB
+12-16 08:10 2.1 GiB
+12-16 08:40 2.1 GiB
+12-16 09:10 3.4 GiB
+12-16 09:40 3.4 GiB
+12-16 10:10 3.4 GiB
 </chart>
 
 <changes>
@@ -67,7 +66,5 @@ None for this check or this object.
 Answer with exactly one fenced block of JSON, and nothing after it:
 
 ```json
-{"verdict": "case", "reason": "one or two sentences a person can check", "confidence": "medium", "title": "a case's title, for a case", "priority": "P3"}
+{"harm": "what is harmed or will be soon, or none", "explained": "what in the task explains it, or nothing", "verdict": "case|watch|dismiss", "reason": "one or two sentences a person can check", "confidence": "low|medium|high", "title": "a case's title, for a case", "priority": "P2|P3|P4, for a case"}
 ```
-
-verdict is case, watch or dismiss; confidence is low, medium or high; title and priority (P2, P3 or P4) are for a case only.

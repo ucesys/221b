@@ -1005,15 +1005,15 @@ func TestGoldenTriagePrompts(t *testing.T) {
 	a := &Anomaly{ID: "a1", Kind: AlertKindAnomaly, Cluster: "c1", Check: "workload.memory-floor", Sentence: "query-engine: memory working set moved from 2.1 GiB to 3.4 GiB.",
 		Object: leakEngine, Confirmed: true, ConfirmedAt: &confirmed, ConfirmedBy: ConfirmedAlert, Began: at,
 		Number: 123, Risk: Risk{Level: RiskMedium, Reason: "An alert is open on it: pod alert on query-engine-7c8b5-m9q4z, failed: OOMKilled."},
-		Finding: stats.Finding{Kind: stats.FindingLevelShift, Metric: "container_memory_working_set_bytes", Value: 3.4e9, Baseline: 2.1e9, Profile: stats.ProfileOscillating,
+		Finding: stats.Finding{Kind: stats.FindingLevelShift, Metric: "container_memory_working_set_bytes", Value: 3.4 * (1 << 30), Baseline: 2.1 * (1 << 30), Profile: stats.ProfileOscillating,
 			Detail: "memory working set moved from 2.1 GiB to 3.4 GiB", Basis: "median of 30 minutes against 4.0 × MAD of its profile",
 			Peers: &stats.Peers{Of: 3, Showing: 1, Words: "1 of 3 replicas"}, Together: &stats.Together{Other: "vCPU", Change: 0.04}}}
 	harm := Harm{Read: true, Alerts: []string{"pod alert on query-engine-7c8b5-m9q4z, failed: OOMKilled"}}
 	w := New(Options{Now: func() time.Time { return at.Add(30 * time.Minute) }})
 	p := packetParts{anomaly: w.anomalyPart(context.Background(), a, harm), dated: map[string][]packetLine{}, matches: map[string][]string{}}
-	p.chart = chartPart{head: "the series, as written: sum(container_memory_working_set_bytes{namespace=\"analytics\",pod=~\"query-engine-.+\"})\nfrom 2026-12-16 07:10 UTC to 2026-12-16 09:40 UTC; time (UTC) and value:"}
+	p.chart = chartPart{head: "the series, as written: sum(container_memory_working_set_bytes{namespace=\"analytics\",pod=~\"query-engine-.+\"})\nfrom 2026-12-16 07:10 UTC to 2026-12-16 09:40 UTC; time (UTC) and value:", say: saying(a)}
 	for i := 0; i < 6; i++ {
-		p.chart.points = append(p.chart.points, metrics.Point{T: at.Add(time.Duration(i-3) * 30 * time.Minute), V: map[bool]float64{true: 2.1e9, false: 3.4e9}[i < 3]})
+		p.chart.points = append(p.chart.points, metrics.Point{T: at.Add(time.Duration(i-3) * 30 * time.Minute), V: map[bool]float64{true: a.Finding.Baseline, false: a.Finding.Value}[i < 3]})
 	}
 	p.dated["changes"] = []packetLine{{at: at.Add(-10 * time.Minute), text: "2026-12-16 09:00 UTC change on Deployment analytics/query-engine: rollout of Deployment query-engine"}}
 	p.dated["alerts"] = []packetLine{{at: at.Add(-5 * time.Minute), text: "2026-12-16 09:05 UTC pod alert on Pod analytics/query-engine-7c8b5-m9q4z, failed, still active: OOMKilled"}}

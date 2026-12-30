@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/sherlock"
 	"github.com/ucesys/221b/server/internal/watson"
 )
@@ -150,8 +151,15 @@ func TestARunOfTheInstructionsInForceChecksTheBaseline(t *testing.T) {
 	if _, err := w.ai.RunTests(ctx, Wiggins, TestOptions{By: "ann", Effort: "low"}); err != nil {
 		t.Fatal(err)
 	}
-	// Only Wiggins', which ran at another effort, is still to be checked.
-	if n := asked(); n == 0 || n > 4 {
+	// Only Wiggins', which ran at another effort, is still to be checked: an
+	// answer and a grading for each case.
+	cases := 0
+	for _, c := range BaseTests() {
+		if c.Agent == Wiggins {
+			cases++
+		}
+	}
+	if n := asked(); n == 0 || n > 2*cases {
 		t.Fatalf("the start asked %d times", n)
 	}
 	if n := asked(); n != 0 {
@@ -160,5 +168,26 @@ func TestARunOfTheInstructionsInForceChecksTheBaseline(t *testing.T) {
 	v, err := w.ai.Instructions(ctx, Auditor)
 	if err != nil || v.BaselineCheck == nil || v.BaselineCheck.By != "ann" || v.BaselineCheck.Cases == 0 {
 		t.Fatalf("the Auditor's check: %+v, %v", v.BaselineCheck, err)
+	}
+}
+
+// The scripts of the cases that ship for the Script reviewer have a header
+// the console reads, so that what is wrong with them is what the case is
+// about (PT-17).
+func TestTheReviewersCasesHaveAHeaderTheConsoleReadsPT17(t *testing.T) {
+	n := 0
+	for _, c := range BaseTests() {
+		if c.Agent != ScriptReviewer {
+			continue
+		}
+		n++
+		_, script, _ := strings.Cut(c.Question, "Review this script:\n")
+		h, found := automation.ParseHeader(script)
+		if script == "" || h.Privilege != automation.PrivilegeElevated || len(found) != 0 {
+			t.Errorf("%s: %+v %+v", c.ID, h, found)
+		}
+	}
+	if n == 0 {
+		t.Error("no case for the Script reviewer")
 	}
 }

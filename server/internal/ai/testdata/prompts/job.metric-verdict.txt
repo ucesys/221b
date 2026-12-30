@@ -11,5 +11,5 @@ help: Number of objects whose heal failed.
 Answer in one or two sentences, then end with exactly one fenced block of JSON, and nothing after it:
 
 ```json
-{"credible": true, "why": "one sentence a person can check"}
+{"why": "one sentence a person can check", "credible": true|false}
 ```

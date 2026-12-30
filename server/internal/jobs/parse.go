@@ -22,8 +22,8 @@ Write your report for an operator who reads it later: what you checked, what you
 ` + "```json" + `
 {"findings": [{"severity": "critical|warning|info", "check": "a validation rule's id given above, or other.<slug>", "title": "one line", "detail": "what and why", "evidence": ["what you saw, quoted"], "cluster": "cluster id", "resource": "namespace/Kind/name, Kind/name, or empty for the cluster", "confidence": "confirmed|likely", "expected": false, "expectedWhy": "", "checkWhy": ""}],
  "proposals": [{"title": "what to change, one line", "reasoning": "why", "cluster": "cluster id", "fixes": [1], "commands": ["kubectl ..."], "impact": "what changes for whom, how to undo it, and the read that shows it worked", "risk": "low|medium|high", "evidence": [{"kind": "log|event|fact|finding", "text": "...", "ref": "namespace/Kind/name"}]}],
- "rechecked": [{"check": "the rule id of a fix to re-check", "resource": "its object", "still": true, "evidence": "what you read"}],
- "covered": ["EX-4"]}
+ "rechecked": [{"check": "the rule id of a fix to re-check", "resource": "its object", "still": true|false|null, "evidence": "what you read"}],
+ "covered": ["EX-<n>"]}
 ` + "```" + `
 
 Use empty lists when there is nothing.

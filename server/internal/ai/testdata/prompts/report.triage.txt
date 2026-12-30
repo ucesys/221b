@@ -27,7 +27,7 @@ KI-3 (investigating, incident): Payments time out; symptoms: payment fails
 End with exactly one fenced block of JSON, and nothing after it:
 
 ```json
-{"service": "the service's id from the list, or empty when unsure", "confidence": 0,
+{"service": "the service's id from the list, or empty when unsure", "confidence": <0 to 100>,
  "cause": "the cause in one line, or empty", "evidence": ["what you saw, quoted, with the object it is on"],
  "technical": "for operators: what is wrong, where, why, what you checked",
  "plain": "for the reporter, in their words: what is wrong and what happens next; name no namespace, pod, node, host or other internal name, and nothing they do not use",

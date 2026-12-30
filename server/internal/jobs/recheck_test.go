@@ -410,7 +410,7 @@ func TestWhatAnExceptionCoveredReachesTheRouterFX04(t *testing.T) {
 	if in := router.last(t); fmt.Sprint(in.Covered) != "[{prod EX-4}]" {
 		t.Fatalf("the router was given %v", in.Covered)
 	}
-	if !strings.Contains(OutputFormat, `"covered": ["EX-4"]`) {
+	if !strings.Contains(OutputFormat, `"covered": ["EX-<n>"]`) {
 		t.Fatal("the output format does not ask for it")
 	}
 }
