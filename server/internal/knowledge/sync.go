@@ -1359,10 +1359,10 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		text.WriteString("\nPages that may need changing, as they read now:\n")
 		for _, p := range paths {
 			if pg, ok := proposed[p]; ok {
-				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, inTags(pg.Title), inTags(clip(pg.Body, 16<<10)))
+				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, inTags(pg.Title), inTags(clip(pg.Body, maxPageBytes)))
 			} else if f, ok := files[p]; ok {
 				pg := ParsePage(f)
-				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, inTags(pg.Title), inTags(clip(pg.Body, 16<<10)))
+				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, inTags(pg.Title), inTags(clip(pg.Body, maxPageBytes)))
 			}
 		}
 	}
