@@ -19,6 +19,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **More of a command is hidden where it is recorded**: every form of a label selector, and a line that was refused or cannot be read, when it labels or annotates a Secret.
 - **A reply at high effort or above may take 64,000 tokens**, its thinking included, on a Claude model (16,000 before): the most urgent cases' analyses had the least room for their answer. The spending limits hold as before.
 - **An agent is told more where it works**: that nobody is there to answer, in a job's hand-over; what Watson runs, where it checks a command; and the nodes' operating systems, for the Script reviewer.
+- **A test case an agent fails says why each point was missed**, in the grader's words, and a whole test of the instructions in force counts as the check of the agent's baseline: the console does not pay for the same cases again at its next start.
 
 ### Fixed
 

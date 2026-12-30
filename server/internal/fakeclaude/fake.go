@@ -1167,22 +1167,30 @@ func (f *Fake) chat(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
-// grade answers a grading request: {"points":[…]}, true for each numbered
-// point the answer contains.
+// grade answers a grading request: {"points":[{"why":…,"made":…}]}, made for
+// each numbered point the answer contains.
 func grade(q string) string {
 	answer := q
 	if i, j := strings.Index(q, "<answer>"), strings.Index(q, "</answer>"); i >= 0 && j > i {
 		answer = q[i+len("<answer>") : j]
 	}
 	answer = strings.ToLower(answer)
-	var got []bool
+	type graded struct {
+		Why  string `json:"why"`
+		Made bool   `json:"made"`
+	}
+	var got []graded
 	if i, j := strings.Index(q, "<points>"), strings.Index(q, "</points>"); i >= 0 && j > i {
 		for _, line := range strings.Split(strings.TrimSpace(q[i+len("<points>"):j]), "\n") {
 			_, point, ok := strings.Cut(line, ". ")
 			if !ok {
 				continue
 			}
-			got = append(got, strings.Contains(answer, strings.ToLower(strings.TrimSpace(point))))
+			g := graded{Why: "the answer has its words", Made: strings.Contains(answer, strings.ToLower(strings.TrimSpace(point)))}
+			if !g.Made {
+				g.Why = "the answer does not have its words"
+			}
+			got = append(got, g)
 		}
 	}
 	b, _ := json.Marshal(map[string]any{"points": got})

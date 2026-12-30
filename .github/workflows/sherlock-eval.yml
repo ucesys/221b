@@ -1,8 +1,9 @@
 # Sherlock's evaluation (P5-06), nightly: the simulator's sample problems
 # (a pending pod, a failed Helm upgrade, a drain blocked by a budget, a
 # LoadBalancer without an address and six more), each asked of Sherlock
-# through the Claude API and graded by the facts the answer must name. It
-# fails below 9 of 10. It needs the repository secret ANTHROPIC_API_KEY;
+# through the Claude API and graded by the facts the answer must name, and
+# each agent's own test cases. It fails below 9 of 10, and below an agent's
+# floor (hack/agents-eval.py). It needs the repository secret ANTHROPIC_API_KEY;
 # without it the run checks the plumbing against the simulator's fake API.
 name: Sherlock evaluation
 
@@ -55,5 +56,7 @@ jobs:
           path: |
             bin/sherlock-eval.md
             bin/sherlock-eval.json
+            bin/agents-eval.md
+            bin/agents-eval.json
           if-no-files-found: ignore
           retention-days: 30

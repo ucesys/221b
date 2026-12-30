@@ -17,7 +17,14 @@
 # own), else a throwaway one in Docker, of the image CI pins
 # (POSTGRES_IMAGE in hack/base-images.env).
 #
+# Before that, every agent is asked its own test cases, those that ship
+# with the console (hack/agents-eval.py, PT step 2): with the key it fails
+# below each agent's floor, without it every case must end with an answer.
+# DAILY_USD (10) is the most a run may spend, all agents together.
+#
 #   ANTHROPIC_API_KEY=... MODEL=claude-opus-5-5 hack/sherlock-eval.sh
+#   AGENTS=wiggins,auditor SHERLOCK=false hack/sherlock-eval.sh  # these agents' cases alone
+#   AGENTS=none hack/sherlock-eval.sh                            # Sherlock's problems alone
 set -euo pipefail
 # shellcheck source=hack/lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -27,6 +34,7 @@ MODEL=${MODEL:-claude-opus-5-5}
 MIN=${MIN:-9}
 UI_MIN=${UI_MIN:-90}
 REPORT=${REPORT:-$ROOT/bin/sherlock-eval.md}
+AGENTS_REPORT=${AGENTS_REPORT:-$ROOT/bin/agents-eval.md}
 SIM_PORT=${SIM_PORT:-7460}
 PORT=${PORT:-8460}
 DB_PORT=${DB_PORT:-8461}
@@ -90,32 +98,27 @@ start_console() {
 # saves Sherlock's settings, and then again with sign-in off for the
 # evaluation, as before.
 start_console -auth-mode oidc -oidc-issuer "http://127.0.0.1:$SIM_PORT/oidc" -oidc-client-id 221b -oidc-client-secret 221b-secret -admin-groups platform-admins
-python3 - "http://127.0.0.1:$PORT" "$MODEL" "${DAILY_USD:-10}" "${MONTHLY_USD:-100}" <<'PY'
-import http.cookiejar, json, sys, urllib.parse, urllib.request
-base, model, daily, monthly = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
-web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-# The console sends the browser to the provider's form, whose fields are
-# the request it was sent with; signed in, it goes on to next (no page:
-# this console is built without the web UI).
-form = urllib.parse.urlsplit(web.open(base + "/signin/start?next=/api/v1/me", timeout=30).geturl())
-fields = dict(urllib.parse.parse_qsl(form.query))
-fields.update(email="admin@corp.example", password="password")
-me = json.load(web.open(urllib.parse.urlunsplit(form._replace(query="")), urllib.parse.urlencode(fields).encode(), timeout=30))
-if not me.get("admin"):
-    sys.exit(f"the simulator's administrator is not one in the console: {me}")
-s = {"clusters": {"local": True}, "model": model, "dailyUSD": daily, "monthlyUSD": monthly}
-put = urllib.request.Request(base + "/api/v1/sherlock/config", json.dumps(s).encode(), method="PUT",
-                             headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
-web.open(put, timeout=30)
-PY
+# The administrator also has the agents' own test cases run (each agent's
+# Run the test), which nobody else may.
+status=0
+floors=()
+if [ -n "${ANTHROPIC_API_KEY:-}" ]; then floors=(--floors); fi
+endstep
+step "Ask each agent its own test cases"
+python3 hack/agents-eval.py "http://127.0.0.1:$PORT" --model "$MODEL" --daily "${DAILY_USD:-10}" --monthly "${MONTHLY_USD:-100}" \
+  --agents "${AGENTS:-}" --report "$AGENTS_REPORT" "${floors[@]}" || status=$?
+endstep
+if [ "${SHERLOCK:-true}" = false ]; then
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$AGENTS_REPORT" ]; then cat "$AGENTS_REPORT" >> "$GITHUB_STEP_SUMMARY"; fi
+  exit $status
+fi
+step "Ask Sherlock about each sample problem"
 kill "$console"
 wait "$console" || true
 start_console
-endstep
-
-step "Ask Sherlock about each sample problem"
-status=0
 bin/221b-eval -console "http://127.0.0.1:$PORT" -report "$REPORT" -min "$MIN" -ui-min "$UI_MIN" -metrics -scenarios "$scenarios" "${require[@]}" || status=$?
 endstep
-if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"; fi
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  for r in "$REPORT" "$AGENTS_REPORT"; do if [ -f "$r" ]; then cat "$r" >> "$GITHUB_STEP_SUMMARY"; fi; done
+fi
 exit $status

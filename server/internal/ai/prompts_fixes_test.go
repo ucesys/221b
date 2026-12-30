@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"slices"
@@ -96,5 +97,68 @@ func TestCheckCommandIsToldWhatWatsonRunsPT28(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Error("no agent has check_command")
+	}
+}
+
+// A point missed says why, in the grader's words, so that a failed case can
+// be understood without asking again.
+func TestAMissedPointSaysWhy(t *testing.T) {
+	w := setup(t, nil)
+	ctx := context.Background()
+	if _, err := w.ai.SaveTest(ctx, TestCase{Agent: Wiggins, Name: "two points", Question: "Say alpha.", Expect: Expect{Points: []string{"omega omega"}}}, "ann"); err != nil {
+		t.Fatal(err)
+	}
+	run, err := w.ai.RunTests(ctx, Wiggins, TestOptions{By: "ann"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range run.Results {
+		if r.Name == "two points" {
+			if got := strings.Join(r.Why, "; "); got != "it missed: omega omega (the answer does not have its words)" {
+				t.Fatalf("why: %q", got)
+			}
+			return
+		}
+	}
+	t.Fatal("the case did not run")
+}
+
+// Whoever tests the instructions in force to the end has checked the
+// agent's baseline: the console does not ask, and pay for, the same cases
+// again when it starts. A test of a draft, or at another effort, checks
+// something else.
+func TestARunOfTheInstructionsInForceChecksTheBaseline(t *testing.T) {
+	baselines := map[string]string{}
+	for _, a := range Catalog {
+		baselines[a.ID] = "Be brief."
+	}
+	w := setup(t, baselines)
+	ctx := context.Background()
+	asked := func() int {
+		w.fake.Reset()
+		w.ai.CheckBaselines(ctx)
+		return len(w.fake.Requests())
+	}
+	for _, a := range Catalog {
+		if a.ID == Wiggins || a.ID == Summarizer { // the Summarizer is off as it ships
+			continue
+		}
+		if run, err := w.ai.RunTests(ctx, a.ID, TestOptions{By: "ann"}); err != nil || !run.Complete() {
+			t.Fatalf("%s: %+v, %v", a.ID, run.Error, err)
+		}
+	}
+	if _, err := w.ai.RunTests(ctx, Wiggins, TestOptions{By: "ann", Effort: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	// Only Wiggins', which ran at another effort, is still to be checked.
+	if n := asked(); n == 0 || n > 4 {
+		t.Fatalf("the start asked %d times", n)
+	}
+	if n := asked(); n != 0 {
+		t.Fatalf("a second start asked %d times", n)
+	}
+	v, err := w.ai.Instructions(ctx, Auditor)
+	if err != nil || v.BaselineCheck == nil || v.BaselineCheck.By != "ann" || v.BaselineCheck.Cases == 0 {
+		t.Fatalf("the Auditor's check: %+v, %v", v.BaselineCheck, err)
 	}
 }

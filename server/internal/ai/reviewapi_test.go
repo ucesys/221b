@@ -193,7 +193,7 @@ func TestTheEstimatePricesGradingOnTheAgentsModelReview13(t *testing.T) {
 	}
 	graded, plain := estimate([]string{"CrashLoopBackOff"}), estimate(nil)
 	opus, _ := sherlock.ModelOf("claude-opus-5-5")
-	want := opus.Cost(sherlock.Usage{InputTokens: 1500, OutputTokens: 100})
+	want := opus.Cost(sherlock.Usage{InputTokens: 1600, OutputTokens: 160})
 	if got := graded - plain; math.Abs(got-want) > 1e-9 {
 		t.Fatalf("a grading priced at $%.6f, want Opus's $%.6f", got, want)
 	}
