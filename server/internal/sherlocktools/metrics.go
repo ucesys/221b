@@ -123,6 +123,12 @@ var windowProps = map[string]string{
 	"window": "string|How long the window is, back from its end, as Prometheus writes durations: 30m, 6h, 2d (default 1h, at most 90d). The store keeps data only so far back.",
 }
 
+// sixHours is the window of the tools that look back six hours when none is
+// given; longest is the most they read.
+func sixHours(longest string) string {
+	return "string|How long the window is, back from its end, as Prometheus writes durations: 30m, 6h, 2d (default 6h, at most " + longest + "). The store keeps data only so far back."
+}
+
 func metricsSchema(required []string, own map[string]string) json.RawMessage {
 	props := map[string]string{}
 	for k, v := range windowProps {

@@ -149,8 +149,9 @@ func statsSchema(required []string, own map[string]string) json.RawMessage {
 // tools.
 var statTools = []tool{
 	{
-		def: sherlock.ToolDef{Name: "describe_metric", Description: "A metric's profile on a workload, node or volume claim: what kind of series it is (constant, a quiet counter, seasonal, oscillating, noisy, trending), its usual range (median, the 1st and 99th percentiles), its cycle, its trend per hour, its limit and how long until it reaches it at that trend; and, over the time window, whether it is on course to its limit. Read from the profile the console keeps, or made now over what the store holds when there is none, saying so. Never the samples. Without a metric, every profile kept for the object.", InputSchema: statsSchema([]string{"kind", "name"}, map[string]string{
+		def: sherlock.ToolDef{Name: "describe_metric", Description: "A metric's profile on a workload, node or volume claim: what kind of series it is (constant, a quiet counter, seasonal, oscillating, noisy, trending), its usual range (median, the 1st and 99th percentiles), its cycle, its trend per hour, its limit and how long until it reaches it at that trend; and, over the time window, whether it is on course to its limit. Read from the profile the console keeps, or made now over what the store holds when there is none, saying so: say which with any figure you quote. Never the samples. Without a metric, every profile kept for the object.", InputSchema: statsSchema([]string{"kind", "name"}, map[string]string{
 			"metric": "string|The metric's name (container_memory_working_set_bytes) or a catalogue key (workload.memory-floor); none for every profile kept of the object.",
+			"window": sixHours("90d"),
 		})},
 		label: func(in map[string]any) string {
 			return "Describe " + firstOf(str(in, "metric"), "the metrics") + " of " + objectLabel(in)
@@ -189,11 +190,12 @@ var statTools = []tool{
 		run:   (*Toolbox).backtestSignature,
 	},
 	{
-		def: sherlock.ToolDef{Name: "incident_timeline", Description: "Everything that happened on and around an object in the time window, in order: Helm revisions, Watson commands and approved changes, rollouts and replica changes, pods deleted, nodes cordoned, restarts with their reason, node conditions, metric moments, trends, anomalies and early warnings, alerts of Kubernetes and of the cluster's Prometheus, and cases, each with its source. Without an object, the whole cluster. At most 50 lines; the window is at most 7 days (default 6h).", InputSchema: metricsSchema(nil, map[string]string{
+		def: sherlock.ToolDef{Name: "incident_timeline", Description: "Everything that happened on and around an object in the time window, in order: Helm revisions, Watson commands and approved changes, rollouts and replica changes, pods deleted, nodes cordoned, restarts with their reason, node conditions, metric moments, trends, anomalies and early warnings, alerts of Kubernetes and of the cluster's Prometheus, and cases, each with its source. Without an object, the whole cluster. At most 50 lines.", InputSchema: metricsSchema(nil, map[string]string{
 			"kind":      "enum:Pod,Deployment,StatefulSet,DaemonSet,Node,PersistentVolumeClaim|The object's kind; none for the whole cluster.",
 			"namespace": "string|Its namespace (none for a node).",
 			"name":      "string|Its name.",
 			"show":      "enum:everything,changes,kubernetes,alerts,anomalies|Which lines (default everything); kubernetes is restarts and node conditions.",
+			"window":    sixHours("7d"),
 		})},
 		label: func(in map[string]any) string {
 			if str(in, "name") == "" {

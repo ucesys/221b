@@ -149,7 +149,7 @@ var tools = append(append([]tool{
 		run:   (*Toolbox).overview,
 	},
 	{
-		def: sherlock.ToolDef{Name: "list_alerts", Description: "What needs attention: pods failing to start or pending (with the scheduler's reason), recently recovered pods, node problems and volume claims waiting, each with its recent warning events. Acknowledged alerts say who acknowledged them.", InputSchema: toolSchema(nil, map[string]string{
+		def: sherlock.ToolDef{Name: "list_alerts", Description: "What needs attention in Kubernetes: pods failing to start or pending (with the scheduler's reason), recently recovered pods, node problems and volume claims waiting, each with its recent warning events. Acknowledged alerts say who acknowledged them. The alerts of the cluster's own Prometheus are not here: they are on Observability › Alerts.", InputSchema: toolSchema(nil, map[string]string{
 			"kind": "enum:pod,node,pvc|Only alerts of this kind (pvc: volume claims).", "namespace": "string|Only this namespace.", "include_recovered": "boolean|Include pods that failed and recovered (default false).",
 		})},
 		label: func(in map[string]any) string { return "Read the alerts" + suffixIf(" in ", str(in, "namespace")) },
@@ -376,7 +376,7 @@ var tools = append(append([]tool{
 		run: (*Toolbox).watsonHistory,
 	},
 	{
-		def: sherlock.ToolDef{Name: "audit_log", Description: "The console's audit log, newest first, as Administration › Audit log shows it: action, who, cluster, target, outcome, detail and from where; and every action among the events kept. Only for a SuperAdmin, as that page is.", InputSchema: toolSchema(nil, map[string]string{
+		def: sherlock.ToolDef{Name: "audit_log", Description: "The console's audit log, newest first, as Observability › Activity › Audit log shows it: action, who, cluster, target, outcome, detail and from where; and every action among the events kept. Only for a SuperAdmin, as that page is.", InputSchema: toolSchema(nil, map[string]string{
 			"query": "string|Only events with every one of these words.", "action": "string|Only this action or the actions under it (watson, watson.command, automation, ai.agent, …).", "outcome": "string|Only this outcome (ok, denied, failed, …).", "limit": "integer|At most this many (default 50, at most 200).",
 		})},
 		label: func(in map[string]any) string {
