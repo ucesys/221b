@@ -86,3 +86,19 @@ func TestARepliesRoomFollowsTheEffortPT07(t *testing.T) {
 		}
 	}
 }
+
+// The description of check_command says what Watson runs, so that an agent
+// that writes commands reads it where it uses it (PT-28).
+func TestCheckCommandSaysWhatWatsonRunsPT28(t *testing.T) {
+	for _, commands := range []string{"", "Watson runs get and describe."} {
+		var got string
+		for _, d := range agentToolDefs(&Agent{ID: "changePlanner", Tools: []string{ToolCheckCommand}, Commands: commands}, 0) {
+			if d.Name == ToolCheckCommand {
+				got = d.Description
+			}
+		}
+		if got == "" || !strings.HasSuffix(got, strings.TrimSpace("Nothing is run. "+commands)) {
+			t.Errorf("the description: %q", got)
+		}
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/settings"
 	"github.com/ucesys/221b/server/internal/sherlock"
+	"github.com/ucesys/221b/server/internal/watson"
 )
 
 // SettingsStore is the console's settings, where Sherlock's settings from
@@ -770,6 +771,7 @@ func (s *Service) resolve(snap snapshot, id, cluster string, names []string, ove
 		Version:      version,
 		Setup:        setup,
 		MaxTokens:    replyBound(window),
+		Commands:     watson.Commands(),
 	}
 	// Effort and Auto (AI-43, AI-44): a fixed effort is sent as it is set;
 	// what is left to Auto is picked message by message, or by a job's

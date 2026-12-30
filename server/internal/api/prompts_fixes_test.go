@@ -241,3 +241,26 @@ func TestAChangedSecretIsNamedOnlyPT01(t *testing.T) {
 		}
 	}
 }
+
+// The reviewer of a script, which is asked to check it against the nodes
+// it may run on, is given them (PT-29).
+func TestTheReviewerIsGivenTheNodesPT29(t *testing.T) {
+	e, model, kept := sherlockSays(t, clusters.EnvDevelopment, `{"findings":[],"summary":"It lists the pods. Approve as it is."}`)
+	approved(t, e.store, "reads", valuesScript)
+	review := func() string {
+		if code, body := e.do(t, "POST", "/api/v1/automation/scripts/reads/versions/1/review", ""); code != http.StatusOK {
+			t.Fatalf("%d %.300s", code, body)
+		}
+		return model.sent()
+	}
+	if got := review(); strings.Contains(got, "The nodes it may run on") {
+		t.Errorf("no node's facts are read, and it is told of nodes: %.300s", got)
+	}
+	facts, _ := json.Marshal(map[string]automation.NodeFacts{"local/w-1": {Cluster: clusters.LocalID, Node: "w-1", Facts: map[string]string{"os.name": "Ubuntu 24.04", "os.family": "debian", "pkg.manager": "apt"}}})
+	if _, err := kept.SaveKey(context.Background(), automation.FactsKey, facts, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := review(); !strings.Contains(got, `The nodes it may run on:\n1 × Ubuntu 24.04 (debian, apt)\n\nThe script:\n#!/bin/sh`) {
+		t.Errorf("the reviewer is not given the nodes: %.600s", got)
+	}
+}

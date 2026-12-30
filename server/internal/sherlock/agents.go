@@ -65,6 +65,9 @@ type Agent struct {
 	// MaxTokens bounds one reply when the model's context is known to be
 	// small; 0 is the engine's Options.MaxTokens.
 	MaxTokens int
+	// Commands says what Watson runs (watson.Commands), for the description
+	// of check_command: this package cannot import package watson.
+	Commands string
 	// --- Effort and Auto (phase-13.1-ai, AI-43 to AI-48) ---
 	// Effort is the effort it answers at: a level, or "" for its model's
 	// own default.
@@ -164,6 +167,11 @@ const MaxHandOverDepth = 3
 // followed by that agent's name: the rules every agent keeps tell an
 // agent whose task begins so to do its own part and hand none of it on.
 const HandedBy = "Handed to you by "
+
+// NobodyThere goes with a task handed over in a job's run: an agent that
+// asks a person when something is open would otherwise answer with
+// questions nobody reads.
+const NobodyThere = "Nobody is at the screen: ask nothing. Decide what the evidence decides, leave out what it does not, and say so."
 
 // HandOverHelp is what hand_over's description says (PM-D5): the agent
 // asked sees nothing of the asker's conversation, so the task and its
@@ -427,7 +435,7 @@ func agentToolDefs(a *Agent, depth int) []ToolDef {
 		out = append(out, ToolDef{Name: ToolSetupStatus, Description: "Read Getting started as the console is now: each step of setting the console up, whether it is done, dismissed or open, what is missing, why it comes where it does, and the link to the screen where it is done. Read only; it changes nothing and holds no secret.", InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)})
 	}
 	if a.allows(ToolCheckCommand) {
-		out = append(out, ToolDef{Name: ToolCheckCommand, Description: "Check kubectl or helm command lines against Watson before proposing them: for each line, whether Watson runs it or why it refuses it. Nothing is run.", InputSchema: json.RawMessage(`{"type":"object","properties":{"commands":{"type":"string","description":"One command per line."}},"required":["commands"]}`)})
+		out = append(out, ToolDef{Name: ToolCheckCommand, Description: strings.TrimSpace("Check kubectl or helm command lines against Watson before proposing them: for each line, whether Watson runs it or why it refuses it. Nothing is run. " + a.Commands), InputSchema: json.RawMessage(`{"type":"object","properties":{"commands":{"type":"string","description":"One command per line."}},"required":["commands"]}`)})
 	}
 	return out
 }
@@ -740,7 +748,9 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 	if c := strings.TrimSpace(in.Context); c != "" {
 		text += "\n\nWhat " + from.Name + " knows already:\n" + clipBytes(c, MaxHandOverContext)
 	}
-	if r.conv != nil {
+	if r.conv == nil {
+		text += "\n\n" + NobodyThere
+	} else {
 		if asked := strings.TrimSpace(q.Text); asked != "" {
 			text += "\n\nWhat the person asked, in their own words. It says what is wanted; your task is the one above:\n<question>\n" + clipBytes(asked, MaxHandOverTask) + "\n</question>"
 		}

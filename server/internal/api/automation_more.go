@@ -604,7 +604,7 @@ func (s *Server) postAutomationDraft(w http.ResponseWriter, r *http.Request) {
 	// when it is on, before anyone sees it (Phase 12).
 	reviewed := ""
 	if s.opts.AI != nil && s.opts.AI.Usable(ai.ScriptReviewer, "") == "" && strings.TrimSpace(d.Text) != "" {
-		if text, err := s.opts.Sherlock.CompleteAs(ctx, ai.ScriptReviewer, who, clusters.LocalID, "review a draft", automation.ReviewPrompt, d.Text); err == nil {
+		if text, err := s.opts.Sherlock.CompleteAs(ctx, ai.ScriptReviewer, who, clusters.LocalID, "review a draft", automation.ReviewPrompt, s.toReview(ctx, d.Text)); err == nil {
 			var rev automation.Review
 			if err := json.Unmarshal([]byte(jsonIn(text)), &rev); err != nil || rev.Summary == "" {
 				rev = automation.Review{Summary: strings.TrimSpace(text)}
@@ -656,6 +656,16 @@ func (s *Server) factsSummary(ctx context.Context) string {
 	return strings.Join(names, "\n")
 }
 
+// toReview is a script as its reviewer is sent it: after the nodes it may
+// run on, which it is asked to check it against.
+func (s *Server) toReview(ctx context.Context, text string) string {
+	facts := s.factsSummary(ctx)
+	if facts == "" {
+		return text
+	}
+	return "The nodes it may run on:\n" + facts + "\n\nThe script:\n" + text
+}
+
 func (s *Server) postAutomationReview(w http.ResponseWriter, r *http.Request) {
 	if !s.automationReady(w, r) {
 		return
@@ -679,7 +689,7 @@ func (s *Server) postAutomationReview(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("no %s v%d", name, n))
 		return
 	}
-	text, err := s.opts.Sherlock.CompleteAs(r.Context(), s.agentID(ai.ScriptReviewer), s.watsonWho(r).Audit, clusters.LocalID, "review a script", automation.ReviewPrompt, v.Text)
+	text, err := s.opts.Sherlock.CompleteAs(r.Context(), s.agentID(ai.ScriptReviewer), s.watsonWho(r).Audit, clusters.LocalID, "review a script", automation.ReviewPrompt, s.toReview(r.Context(), v.Text))
 	if err != nil {
 		jsonError(w, agentCallStatus(err), err.Error())
 		return
