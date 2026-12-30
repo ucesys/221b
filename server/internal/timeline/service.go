@@ -551,7 +551,7 @@ func (b *building) history(ctx context.Context) {
 			text += ", " + why
 		}
 		q := url.Values{"cluster": {a.Cluster}, "asOf": {a.Began.UTC().Format(time.RFC3339)}, "open": {a.Cluster + "/" + a.Key()}}
-		sev, word := alertSeverity(a.Severity, a.Reason)
+		sev, word := AlertSeverity(a.Severity, a.Reason)
 		b.add(Event{At: a.Began.UTC(), Kind: KindAlert, Text: text, Source: SourceObservabilityAlert, Link: "#/observability/alerts?" + q.Encode(), Ref: a.ID, Object: o, Severity: sev, SeverityWord: word})
 	}
 }
@@ -587,7 +587,7 @@ func (b *building) warnings(ctx context.Context) {
 				continue
 			}
 			text := named("Early warning", h.Number) + ": " + cmp.Or(h.Sentence, w.Version.Title, h.Check)
-			sev, word := signatureSeverity(cmp.Or(h.Severity, w.Version.Severity))
+			sev, word := SignatureSeverity(cmp.Or(h.Severity, w.Version.Severity))
 			b.add(Event{At: h.Began.UTC(), Kind: KindEarlyWarning, Text: strings.TrimSuffix(text, "."), Source: SourceObservability, Link: lestrade.Path(h.ID), Ref: h.ID, Object: *on, Severity: sev, SeverityWord: word})
 		}
 		if !at.After(b.req.From) {
@@ -628,7 +628,7 @@ func (b *building) anomalies(ctx context.Context) {
 			if a.Kind == lestrade.AlertKindTrend {
 				kind, text = KindTrend, trendText(a)
 			}
-			sev, word := riskSeverity(a.Risk.Level, a.Severity)
+			sev, word := RiskSeverity(a.Risk.Level, a.Severity)
 			b.add(Event{At: a.Began.UTC(), Kind: kind, Text: text, Source: SourceObservability, Link: link, Ref: a.ID, Object: o, Severity: sev, SeverityWord: word})
 		}
 		if !f.Onset.IsZero() {
@@ -666,7 +666,7 @@ func (b *building) cases(ctx context.Context) {
 		}
 		e := Event{At: sp.From.UTC(), Kind: KindCase, Text: "Case " + key + " opened", Source: SourceRecord, Link: "#/aiops/inbox/case/" + url.PathEscape(strings.TrimPrefix(strings.TrimPrefix(key, "C-"), "c-")), Ref: key, Object: b.req.Object}
 		if p, ok := priorities[strings.ToUpper(key)]; ok {
-			e.Severity, e.SeverityWord = prioritySeverity(p)
+			e.Severity, e.SeverityWord = PrioritySeverity(p)
 		}
 		b.add(e)
 	}
@@ -935,7 +935,7 @@ func (b *building) clusterAlerts(ctx context.Context) {
 			continue
 		}
 		q := url.Values{"cluster": {b.req.Cluster}, "asOf": {f.From.UTC().Format(time.RFC3339)}, "open": {b.req.Cluster + "/" + f.Key}}
-		sev, word := storeAlertSeverity(f.StoreSeverity, f.Severity)
+		sev, word := StoreAlertSeverity(f.StoreSeverity, f.Severity)
 		b.add(Event{At: f.From, About: true, Kind: KindClusterAlert, Text: fmt.Sprintf("Prometheus alert %s firing on %s", f.Name, objectWords(o)), Source: SourcePrometheusAlert, Link: "#/observability/alerts?" + q.Encode(), Ref: f.Key, Object: o, Severity: sev, SeverityWord: word})
 	}
 }

@@ -227,10 +227,10 @@ func andMore(names []string) string {
 
 // --- A line's severity, one scale for every kind (MX-75) ---
 
-// alertSeverity is an alert of the history's: failed and error are high, a
+// AlertSeverity is an alert of the history's: failed and error are high, a
 // warning or a pod pending medium, a pod that recovered low; one whose
 // container was killed out of memory is high whatever it says.
-func alertSeverity(sev, reason string) (string, string) {
+func AlertSeverity(sev, reason string) (string, string) {
 	word := sev + " (" + SourceObservabilityAlert + ")"
 	switch {
 	case reason == "OOMKilled":
@@ -245,11 +245,11 @@ func alertSeverity(sev, reason string) (string, string) {
 	return "", ""
 }
 
-// storeAlertSeverity is an alert of the cluster's Prometheus: its rule's
+// StoreAlertSeverity is an alert of the cluster's Prometheus: its rule's
 // severity label read as Observability › Alerts reads it, critical and
 // error high, warning medium, info low; a word of the rule's own, or none,
 // is as the console shows it (clusteralerts.Severity).
-func storeAlertSeverity(label, console string) (string, string) {
+func StoreAlertSeverity(label, console string) (string, string) {
 	word := strings.TrimSpace(label)
 	switch strings.ToLower(word) {
 	case "critical", "error":
@@ -266,10 +266,10 @@ func storeAlertSeverity(label, console string) (string, string) {
 	return SeverityMedium, word + " (" + SourcePrometheusAlert + ")"
 }
 
-// riskSeverity is an anomaly's or a trend's: its risk level as its last
+// RiskSeverity is an anomaly's or a trend's: its risk level as its last
 // look rated it (a person's mark included), "high risk"; one never rated
 // (of an earlier release) by its severity, as an alert's.
-func riskSeverity(level, sev string) (string, string) {
+func RiskSeverity(level, sev string) (string, string) {
 	switch level {
 	case lestrade.RiskHigh:
 		return SeverityHigh, "high risk"
@@ -278,12 +278,12 @@ func riskSeverity(level, sev string) (string, string) {
 	case lestrade.RiskLow:
 		return SeverityLow, "low risk"
 	}
-	return signatureSeverity(sev)
+	return SignatureSeverity(sev)
 }
 
-// signatureSeverity is an early warning's: its signature's severity, error
+// SignatureSeverity is an early warning's: its signature's severity, error
 // high and warning medium.
-func signatureSeverity(sev string) (string, string) {
+func SignatureSeverity(sev string) (string, string) {
 	switch sev {
 	case "error":
 		return SeverityHigh, sev
@@ -293,8 +293,8 @@ func signatureSeverity(sev string) (string, string) {
 	return "", ""
 }
 
-// prioritySeverity is a case's: P0 and P1 high, P2 medium, P3 low.
-func prioritySeverity(p int) (string, string) {
+// PrioritySeverity is a case's: P0 and P1 high, P2 medium, P3 low.
+func PrioritySeverity(p int) (string, string) {
 	word := fmt.Sprintf("P%d", p)
 	switch {
 	case p <= 1:

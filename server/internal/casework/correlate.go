@@ -47,9 +47,9 @@ func alertNode(a jobs.Alert) string {
 	return ""
 }
 
-// nodeDownStatus says whether a node's status is one of a node that
+// NodeDownStatus says whether a node's status is one of a node that
 // stopped reporting or is not ready.
-func nodeDownStatus(status string) bool {
+func NodeDownStatus(status string) bool {
 	for _, s := range []string{"Unknown", "Not ready", "NotReady"} {
 		if strings.EqualFold(strings.TrimSpace(status), s) {
 			return true
@@ -62,7 +62,7 @@ func nodeDownStatus(status string) bool {
 // cluster, among the alerts now; false when there is none.
 func nodeDown(all []jobs.Alert, cluster, node string) (jobs.Alert, bool) {
 	for _, a := range all {
-		if a.Cluster == cluster && a.Kind == "node" && a.Name == node && nodeDownStatus(a.Status) {
+		if a.Cluster == cluster && a.Kind == "node" && a.Name == node && NodeDownStatus(a.Status) {
 			return a, true
 		}
 	}
