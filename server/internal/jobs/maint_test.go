@@ -109,7 +109,7 @@ func TestAnAnswerWithoutABlockIsAskedForOnce(t *testing.T) {
 	if err != nil || len(p.Findings) != 1 || !strings.HasPrefix(p.Report, "I looked at the pods") {
 		t.Fatalf("repaired: %+v %v", p, err)
 	}
-	if len(a.tasks) != 2 || !strings.HasPrefix(a.tasks[1], RepairTask) || !strings.Contains(a.tasks[1], "<answer>\nI looked at the pods") || !strings.HasSuffix(a.tasks[1], OutputFormat) {
+	if len(a.tasks) != 2 || !strings.HasPrefix(a.tasks[1], "the task\n\n"+RepairTask) || !strings.Contains(a.tasks[1], "<answer>\nI looked at the pods") {
 		t.Errorf("the second task: %q", a.tasks)
 	}
 	if len(e.notes) != 1 || !strings.Contains(e.notes[0], "asked for the block alone, it gave one") {

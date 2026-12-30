@@ -314,7 +314,11 @@ func (t *Investigator) run(ctx context.Context, env *jobs.RunEnv) (jobs.Outcome,
 	var report strings.Builder
 	var lastErr error
 	for _, cl := range clustersFor(req.Report, services, env.Clusters) {
-		res, err := env.Ask(ctx, cl, task(req, env.ClusterName(cl), services, known, env.Instructions()))
+		var a answer
+		p, err := env.AskBlock(ctx, cl, task(req, env.ClusterName(cl), services, known, env.Instructions()), env.ClusterName(cl), func(raw []byte) bool {
+			a = answer{}
+			return json.Unmarshal(raw, &a) == nil
+		})
 		if err != nil {
 			if errors.Is(err, jobs.ErrBudget) {
 				lastErr = err
@@ -324,10 +328,7 @@ func (t *Investigator) run(ctx context.Context, env *jobs.RunEnv) (jobs.Outcome,
 			lastErr = err
 			continue
 		}
-		p := jobs.Parse(res.Text)
-		var a answer
-		if len(p.Raw) == 0 || json.Unmarshal(p.Raw, &a) != nil {
-			env.Note("%s: the answer had no block the console could read", env.ClusterName(cl))
+		if len(p.Raw) == 0 {
 			if p.Report != "" {
 				report.WriteString("## " + env.ClusterName(cl) + "\n\n" + p.Report + "\n\n")
 			}

@@ -86,3 +86,25 @@ func TestTheLatestMessagesReachTheAgentPT04(t *testing.T) {
 		t.Errorf("nothing says that messages were left out:\n%s", got)
 	}
 }
+
+// An analysis whose answer has no block the console can read is asked for
+// the block once more, as the other jobs' answers are (PT-08; PM-C6).
+func TestAnAnalysisWithNoBlockIsAskedForOnceMorePT08(t *testing.T) {
+	w := setup(t)
+	w.jobOn(t, true)
+	ctx := context.Background()
+	w.agents.answer = `{"summary": "cut here`
+	if _, err := w.svc.Create(ctx, NewCase{Title: "The shop is slow", Cluster: "prod", Resource: "shop/Deployment/web", Priority: pr(2)}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.Wait()
+	w.agents.mu.Lock()
+	tasks := append([]string(nil), w.agents.tasks...)
+	w.agents.mu.Unlock()
+	if len(tasks) != 2 || !strings.HasPrefix(tasks[1], tasks[0]) || !strings.Contains(tasks[1], "Send only the block now") || !strings.Contains(tasks[1], "<answer>") {
+		t.Fatalf("%d tasks; the last: %.600s", len(tasks), tasks[len(tasks)-1])
+	}
+	if a := w.get(t, "C-1").Analysis; a == nil || a.Error == "" {
+		t.Errorf("an analysis read from no block: %+v", a)
+	}
+}

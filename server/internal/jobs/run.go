@@ -270,11 +270,25 @@ const maxRepairAnswer = 12000
 // note says that too. what names the answer in the notes: a cluster or
 // an alert's object.
 func (e *RunEnv) AskParsed(ctx context.Context, cluster, task, what string) (Parsed, error) {
+	return e.AskBlock(ctx, cluster, task, what, func([]byte) bool { return true })
+}
+
+// AskBlock is AskParsed for a kind with a block of its own (a case's
+// analysis, a report's triage): readable says whether the block found is
+// one the kind can read. A Parsed with no Raw had none, twice.
+func (e *RunEnv) AskBlock(ctx context.Context, cluster, task, what string, readable func(raw []byte) bool) (Parsed, error) {
+	read := func(text string) Parsed {
+		p := Parse(text)
+		if len(p.Raw) > 0 && !readable(p.Raw) {
+			p.Raw = nil
+		}
+		return p
+	}
 	res, err := e.Ask(ctx, cluster, task)
 	if err != nil {
 		return Parsed{}, err
 	}
-	p := Parse(res.Text)
+	p := read(res.Text)
 	if len(p.Raw) > 0 {
 		return p, nil
 	}
@@ -282,12 +296,12 @@ func (e *RunEnv) AskParsed(ctx context.Context, cluster, task, what string) (Par
 		e.Note("%s: the agent's answer was empty", what)
 		return p, nil
 	}
-	again, err := e.Ask(ctx, cluster, RepairTask+"\n\n"+Quote("answer", clip(res.Text, maxRepairAnswer))+"\n\n"+OutputFormat)
+	again, err := e.Ask(ctx, cluster, task+"\n\n"+RepairTask+"\n\n"+Quote("answer", clip(res.Text, maxRepairAnswer)))
 	if err != nil {
 		e.Note("%s: the agent's answer had no JSON block the console could read, and asking for the block alone failed (%v): the run keeps its report and has no findings from it", what, err)
 		return p, nil
 	}
-	q := Parse(again.Text)
+	q := read(again.Text)
 	if len(q.Raw) == 0 {
 		e.Note("%s: the agent's answer had no JSON block the console could read, also when asked for the block alone: the run keeps its report and has no findings from it", what)
 		return p, nil

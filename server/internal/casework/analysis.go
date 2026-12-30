@@ -612,14 +612,16 @@ func (s *Service) run(ctx context.Context, env *jobs.RunEnv) (jobs.Outcome, erro
 		s.started(c.Number, env.RunID)
 		req.Related = s.related(ctx, c)
 	}
-	res, err := env.Ask(ctx, c.Cluster, task(req, env.ClusterName(c.Cluster), env.Instructions()))
+	var a answer
+	p, err := env.AskBlock(ctx, c.Cluster, task(req, env.ClusterName(c.Cluster), env.Instructions()), c.ID, func(raw []byte) bool {
+		a = answer{}
+		return json.Unmarshal(raw, &a) == nil
+	})
 	if err != nil {
 		return jobs.Outcome{}, err
 	}
-	p := jobs.Parse(res.Text)
 	out := jobs.Outcome{Report: p.Report}
-	var a answer
-	if len(p.Raw) == 0 || json.Unmarshal(p.Raw, &a) != nil {
+	if len(p.Raw) == 0 {
 		return out, errors.New("the Troubleshooter's answer had no block the console could read")
 	}
 	if req.Draft {
