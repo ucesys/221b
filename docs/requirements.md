@@ -1677,3 +1677,16 @@ It is built in six steps, each useful without the next:
 - [ ] **6. The apps**: HM-27
 
 Once built it replaces the page of MX-59 and the card of GS-06; Getting started stays in the top bar (MX-40) and in Settings.
+
+## The AI prompts, reviewed
+
+Asked for on December 30, 2026, on `0.15.1` after the Home documents: a review of every prompt an agent or a job is sent, and of what is around them. [prompts-review.md](prompts-review.md) has the 31 items, PT-01 to PT-31 by their number there. Fixes for 24 of them are written and tested, as commits in `prompts-fixes.mbox` and `prompts-wording.mbox`; none is on the branch. [prompts-handover.md](prompts-handover.md) says how to take them in and what is left. The owner agreed the same day to the audit's severities (PT-13), put all six gaps into `0.15.1`, and gives the API key for measuring when it is asked for.
+
+- [ ] **1. What an agent is given, and what is done with its answer**: PT-01 to PT-11, PT-22, PT-25, PT-28 and PT-29 (`prompts-fixes.mbox`)
+- [ ] **2. Measuring**: the agents' own cases in the evaluation, with a key, and cases for the jobs
+- [ ] **3. The answers' forms and the wording**: PT-12, PT-14 to PT-21 (`prompts-wording.mbox`), with the cases run before and after
+- [ ] **4. The audit's rules**: PT-13, an object and a usual severity for 33 of the 34, and `sa.token-automount` retired
+- [ ] **5. The six gaps**: PT-24 (the guides on demand), PT-23, PT-26, PT-27, PT-31 and PT-30
+- [ ] **6. The new models**: Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 in the lists
+
+They amend PM-C6, PM-J1d, PM-J5 and AU-20, and the order in which Wiggins' packet is cut (MX-46).
