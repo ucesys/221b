@@ -35,10 +35,12 @@ import (
 // on the same object and workload. A light model on a 24 GB card may have
 // an 8 to 16 thousand token window, so the packet keeps to a token budget:
 // past it, its oldest dated lines go first, whichever list they are in but
-// the early warnings' and the past outcomes that give a person's reason;
-// then the oldest of those (MX-46); then the oldest early warnings, which
-// are few and each say what usually follows; then half the chart's points, then the
-// texts are clipped.
+// the early warnings', the last few changes and the past outcomes that give
+// a person's reason; then the oldest of those outcomes (MX-46); then the
+// changes, the oldest of which is often the cause; then the oldest early
+// warnings, which are few and each say what usually follows; then half the
+// chart's points, then the texts are clipped. A list says how many of its
+// lines were left out: one cut to nothing is not one with nothing in it.
 
 // The packet's budget and bounds.
 const (
@@ -54,6 +56,8 @@ const (
 	packetWarnings = 8
 	// packetMatches bounds the known issues and the exceptions.
 	packetMatches = 5
+	// keepChanges is how many changes stay while other lines can go.
+	keepChanges = 5
 )
 
 // estimateTokens is a text's tokens, estimated: four bytes a token.
@@ -83,6 +87,9 @@ type packetParts struct {
 	chart   chartPart
 	dated   map[string][]packetLine
 	matches map[string][]string
+	// left counts the lines each list lost, which the packet says: a list
+	// cut to nothing is not a list with nothing in it.
+	left map[string]int
 }
 
 // chartPart is the chart: its head, and its points.
@@ -122,11 +129,11 @@ func (w *Watch) packet(ctx context.Context, a *Anomaly) triagePacket {
 }
 
 // fitPacket renders the parts within a budget of tokens: past it, the
-// oldest dated line of any list but the early warnings' goes first, one at
-// a time, those that give a person's reason last; then the oldest early
-// warnings; then the chart's points are
-// halved, down to 12; then each text is clipped.
+// oldest dated line goes first, one at a time, in the order oldestLine
+// gives the lists; then the chart's points are halved, down to 12; then
+// each text is clipped. Each list says how many lines it lost.
 func fitPacket(p packetParts, budget int) triagePacket {
+	p.left = map[string]int{}
 	for _, s := range datedSections {
 		list := p.dated[s]
 		slices.SortFunc(list, func(a, b packetLine) int { return b.at.Compare(a.at) })
@@ -135,6 +142,7 @@ func fitPacket(p packetParts, budget int) triagePacket {
 			most = packetWarnings
 		}
 		if len(list) > most {
+			p.left[s] += len(list) - most
 			list = list[:most]
 		}
 		p.dated[s] = list
@@ -145,13 +153,11 @@ func fitPacket(p packetParts, budget int) triagePacket {
 		if estimateTokens(text) <= budget {
 			return triagePacket{text: text, cut: cut, lines: linesOf(p)}
 		}
-		// The oldest dated line, whichever list it is in; one that gives a
-		// person's reason when no other is left, and the early warnings'
-		// last.
 		oldest, i := oldestLine(p.dated)
 		switch {
 		case oldest != "":
 			p.dated[oldest] = slices.Delete(slices.Clone(p.dated[oldest]), i, i+1)
+			p.left[oldest]++
 			cut++
 		case len(p.chart.points) > 12:
 			p.chart.points = thin(p.chart.points, len(p.chart.points)/2)
@@ -164,11 +170,16 @@ func fitPacket(p packetParts, budget int) triagePacket {
 }
 
 // oldestLine is the dated line to cut next: its list and its place there;
-// "" when none is left.
+// "" when none is left. It is the oldest one, whichever list it is in; one
+// that gives a person's reason when no other is left, then the last few
+// changes, and the early warnings last.
 func oldestLine(dated map[string][]packetLine) (string, int) {
 	rank := func(section string, l packetLine) int {
 		switch {
 		case section == warningsSection:
+			return 3
+		case section == "changes" && len(dated[section]) <= keepChanges:
+			// The change before the trouble is older than what it did.
 			return 2
 		case l.reason:
 			return 1
@@ -217,7 +228,7 @@ func renderPacket(p packetParts) string {
 		"known-issues":    "None that names it, its workload or its metric.", "exceptions": "None for this check or this object.",
 	}
 	for _, s := range []string{"changes", "events", "alerts", warningsSection, "other-anomalies"} {
-		parts = append(parts, jobs.Quote(s, linesText(p.dated[s], empty[s])))
+		parts = append(parts, jobs.Quote(s, linesText(p.dated[s], empty[s], p.left[s])))
 	}
 	for _, s := range []string{"known-issues", "exceptions"} {
 		text := empty[s]
@@ -226,17 +237,20 @@ func renderPacket(p packetParts) string {
 		}
 		parts = append(parts, jobs.Quote(s, text))
 	}
-	parts = append(parts, jobs.Quote("past-outcomes", linesText(p.dated["past-outcomes"], empty["past-outcomes"])))
+	parts = append(parts, jobs.Quote("past-outcomes", linesText(p.dated["past-outcomes"], empty["past-outcomes"], p.left["past-outcomes"])))
 	return strings.Join(parts, "\n\n")
 }
 
-func linesText(list []packetLine, empty string) string {
-	if len(list) == 0 {
+func linesText(list []packetLine, empty string, left int) string {
+	if len(list) == 0 && left == 0 {
 		return empty
 	}
 	var out []string
 	for _, l := range list {
 		out = append(out, l.text)
+	}
+	if left > 0 {
+		out = append(out, fmt.Sprintf("(%d older left out for length)", left))
 	}
 	return strings.Join(out, "\n")
 }
