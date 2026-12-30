@@ -1685,7 +1685,7 @@ Asked for on December 30, 2026, on `0.15.1` after the Home documents: a review o
 - [ ] **1. What an agent is given, and what is done with its answer**: PT-01 to PT-11, PT-22, PT-25, PT-28 and PT-29 (`prompts-fixes.mbox`)
 - [ ] **2. Measuring**: the agents' own cases in the evaluation, with a key, and cases for the jobs
 - [ ] **3. The answers' forms and the wording**: PT-12, PT-14 to PT-21 (`prompts-wording.mbox`), with the cases run before and after
-- [ ] **4. The audit's rules**: PT-13, an object and a usual severity for 33 of the 34, and `sa.token-automount` retired
+- [x] **4. The audit's rules**: PT-13, an object and a usual severity for 33 of the 34, and `sa.token-automount` retired
 - [ ] **5. The six gaps**: PT-24 (the guides on demand), PT-23, PT-26, PT-27, PT-31 and PT-30
 - [ ] **6. The new models**: Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 in the lists
 

@@ -1,6 +1,7 @@
 package views
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -161,6 +162,15 @@ func workloadName(src Source, p *corev1.Pod) string {
 	return p.Name
 }
 
+// workloadRef is workloadName with the workload's kind: Deployment/web. A
+// static pod, which its node owns, is itself.
+func workloadRef(src Source, p *corev1.Pod) string {
+	if o := controllerOf(src, p.Namespace, p.OwnerReferences); o != nil && o.Kind != "Node" {
+		return o.Kind + "/" + o.Name
+	}
+	return "Pod/" + p.Name
+}
+
 // ---------- the network plugin ----------
 
 // CNIRow says which network plugin runs and whether it enforces
@@ -238,9 +248,59 @@ type PolicyNSRow struct {
 	Quotas      []string  `json:"quotas"`
 	LimitRanges []string  `json:"limitRanges"`
 	Budgets     int       `json:"budgets"`
+	// NoProbes are the pods with a container that has neither a readiness
+	// nor a liveness probe, and LooseTags those with an image that has no
+	// tag or latest (PT-13); none when no pod is.
+	NoProbes  *PodGap `json:"noProbes,omitempty"`
+	LooseTags *PodGap `json:"looseTags,omitempty"`
 	// Hidden are the kinds the row would say something of and the person
 	// may not list (check-21).
 	Hidden []string `json:"hidden,omitempty"`
+}
+
+// PodGap counts the pods that lack something, and names the workloads
+// that run them, as Kind/name.
+type PodGap struct {
+	Pods      int      `json:"pods"`
+	Workloads []string `json:"workloads"`
+}
+
+// add counts a pod of a workload; the gap is made with its first.
+func (g *PodGap) add(workload string) *PodGap {
+	if g == nil {
+		g = &PodGap{}
+	}
+	g.Pods++
+	if !slices.Contains(g.Workloads, workload) {
+		g.Workloads = append(g.Workloads, workload)
+	}
+	return g
+}
+
+// probeless says whether a container of a pod has neither a readiness nor
+// a liveness probe. A Job's pods run to their end and need none.
+func probeless(p *corev1.Pod) bool {
+	for _, r := range p.OwnerReferences {
+		if r.Kind == "Job" {
+			return false
+		}
+	}
+	return slices.ContainsFunc(p.Spec.Containers, func(c corev1.Container) bool { return c.ReadinessProbe == nil && c.LivenessProbe == nil })
+}
+
+// looseTag says whether an image names no fixed version: no tag, or
+// latest, and no digest.
+func looseTag(image string) bool {
+	if image == "" || strings.Contains(image, "@") {
+		return false
+	}
+	_, tag, _ := strings.Cut(image[strings.LastIndex(image, "/")+1:], ":")
+	return tag == "" || tag == "latest"
+}
+
+func hasLooseTag(p *corev1.Pod) bool {
+	loose := func(c corev1.Container) bool { return looseTag(c.Image) }
+	return slices.ContainsFunc(p.Spec.Containers, loose) || slices.ContainsFunc(p.Spec.InitContainers, loose)
 }
 
 // Cut leaves of a namespace's row what someone may see who may list its
@@ -288,6 +348,15 @@ func namespacePolicyRow(src Source, name string, now time.Time) (any, bool) {
 			continue
 		}
 		r.Pods++
+		if bare, loose := probeless(p), hasLooseTag(p); bare || loose {
+			w := workloadRef(src, p)
+			if bare {
+				r.NoProbes = r.NoProbes.add(w)
+			}
+			if loose {
+				r.LooseTags = r.LooseTags.add(w)
+			}
+		}
 		if p.Spec.HostNetwork {
 			r.HostNetwork++
 			continue

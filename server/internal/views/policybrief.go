@@ -115,6 +115,8 @@ func briefPolicy(row any) any {
 		out := PolicyNSBrief{PolicyNSRow: r, Baseline: psaBrief(r.Baseline, &n), Restricted: psaBrief(r.Restricted, &n)}
 		out.Names = n.text()
 		out.PolicyNSRow.Baseline, out.PolicyNSRow.Restricted = PSAResult{}, PSAResult{}
+		// Only review_cluster reads these; no part of the page shows them.
+		out.NoProbes, out.LooseTags = nil, nil
 		return out
 	}
 	return row

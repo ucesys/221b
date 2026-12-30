@@ -58,3 +58,18 @@ func TestTheShippedCasesAskAsTheJobsDo(t *testing.T) {
 		prompttest.Case(t, id, task)
 	}
 }
+
+// The one that ships for the nightly audit asks as the job does.
+func TestTheShippedCaseAsksAsTheAuditDoes(t *testing.T) {
+	w := setup(t)
+	w.s.RegisterBuiltins()
+	w.agents.text = "Fine.\n\n```json\n{\"findings\": []}\n```"
+	on(t, w.s, KindAudit, Change{Clusters: &[]string{"local"}})
+	if _, err := w.s.RunNow(context.Background(), KindAudit, Person{Email: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	w.s.Wait()
+	w.agents.mu.Lock()
+	defer w.agents.mu.Unlock()
+	prompttest.Case(t, "base-auditor-nightly-1", w.agents.calls[len(w.agents.calls)-1].Task)
+}

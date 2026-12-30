@@ -736,6 +736,9 @@ type Kind struct {
 	// names one for each finding, or other.<slug>; a kind without one
 	// makes no findings to route.
 	Checks []Check
+	// Uses says of a rule, by id, what its finding names and how severe
+	// it usually is (PT-13); a rule without a line is told by its words.
+	Uses map[string]RuleUse
 	// Run does one run; External is a job that runs elsewhere instead.
 	Run      func(ctx context.Context, env *RunEnv) (Outcome, error)
 	External *External

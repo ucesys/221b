@@ -49,7 +49,7 @@ const (
 	AuditTask = `Find what has gone wrong or become risky, using review_cluster first and then the access, policy and storage tools:
 - RBAC risks: bindings to cluster-admin or to wildcard rules, who can read Secrets, exec into pods or create pods in other namespaces, ServiceAccounts with more than they need.
 - Volumes nearly full (85% or more of their capacity) or claims that cannot bind.
-- Practices not met: Pod Security levels, namespaces without network policies, containers without resource requests, limits or probes, quotas missing on shared namespaces.
+- Practices not met: Pod Security levels, namespaces without network policies, containers without resource requests, memory limits or probes, images with no fixed tag, quotas missing on shared namespaces.
 - Reliability: workloads with one replica, several replicas and no disruption budget, budgets that let no pod go, drains that are blocked.
 - Platform: kubelets too far from the control plane's version, admission webhooks that fail closed and do not answer, Helm releases failed or pending, ServiceAccounts with long-lived tokens.`
 	AlertTask = `First decide what the alert is: a problem now; one that has already recovered (say what it was and whether it will come back: info, or warning when it keeps returning); or the system working as intended (an expected finding). When other alerts on the same node or workload fired with it (list_alerts), find the one cause, name it once on the object that owns it, and say which alerts it explains.
@@ -73,6 +73,7 @@ func (s *Service) RegisterBuiltins() {
 		Budget:      Budget{RunUSD: 4, DayUSD: 4},
 		Schedulable: true,
 		Checks:      AuditChecks,
+		Uses:        AuditUses,
 		Run:         s.runAudit})
 	s.o.Kinds.Register(Kind{ID: KindAlert, Label: "Alert diagnosis", Agent: agentTroubleshooter, AgentName: "Troubleshooter", Order: 30,
 		Does:     "A diagnosis on each new alert, ready when someone opens it",
