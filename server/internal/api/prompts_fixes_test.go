@@ -1,7 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -122,6 +125,87 @@ func TestAValueNobodyCouldWeighWaitsOnProductionPT01(t *testing.T) {
 				t.Errorf("the question does not say the value before and after: %.400s", q)
 			}
 		})
+	}
+}
+
+// boundAPI answers as the current Claude models do: a thinking block sent
+// back behind other instructions or other tools than it was made with is
+// refused.
+type boundAPI struct {
+	next http.Handler
+	mu   sync.Mutex
+	// made is what stood before each reply: its instructions and tools.
+	made    map[int][sha256.Size]byte
+	refused int
+}
+
+func (b *boundAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var req struct {
+		System   json.RawMessage
+		Tools    json.RawMessage
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+	}
+	if json.Unmarshal(body, &req) != nil || len(req.Messages) == 0 {
+		b.next.ServeHTTP(w, r)
+		return
+	}
+	before := sha256.Sum256(append(append([]byte(nil), req.System...), req.Tools...))
+	b.mu.Lock()
+	n, bad := 0, false
+	for _, m := range req.Messages {
+		if m.Role != "assistant" {
+			continue
+		}
+		if was, ok := b.made[n]; ok && was != before && bytes.Contains(m.Content, []byte(`"thinking"`)) {
+			bad = true
+		}
+		n++
+	}
+	if bad {
+		b.refused++
+	} else {
+		b.made[n] = before
+	}
+	b.mu.Unlock()
+	if bad {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid signature in thinking block. The block is bound to a different conversation."}}`)
+		return
+	}
+	b.next.ServeHTTP(w, r)
+}
+
+// A conversation goes on when the person moves into AIOps, whose guide
+// joins Sherlock's instructions, and back: the thinking of the replies
+// before is let go of, which the API would refuse behind instructions it
+// was not made with (PT-06).
+func TestMovingIntoAIOpsKeepsTheConversationPT06(t *testing.T) {
+	b := &boundAPI{made: map[int][sha256.Size]byte{}}
+	srv, ops, _, _, svc, _ := aiSetupWith(t, func(h http.Handler) http.Handler { b.next = h; return b })
+	enableSherlock(t, srv, ops, `{"clusters":{"local":true},"model":"claude-opus-5-5","dailyUSD":20,"monthlyUSD":200}`)
+	pods, inbox := `{"cluster":"local","view":"tabs","tab":"pods"}`, `{"cluster":"local","view":"aiops","path":["inbox"]}`
+	for i, q := range []struct{ text, view string }{
+		{"How many nodes are there?", pods}, {"And how many pods?", pods},
+		{"What waits for me here?", inbox}, {"And the case above?", inbox}, {"Any pod failing?", pods},
+	} {
+		body, _ := json.Marshal(map[string]any{"question": q.text, "window": testWindow, "view": q.view})
+		if r, text := send(t, ops, http.MethodPost, srv.URL+"/api/v1/sherlock/ask", string(body)); r.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", q.text, r.StatusCode, text)
+		}
+		svc.Wait()
+		v := conversation(t, srv, ops)
+		if m := v.Messages[len(v.Messages)-1]; m.Status != "done" {
+			t.Fatalf("question %d, %q: %s %s", i+1, q.text, m.Status, m.Error)
+		}
+	}
+	if b.refused != 0 {
+		t.Fatalf("the API refused %d requests", b.refused)
 	}
 }
 

@@ -3,6 +3,7 @@ package sherlock
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -126,6 +127,9 @@ type Conversation struct {
 	// traces are the tool calls of the latest answers, by message, for
 	// saving one as a test case (Phase 12).
 	traces map[int]Trace
+	// signed is the instructions and the tools the thinking kept was
+	// signed over (samePrefixLocked).
+	signed [sha256.Size]byte
 	// kept says a Keeper keeps it (a case's, CF-47); forgotten that it was
 	// dropped (the case closed), so nothing more is saved of it.
 	kept      bool
@@ -837,6 +841,9 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 		}
 		c.mu.Unlock()
 	}
+	c.mu.Lock()
+	c.samePrefixLocked(system, defs)
+	c.mu.Unlock()
 	first := func() {
 		if ans.FirstAt == nil {
 			t := s.opts.Now()
@@ -1206,16 +1213,35 @@ func (s *Service) trimLocked(c *Conversation) {
 	// them, the API refuses its signature, for good (sherlock#11). Its
 	// text and tool calls stay.
 	if cut {
-		for i, m := range c.history {
-			if !slices.ContainsFunc(m.Content, isThinking) {
-				continue
-			}
-			kept := slices.DeleteFunc(slices.Clone(m.Content), isThinking)
-			if len(kept) == 0 {
-				kept = []Block{{Type: "text", Text: "…"}}
-			}
-			c.history[i].Content = kept
+		c.dropThinkingLocked()
+	}
+}
+
+// samePrefixLocked drops the thinking kept when the instructions or the
+// tools are not those it was signed over: the person moved into AIOps, an
+// agent was switched off, a node joined. The API refuses a thinking block
+// sent back behind another prefix, and every later question with it.
+func (c *Conversation) samePrefixLocked(system []Block, defs []ToolDef) {
+	b, _ := json.Marshal([]any{system, defs})
+	now := sha256.Sum256(b)
+	if c.signed != now && c.signed != ([sha256.Size]byte{}) {
+		c.dropThinkingLocked()
+	}
+	c.signed = now
+}
+
+// dropThinkingLocked takes the thinking out of the history, leaving its
+// text and tool calls.
+func (c *Conversation) dropThinkingLocked() {
+	for i, m := range c.history {
+		if !slices.ContainsFunc(m.Content, isThinking) {
+			continue
 		}
+		kept := slices.DeleteFunc(slices.Clone(m.Content), isThinking)
+		if len(kept) == 0 {
+			kept = []Block{{Type: "text", Text: "…"}}
+		}
+		c.history[i].Content = kept
 	}
 }
 
