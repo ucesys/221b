@@ -257,12 +257,15 @@ func (s *Service) Trouble(ctx context.Context, c Caller, id string, withContext 
 	if a := v.Analysis; a != nil && (a.Summary != "" || a.Cause != "") {
 		var was []string
 		if a.Cause != "" {
-			was = append(was, "cause: "+a.Cause)
+			was = append(was, causeLine(a))
 		}
 		if a.Summary != "" {
 			was = append(was, a.Summary)
 		}
 		was = append(was, a.Evidence...)
+		for _, r := range a.RuledOut {
+			was = append(was, "ruled out: "+r)
+		}
 		if a.Fix.Summary != "" || len(a.Fix.Commands) > 0 {
 			was = append(was, "suggested fix: "+strings.TrimSpace(a.Fix.Summary+" "+strings.Join(a.Fix.Commands, "; ")))
 		}
@@ -443,7 +446,7 @@ func (s *Service) CasesText(ctx context.Context, ids []string) string {
 		fmt.Fprintf(&b, "id: %s\ntitle: %s\npriority: P%d\nstatus: %s\n", id, l.Title, l.Priority, l.Status)
 		if w, _, err := s.loadWork(ctx, l.Number); err == nil && w.Analysis != nil {
 			if w.Analysis.Cause != "" {
-				fmt.Fprintf(&b, "cause: %s\n", clip(w.Analysis.Cause, 500))
+				b.WriteString(clip(causeLine(w.Analysis), 540) + "\n")
 			}
 			if w.Analysis.Summary != "" {
 				fmt.Fprintf(&b, "analysis: %s\n", clip(w.Analysis.Summary, 2000))

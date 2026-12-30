@@ -44,11 +44,27 @@ type caseInfo struct {
 func infoOf(v View) caseInfo {
 	out := caseInfo{ID: v.ID, Number: v.Number, Title: v.Title, Priority: v.Priority, Cluster: v.Cluster, Resource: v.Resource, Detail: v.Detail, Source: v.Source, Analysis: v.Analysis, History: v.History}
 	for _, m := range v.Messages {
-		if !m.Draft && len(out.Messages) < 20 {
+		if !m.Draft {
 			out.Messages = append(out.Messages, fmt.Sprintf("%s (%s): %s", m.At.UTC().Format("2006-01-02 15:04"), m.Kind, m.Text))
 		}
 	}
+	// The latest, which say why a case was sent back and what fixed it.
+	if n := len(out.Messages) - maxTold; n > 0 {
+		out.Messages = append([]string{fmt.Sprintf("(%d earlier messages left out)", n)}, out.Messages[n:]...)
+	}
 	return out
+}
+
+// maxTold is how many of a case's messages an agent is given.
+const maxTold = 20
+
+// causeLine is an analysis's cause as the next reader is told it: one it
+// could not confirm says so, or a guess would go on as a fact.
+func causeLine(a *Analysis) string {
+	if a.Confidence == jobs.ConfidenceLikely {
+		return "cause (likely, not confirmed): " + a.Cause
+	}
+	return "cause: " + a.Cause
 }
 
 // request is what a run is asked: a case to analyse, or the RCA of one
@@ -521,7 +537,7 @@ func task(req request, cluster, instructions string) string {
 	var was []string
 	if a := c.Analysis; a != nil && (a.Summary != "" || a.Cause != "") {
 		if a.Cause != "" {
-			was = append(was, "cause: "+a.Cause)
+			was = append(was, causeLine(a))
 		}
 		if a.Summary != "" {
 			was = append(was, a.Summary)

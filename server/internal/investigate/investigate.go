@@ -184,9 +184,13 @@ func task(req request, cluster string, services []issues.ServiceDef, known []iss
 	b.WriteString("\n\n")
 	var msgs []string
 	for _, m := range r.Messages {
-		if m.Kind == issues.FromReporter && !m.Internal && len(msgs) < 10 {
+		if m.Kind == issues.FromReporter && !m.Internal {
 			msgs = append(msgs, m.Text)
 		}
+	}
+	// The latest: the last one says whether it still fails.
+	if n := len(msgs) - 10; n > 0 {
+		msgs = append([]string{fmt.Sprintf("(%d earlier messages left out)", n)}, msgs[n:]...)
 	}
 	if len(msgs) > 0 {
 		b.WriteString(jobs.Quote("reporter-messages", strings.Join(msgs, "\n---\n")))

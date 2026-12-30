@@ -1,0 +1,88 @@
+package casework
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+const likelyAnswer = `{"summary": "Read the pod.", "cause": "The disk is slow.", "confidence": "likely", "evidence": ["shop/Pod/web-1: probe timed out"], "ruledOut": ["shop/Deployment/web: image pulls fine"], "fix": {"summary": "", "commands": []}, "proposals": []}`
+
+// A cause the Troubleshooter could not confirm is likely to everyone who
+// is told it next: the second analysis, the RCA's draft, the case's
+// conversation and a proposed change's (PT-02).
+func TestALikelyCauseIsPassedOnAsLikelyPT02(t *testing.T) {
+	w := setup(t)
+	w.jobOn(t, true)
+	ctx := context.Background()
+	w.agents.answer = likelyAnswer
+	if _, err := w.svc.Create(ctx, NewCase{Title: "The shop is slow", Cluster: "prod", Resource: "shop/Deployment/web", Priority: pr(2)}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.Wait()
+	first := w.get(t, "C-1")
+	if first.Analysis == nil || first.Analysis.Confidence != "likely" {
+		t.Fatalf("the analysis: %+v", first.Analysis)
+	}
+	if _, err := w.svc.Analyze(ctx, "C-1", sam); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.Wait()
+	tr, err := w.svc.Trouble(ctx, sam, "C-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for who, text := range map[string]string{
+		"the second analysis":     w.agents.last(),
+		"the RCA's draft":         task(request{Case: infoOf(first), Draft: true}, "prod", ""),
+		"the case's conversation": tr.Context,
+		"a proposed change":       w.svc.CasesText(ctx, []string{"C-1"}),
+	} {
+		if !strings.Contains(text, "cause (likely, not confirmed): The disk is slow.") {
+			t.Errorf("%s is told the likely cause as the cause:\n%s", who, text)
+		}
+	}
+	if !strings.Contains(tr.Context, "ruled out: shop/Deployment/web: image pulls fine") {
+		t.Errorf("the case's conversation is not told what was ruled out:\n%s", tr.Context)
+	}
+	w.agents.answer = strings.Replace(likelyAnswer, `"likely"`, `"confirmed"`, 1)
+	if _, err := w.svc.Analyze(ctx, "C-1", sam); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.Wait()
+	if text := w.svc.CasesText(ctx, []string{"C-1"}); !strings.Contains(text, "\ncause: The disk is slow.") {
+		t.Errorf("a confirmed cause: %s", text)
+	}
+}
+
+// A case people wrote on at length gives its agent the latest messages,
+// which say why it was sent back, and says how many earlier it left out
+// (PT-04).
+func TestTheLatestMessagesReachTheAgentPT04(t *testing.T) {
+	w := setup(t)
+	w.jobOn(t, true)
+	ctx := context.Background()
+	if _, err := w.svc.Create(ctx, NewCase{Title: "The shop is slow", Cluster: "prod", Resource: "shop/Deployment/web", Priority: pr(2)}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.Wait()
+	for i := 1; i <= 25; i++ {
+		w.now = w.now.Add(time.Minute)
+		if _, err := w.svc.Say(ctx, "C-1", Message{Text: fmt.Sprintf("message number %d.", i), Internal: true}, sam); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.svc.Analyze(ctx, "C-1", sam); err != nil {
+		t.Fatal(err)
+	}
+	w.svc.Wait()
+	got := w.agents.last()
+	if strings.Contains(got, "message number 5.") || !strings.Contains(got, "message number 6.") || !strings.Contains(got, "message number 25.") {
+		t.Errorf("the messages told are not the latest 20:\n%s", got)
+	}
+	if !strings.Contains(got, "(5 earlier messages left out)") {
+		t.Errorf("nothing says that messages were left out:\n%s", got)
+	}
+}
