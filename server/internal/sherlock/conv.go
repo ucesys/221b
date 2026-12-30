@@ -321,7 +321,7 @@ func New(o Options) *Service {
 		o.MaxRounds = DefaultMaxRounds
 	}
 	if o.MaxTokens <= 0 {
-		o.MaxTokens = 16000
+		o.MaxTokens = DefaultMaxTokens
 	}
 	if o.Idle <= 0 {
 		o.Idle = 12 * time.Hour
@@ -522,6 +522,13 @@ type Meter interface {
 	// Stop says why no other model call may start; nil while one may.
 	Stop() error
 }
+
+// DefaultMaxTokens bounds one reply, its thinking included, and
+// LongMaxTokens one at high effort and above (longThought).
+const (
+	DefaultMaxTokens = 16000
+	LongMaxTokens    = 64000
+)
 
 // MaxQuestion bounds a question, in characters.
 const MaxQuestion = 4000

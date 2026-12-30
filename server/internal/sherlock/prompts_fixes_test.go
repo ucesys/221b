@@ -1,6 +1,10 @@
 package sherlock
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -16,5 +20,69 @@ func TestWhatIsOnThePageStaysInItsBlockPT05(t *testing.T) {
 	}
 	if strings.Contains(got, "word-1") {
 		t.Errorf("a secret on the page is sent: %s", got)
+	}
+}
+
+// endsWith answers every request with one text and one stop reason.
+func endsWith(t *testing.T, text, stop string) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		ev := func(name, data string) { fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data) }
+		ev("message_start", `{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}`)
+		if text != "" {
+			ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)
+			ev("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, text))
+			ev("content_block_stop", `{"type":"content_block_stop","index":0}`)
+		}
+		ev("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":20}}`, stop))
+		ev("message_stop", `{"type":"message_stop"}`)
+	}))
+	t.Cleanup(srv.Close)
+	return &Client{BaseURL: srv.URL, Key: func() string { return "sk-ant-test-key-0123456789" }}
+}
+
+// A reply cut at its length says so to whoever asked for it, and one the
+// model refused is an error, not an empty answer: a job's run and a
+// hand-over took both for a finished report (PT-07).
+func TestAReplyThatDidNotEndSaysSoPT07(t *testing.T) {
+	run := func(text, stop string) RunResult {
+		s := New(Options{Client: endsWith(t, text, stop)})
+		return s.RunAgent(context.Background(), Agent{ID: "troubleshooter", Name: "Troubleshooter", Model: "claude-opus-5-5"},
+			Question{Key: Key{Session: "job:r1", Cluster: "local"}, Tools: stubTools{}}, "Is web up?")
+	}
+	if res := run("The pod web-1 is", "max_tokens"); res.Err != nil || res.Text != "The pod web-1 is\n\n(The answer was cut off at its length limit.)" {
+		t.Errorf("cut: %q %v", res.Text, res.Err)
+	}
+	if res := run("", "refusal"); res.Err == nil || !strings.Contains(res.Err.Error(), "safety check") {
+		t.Errorf("refused: %q %v", res.Text, res.Err)
+	}
+	if res := run("The pod web-1 is up.", "end_turn"); res.Err != nil || res.Text != "The pod web-1 is up." {
+		t.Errorf("ended: %q %v", res.Text, res.Err)
+	}
+}
+
+// A Claude model at high effort or above has room for its thinking, which
+// counts in a reply's length, unless the console was told another bound or
+// the model's context is small (PT-07).
+func TestARepliesRoomFollowsTheEffortPT07(t *testing.T) {
+	usual, set := New(Options{}), New(Options{MaxTokens: 8000})
+	for _, c := range []struct {
+		name string
+		s    *Service
+		a    *Agent
+		want int
+	}{
+		{"no agent", usual, nil, DefaultMaxTokens},
+		{"xhigh", usual, &Agent{Model: "claude-opus-5-5", Effort: "xhigh"}, LongMaxTokens},
+		{"high", usual, &Agent{Model: "claude-opus-5-5", Effort: "high"}, LongMaxTokens},
+		{"low", usual, &Agent{Model: "claude-opus-5-5", Effort: "low"}, DefaultMaxTokens},
+		{"another provider's model", usual, &Agent{Model: "some-model", Effort: "xhigh"}, DefaultMaxTokens},
+		{"a small context", usual, &Agent{Model: "claude-opus-5-5", Effort: "xhigh", MaxTokens: 4000}, 4000},
+		{"a bound of the console's own", set, &Agent{Model: "claude-opus-5-5", Effort: "xhigh"}, 8000},
+	} {
+		if got := c.s.maxTokens(c.a); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 }

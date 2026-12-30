@@ -123,7 +123,24 @@ func (s *Service) maxTokens(a *Agent) int {
 	if a != nil && a.MaxTokens > 0 && a.MaxTokens < s.opts.MaxTokens {
 		return a.MaxTokens
 	}
+	if a != nil && a.MaxTokens == 0 && s.opts.MaxTokens == DefaultMaxTokens && longThought(a) {
+		return LongMaxTokens
+	}
 	return s.opts.MaxTokens
+}
+
+// longThought says an agent answers on a Claude model at high effort or
+// above, all of which write 64,000 tokens or more: its thinking counts in
+// the reply's bound, and at the usual one leaves little for the answer.
+func longThought(a *Agent) bool {
+	if _, ok := effortOf(a.Model); !ok {
+		return false
+	}
+	level := a.Effort
+	if level == "" {
+		level = DefaultEffortOf(a.Model)
+	}
+	return slices.Index(effortLevels, level) >= slices.Index(effortLevels, "high")
 }
 
 // RosterEntry is an agent another may hand work to.
@@ -956,6 +973,14 @@ func (s *Service) loop(ctx context.Context, a *Agent, q Question, task string, r
 		if resp.StopReason != "tool_use" || len(calls) == 0 {
 			t, cited := Cite(FixBlocks(text.String(), s.opts.CommandOK), r.known)
 			out.Text, out.Refs = strings.TrimSpace(t), cited
+			// A reply that did not end by itself says so, to the agent that
+			// asked and on a job's run: half a report is not a report.
+			switch resp.StopReason {
+			case "max_tokens":
+				out.Text = strings.TrimSpace(out.Text + "\n\n(The answer was cut off at its length limit.)")
+			case "refusal":
+				out.Err = errors.New("the model's safety check stopped its reply")
+			}
 			return out
 		}
 		var start int
