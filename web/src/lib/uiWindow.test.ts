@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runSharedUI, type Conversation } from '../api/sherlock'
 import { navigate, setRouteForTests } from './router'
 import { runRequest, setAnswering, WINDOW_ID } from './uiControl'
-import { useSharedAnswering, useUIControl } from './uiWindow'
+import { useSharedAnswering, useUIControl, withAbout } from './uiWindow'
 
 const scope = '/api/v1/aiops/cases/12/sherlock'
 
@@ -90,5 +90,18 @@ describe('a new conversation on a cluster (web-lib-cut-3)', () => {
     main.rerender({ c: own('c2', true) })
     expect(await runRequest({ ...ask, id: 'o2' }, 'local')).toMatchObject({ applied: true })
     main.unmount()
+  })
+})
+
+describe('a question about words the cluster wrote', () => {
+  it('carries them first in the view, and drops the tables before it passes the server’s bound', () => {
+    const view = JSON.stringify({ cluster: 'local', view: 'observability', tables: [{ id: 'alerts', rows: Array.from({ length: 80 }, (_, i) => `a-name-that-takes-room-${i}`) }] })
+    const small = JSON.parse(withAbout('{"cluster":"local"}', { alert: 'DiskFull', message: 'The disk is full.' })) as Record<string, unknown>
+    expect(small).toEqual({ about: { alert: 'DiskFull', message: 'The disk is full.' }, cluster: 'local' })
+    const big = withAbout(view, { alert: 'DiskFull', message: 'x'.repeat(5000) })
+    expect(big.length).toBeLessThanOrEqual(2000)
+    expect(JSON.parse(big)).toMatchObject({ about: { alert: 'DiskFull' }, cluster: 'local', view: 'observability' })
+    expect(withAbout(view)).toBe(view)
+    expect(JSON.parse(withAbout('', { alert: 'DiskFull' }))).toEqual({ about: { alert: 'DiskFull' } })
   })
 })

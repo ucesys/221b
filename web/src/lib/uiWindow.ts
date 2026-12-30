@@ -61,6 +61,27 @@ export async function askContext(cluster = ''): Promise<AskContext> {
   return mainView(cluster)
 }
 
+/** The most a question's view holds: the server cuts it there (sherlock.MaxView). */
+const MAX_VIEW = 2000
+
+/**
+ * A question's view with what it is about first: words the cluster wrote,
+ * which Sherlock reads as data with the rest of the view. The tables go
+ * when there is no room for both.
+ */
+export function withAbout(view: string, about?: Record<string, string>): string {
+  if (!about) return view
+  let v: Record<string, unknown> = {}
+  try {
+    v = (JSON.parse(view || '{}') ?? {}) as Record<string, unknown>
+  } catch {
+    // A view that cannot be read is left out: the question still goes.
+  }
+  const short = Object.fromEntries(Object.entries(about).map(([k, x]) => [k, x.length > 600 ? `${x.slice(0, 600)}…` : x]))
+  const all = JSON.stringify({ about: short, ...v })
+  return all.length <= MAX_VIEW ? all : JSON.stringify({ about: short, ...v, tables: undefined })
+}
+
 /** Asks this window, or the one holding the record, to undo an answer's view changes. */
 export async function askUndo(cluster: string, answer: number): Promise<boolean> {
   if (canUndo(cluster, answer)) return undo(cluster, answer)

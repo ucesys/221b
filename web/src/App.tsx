@@ -45,7 +45,7 @@ import { canPopOut, clusterTroubleshootQuestion, focusPopup, onPop, opensHere, p
 import { SherlockContext, SherlockPane } from './components/Sherlock'
 import { Dock, PoppedOutFab, type DockMode } from './components/Dock'
 import { autoRunReads, WatsonContext, watsonOff, WatsonPane } from './components/Watson'
-import { askContext, useUIControl } from './lib/uiWindow'
+import { askContext, useUIControl, withAbout } from './lib/uiWindow'
 import { followUp, setToolOpener, useAnswering, WINDOW_ID } from './lib/uiControl'
 import type { ToolName } from './api/toolbox'
 import { ViewAnnouncer } from './components/ViewAnnouncer'
@@ -357,12 +357,12 @@ function Shell() {
   const sherlockApi = {
     // Sherlock in Cases (IB-10): its pages may ask too.
     available: !!sherlock.status?.available && (view === 'tabs' || view === 'aiops' || view === 'observability'),
-    ask: (q: string, over?: boolean) => {
+    ask: (q: string, over?: boolean, about?: Record<string, string>) => {
       const away = popped
       if (!away && (over || dock.mode === 'min')) setDock({ ...dock, mode: over ? 'max' : 'open', pane: 'sherlock' })
       else if (!away) setDock({ ...dock, pane: 'sherlock' })
       askContext()
-        .then((ctx) => askSherlock(route.cluster, q, ctx))
+        .then((ctx) => askSherlock(route.cluster, q, { ...ctx, view: withAbout(ctx.view, about) }))
         .then(() => {
           if (away) focusPopup()
         })

@@ -324,10 +324,16 @@ function AlertCard({
   )
 }
 
-/** What Sherlock is asked of a Prometheus alert. */
+/** What Sherlock is asked of a Prometheus alert: the rule's own words go beside it, as data (ownAbout). */
 function ownQuestion(e: AnsweredAlert): string {
   const o = ownObject(e)
-  return `The Prometheus rule ${e.reason ?? ''} of this cluster is firing on ${o.kind === 'Cluster' ? 'the cluster' : `${o.kind} ${o.name}`}${e.message ? `: ${e.message}` : ''}. What is wrong, and why?`
+  const rule = /^[\w.:-]{1,120}$/.test(e.reason ?? '') ? `The Prometheus rule ${e.reason} of this cluster` : 'A Prometheus rule of this cluster'
+  return `${rule} is firing on ${o.kind === 'Cluster' ? 'the cluster' : `${o.kind} ${o.name}`}. What is wrong, and why?`
+}
+
+/** What the rule says, which whoever wrote the rule wrote. */
+function ownAbout(e: AnsweredAlert): Record<string, string> {
+  return { alert: e.reason ?? '', ...(e.message ? { message: e.message } : {}) }
 }
 
 /** A runbook's address, only where it is one a browser opens as a page. */
@@ -947,7 +953,7 @@ export function AlertsTab({ route, me, now, onToast, clusters, alerts, chosen, o
   const troubleshoot = (it: AlertItem) =>
     // Sherlock answers in the cluster the dock is on: elsewhere, a way to move there with this alert open.
     it.cluster === route.cluster ? (
-      <AskSherlock question={it.own ? ownQuestion(it.own) : troubleshootQuestion(it.r)} label="Troubleshoot" testId="alert-troubleshoot" />
+      <AskSherlock question={it.own ? ownQuestion(it.own) : troubleshootQuestion(it.r)} about={it.own && ownAbout(it.own)} label="Troubleshoot" testId="alert-troubleshoot" />
     ) : (
       <a className="rk-btn" href={withParams({ ...route, cluster: it.cluster }, {})} title={`Sherlock answers about one cluster at a time: move to ${it.clusterName} to troubleshoot this alert there`} data-testid="alert-troubleshoot-there">
         Troubleshoot in {it.clusterName}

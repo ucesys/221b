@@ -1359,10 +1359,10 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		text.WriteString("\nPages that may need changing, as they read now:\n")
 		for _, p := range paths {
 			if pg, ok := proposed[p]; ok {
-				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, pg.Title, clip(pg.Body, 16<<10))
+				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, inTags(pg.Title), inTags(clip(pg.Body, 16<<10)))
 			} else if f, ok := files[p]; ok {
 				pg := ParsePage(f)
-				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, pg.Title, clip(pg.Body, 16<<10))
+				fmt.Fprintf(&text, "<page path=%q title=%q>\n%s\n</page>\n", p, inTags(pg.Title), inTags(clip(pg.Body, 16<<10)))
 			}
 		}
 	}
@@ -1373,11 +1373,17 @@ func (s *Service) batchText(idx *Index, m *Manifest, files map[string]File, b []
 		if ri.item.Corrects != "" {
 			kind = "correction"
 		}
-		fmt.Fprintf(&text, "<source key=%q title=%q version=%q date=%q kind=%q>\n%s\n</source>\n", ri.key, ri.item.Title, ri.item.Version, ref.Date.Format("2006-01-02"), kind, clip(ri.text, itemBytes))
+		fmt.Fprintf(&text, "<source key=%q title=%q version=%q date=%q kind=%q>\n%s\n</source>\n", ri.key, inTags(ri.item.Title), ri.item.Version, ref.Date.Format("2006-01-02"), kind, inTags(clip(ri.text, itemBytes)))
 	}
 	fmt.Fprintf(&text, "\nWrite at most %d pages in this answer.\n", batchPages)
 	return text.String(), keys, must
 }
+
+// inTags keeps a text from ending the tag it is put in, or opening
+// another: a document would otherwise pass for a person's correction.
+func inTags(text string) string { return tagRE.ReplaceAllString(text, "$1 $2") }
+
+var tagRE = regexp.MustCompile(`(?i)(</?)((?:source|page|fix)\b)`)
 
 // retiredSet are the retired pages' paths, as a set.
 func retiredSet(m *Manifest) map[string]bool {

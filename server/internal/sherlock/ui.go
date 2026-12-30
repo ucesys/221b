@@ -501,5 +501,9 @@ func (s *Service) viewBlock(view string) string {
 		}
 		view = view[:cut] + "…"
 	}
-	return "<console-view>\n" + scrub.Known(view, s.secrets()) + "\n</console-view>"
+	// A title on the page may hold the closing tag: the state is JSON, where
+	// < and > read the same as \u003c and \u003e. Written so after the scrub,
+	// which looks for a secret's own characters.
+	view = strings.NewReplacer("<", `\u003c`, ">", `\u003e`).Replace(scrub.Known(view, s.secrets()))
+	return "<console-view>\n" + view + "\n</console-view>"
 }
