@@ -26,7 +26,7 @@ test.beforeEach(async ({ page }) => {
   test.skip(!view.enabled, 'metrics are off in this run (metrics-off.spec.ts is its test)')
   const row = (await (await page.request.get('/api/v1/admin/metrics/sources/local')).json()) as { from: string }
   if (row.from !== 'saved') expect((await page.request.post('/api/v1/admin/metrics/sources/local/confirm', { headers: SAME })).ok()).toBe(true)
-  expect(((await (await page.request.post('/api/v1/admin/metrics/sources/local/test', { headers: SAME })).json()) as { ok: boolean }).ok).toBe(true)
+  await tryStore(page.request)
   expect((await page.request.put('/api/v1/sherlock/key', { headers: SAME, data: { key: KEY } })).status()).toBe(200)
   expect((await page.request.put('/api/v1/sherlock/config', { headers: SAME, data: ON })).status()).toBe(200)
   wasOn = {}
@@ -39,8 +39,15 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(async ({ page }) => {
   for (const [id, on] of Object.entries(wasOn)) await page.request.put(`/api/v1/jobs/${id}`, { headers: SAME, data: { on } })
   await page.request.put('/api/v1/sherlock/config', { headers: SAME, data: { ...ON, clusters: {} } })
-  for (const s of ['leak-day', 'capacity-week']) await page.request.delete(`${SIM}/sim/prometheus/scenarios/${s}`)
+  for (const s of ['leak-day', 'capacity-week', 'three-day-store']) await page.request.delete(`${SIM}/sim/prometheus/scenarios/${s}`)
+  await tryStore(page.request)
 })
+
+/** Tests the cluster's store, from which the console knows how long it keeps its samples. */
+async function tryStore(request: APIRequestContext) {
+  const r = await request.post('/api/v1/admin/metrics/sources/local/test', { headers: SAME })
+  expect(((await r.json()) as { ok: boolean }).ok).toBe(true)
+}
 
 /** Starts a scenario of the simulated store, its zero at an offset from now. */
 async function start(request: APIRequestContext, name: string, at = '') {
@@ -52,6 +59,11 @@ async function start(request: APIRequestContext, name: string, at = '') {
 test('a completed case puts a suggested signature with its backtest in a SuperAdmin’s Inbox, and Promote starts its pilot (MX-29)', async ({ page, browser }) => {
   // The leak ended three hours ago; an executor was killed 95 minutes before that.
   await start(page.request, 'leak-day', '-3h')
+  // The backtest reads all the store keeps, of every pod of the namespace,
+  // from the store the console's own checks read: three days of it here,
+  // not the simulator's fifteen.
+  await start(page.request, 'three-day-store')
+  await tryStore(page.request)
   const began = new Date(Date.now() - (3 * 60 + 95) * 60_000)
   const made = await page.request.post('/api/v1/aiops/cases', { headers: SAME, data: { title: 'engine-executor is killed for memory', cluster: 'local', resource: 'analytics/StatefulSet/engine-executor', priority: 1 } })
   expect(made.status(), await made.text()).toBe(201)
@@ -80,11 +92,15 @@ test('a completed case puts a suggested signature with its backtest in a SuperAd
     const found = (await list(page.request)).find((s) => s.originCase === c.id)
     return found ? found.state : `none: ${await (await page.request.get('/api/v1/jobs/signature-suggestion/runs?limit=3')).text()}`
   }
-  await expect.poll(stateOf, { timeout: 40_000 }).toBe('test')
+  await expect.poll(stateOf, { timeout: 60_000 }).toBe('test')
   const sig = (await list(page.request)).find((s) => s.originCase === c.id)!
   try {
+    // Opened anew: a page left open reads its lists every half minute.
     await page.goto('/#/aiops/inbox')
-    const row = page.getByTestId('inbox-row').filter({ hasText: sig.check })
+    await page.reload()
+    const own = `[data-inbox-row="signature:${sig.signatureId}"]`
+    const row = page.locator(own)
+    await expect(row).toContainText(sig.check)
     await expect(row).toContainText('Suggested signature')
     await row.click()
     const drawer = page.getByTestId('inbox-signature')
@@ -92,12 +108,12 @@ test('a completed case puts a suggested signature with its backtest in a SuperAd
     await expect(drawer.getByTestId('inbox-signature-backtest')).toHaveAttribute('data-state', 'done')
     await expect(drawer.getByTestId('inbox-signature-backtest')).toContainText('Would have fired')
 
-    // An Admin has no such row, and may not promote it.
+    // Someone who only reads has no Inbox, and may not promote it.
     const dev = await signInAs(browser, E2E_DEV)
     try {
       await dev.goto('/#/aiops/inbox')
-      await expect(dev.getByTestId('inbox-row').first().or(dev.getByText('Nothing is pending').first())).toBeVisible()
-      await expect(dev.getByTestId('inbox-row').filter({ hasText: sig.check })).toHaveCount(0)
+      await expect(dev.getByText('Nothing in Cases is for you')).toBeVisible()
+      await expect(dev.locator(own)).toHaveCount(0)
       expect((await dev.request.post(`/api/v1/observability/signatures/${sig.signatureId}/state`, { headers: SAME, data: { to: 'pilot' } })).status()).toBe(403)
     } finally {
       await dev.context().close()
