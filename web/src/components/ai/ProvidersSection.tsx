@@ -565,7 +565,7 @@ function ProviderDrawer({ seed, ov, onClose, onSaved }: { seed: ProviderView | n
             </span>
           </Field>
           {(f.kind === 'bedrock' || f.kind === 'vertex') && (
-            <Field label={f.kind === 'bedrock' ? 'AWS region' : 'Location'}>
+            <Field label={f.kind === 'bedrock' ? 'AWS region' : 'Location'} hint={f.kind === 'vertex' ? 'global, us or eu. A single region such as us-east5 serves Claude Sonnet 4.6 and earlier only.' : undefined}>
               <span className="rk-field">
                 <input spellCheck={false} value={f.region ?? ''} onChange={(e) => set({ region: e.target.value.trim() || undefined })} data-testid="provider-region" />
               </span>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { headersText, parseHeaders, presetOf } from './SherlockSettings'
+import { headersText, parseHeaders, PRESETS, presetOf } from './SherlockSettings'
 
 describe('Sherlock provider settings', () => {
   it('names the preset a saved provider came from', () => {
@@ -11,6 +11,7 @@ describe('Sherlock provider settings', () => {
     expect(presetOf({ kind: 'openai', endpoint: 'https://ai-gateway.corp.example/v1' })).toBe('compatible')
     expect(presetOf({ kind: 'bedrock', region: 'eu-west-1' })).toBe('bedrock')
     expect(presetOf({ kind: 'vertex', region: 'us-east5', project: 'p' })).toBe('vertex')
+    expect(PRESETS.find((p) => p.id === 'vertex')?.p.region).toBe('global')
   })
 
   it('edits extra headers as lines', () => {

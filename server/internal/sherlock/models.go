@@ -28,13 +28,13 @@ type Model struct {
 // December 30, 2026). An administrator may name another model; its spend is
 // counted at the highest price here, so a cap is never passed unnoticed.
 var Models = []Model{
-	{ID: "claude-opus-5-5", Label: "Claude Opus 5.5", In: 4, Out: 20, Note: "Recommended: the most thorough at finding a cause."},
+	{ID: "claude-opus-5-5", Label: "Claude Opus 5.5", In: 4, Out: 20, CacheShare: 0.05, Note: "Recommended: the most thorough at finding a cause."},
 	{ID: "claude-opus-5-6", Label: "Claude Opus 5.6", In: 4, Out: 20, CacheShare: 0.05, Note: "The newest Opus. Anthropic keeps its requests for 30 days: not for an account with zero data retention."},
 	{ID: "claude-sonnet-5-6", Label: "Claude Sonnet 5.6", In: 2, Out: 10, CacheShare: 0.05, Note: "The newest Sonnet, at half the price of Opus."},
-	{ID: "claude-sonnet-5-5", Label: "Claude Sonnet 5.5", In: 2, Out: 10, Note: "Fast, at half the price."},
+	{ID: "claude-sonnet-5-5", Label: "Claude Sonnet 5.5", In: 2, Out: 10, CacheShare: 0.05, Note: "Fast, at half the price."},
 	{ID: "claude-haiku-5-5", Label: "Claude Haiku 5.5", In: 0.10, Out: 0.50, LongIn: 0.50, LongOut: 2.50, LongAbove: 100_000, Note: "The cheapest; best for simple questions."},
 	{ID: "claude-fable-5-2", Label: "Claude Fable 5.2", In: 8, Out: 40, CacheShare: 0.025, Note: "The most capable. Anthropic keeps its requests for 30 days: not for an account with zero data retention."},
-	{ID: "claude-fable-5-1", Label: "Claude Fable 5.1", In: 10, Out: 50, Note: "The Fable before 5.2, at the highest price."},
+	{ID: "claude-fable-5-1", Label: "Claude Fable 5.1", In: 10, Out: 50, CacheShare: 0.025, Note: "The Fable before 5.2, at the highest price."},
 }
 
 // ClaudeContext is the context window of the listed Claude models, in
@@ -78,7 +78,9 @@ func ListedModel(id string) (Model, bool) {
 	return ModelOf(id)
 }
 
-// dearest is the listed model with the highest price.
+// dearest is the listed model with the highest price, and with the
+// highest price of a cache read too, a tenth of the input's: what an
+// unlisted model costs is not known, and is not to be counted too low.
 func dearest() Model {
 	dear := Models[0]
 	for _, m := range Models {
@@ -86,6 +88,7 @@ func dearest() Model {
 			dear = m
 		}
 	}
+	dear.CacheShare = 0
 	return dear
 }
 

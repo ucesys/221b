@@ -352,6 +352,12 @@ func TestProviderValidation(t *testing.T) {
 	if (Provider{Kind: KindBedrock}).NeedsKey() || !(Provider{}).NeedsKey() || (Provider{Kind: KindOpenAI, Auth: AuthNone}).NeedsKey() {
 		t.Error("NeedsKey")
 	}
+	// Vertex AI's global endpoint, its multi-regions' and a region's.
+	for region, want := range map[string]string{"": "aiplatform.googleapis.com", "global": "aiplatform.googleapis.com", "us": "aiplatform.us.rep.googleapis.com", "eu": "aiplatform.eu.rep.googleapis.com", "us-east5": "us-east5-aiplatform.googleapis.com"} {
+		if got := (Provider{Kind: KindVertex, Region: region}).Normalized("").Endpoint; got != "https://"+want {
+			t.Errorf("Vertex AI in %q: %s", region, got)
+		}
+	}
 	if u, _ := url.Parse((Provider{Kind: KindBedrock, Region: "eu-west-1"}).Normalized("").Endpoint); u.Host != "bedrock-runtime.eu-west-1.amazonaws.com" {
 		t.Errorf("bedrock endpoint %s", u)
 	}

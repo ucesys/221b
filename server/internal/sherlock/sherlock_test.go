@@ -67,16 +67,18 @@ func TestCostAndCaps(t *testing.T) {
 	if !ok {
 		t.Fatal("the default model is not listed")
 	}
-	// 1M in at $4, 100k cache read at a tenth, 50k cache write at 1.25×, 100k out at $20.
-	if got := m.Cost(Usage{InputTokens: 1_000_000, CacheReadInputTokens: 100_000, CacheCreationInputTokens: 50_000, OutputTokens: 100_000}); got != 4+0.04+0.25+2 {
+	// 1M in at $4, 100k cache read at a twentieth, 50k cache write at 1.25×, 100k out at $20.
+	if got := m.Cost(Usage{InputTokens: 1_000_000, CacheReadInputTokens: 100_000, CacheCreationInputTokens: 50_000, OutputTokens: 100_000}); got != 4+0.02+0.25+2 {
 		t.Fatalf("cost %v", got)
 	}
 	h, _ := ModelOf("claude-haiku-5-5")
 	if got := h.Cost(Usage{InputTokens: 200_000, OutputTokens: 1000}); got != 0.1+0.0025 {
 		t.Fatalf("long-prompt price %v", got)
 	}
-	// The models of December 2026: 1M in, 1M read from the cache, 1M out.
-	for id, want := range map[string]float64{"claude-opus-5-6": 4 + 0.20 + 20, "claude-sonnet-5-6": 2 + 0.10 + 10, "claude-fable-5-2": 8 + 0.20 + 40} {
+	// The price of a cache read is each model's own: 1M in, 1M read from the
+	// cache, 1M out.
+	for id, want := range map[string]float64{"claude-opus-5-5": 4 + 0.20 + 20, "claude-sonnet-5-5": 2 + 0.10 + 10, "claude-fable-5-1": 10 + 0.25 + 50,
+		"claude-opus-5-6": 4 + 0.20 + 20, "claude-sonnet-5-6": 2 + 0.10 + 10, "claude-fable-5-2": 8 + 0.20 + 40} {
 		n, ok := ListedModel("global.anthropic." + id)
 		if got := n.Cost(Usage{InputTokens: 1_000_000, CacheReadInputTokens: 1_000_000, OutputTokens: 1_000_000}); !ok || got != want {
 			t.Errorf("%s: listed %v, cost %v, want %v", id, ok, got, want)
@@ -89,6 +91,10 @@ func TestCostAndCaps(t *testing.T) {
 	other, ok := ModelOf("claude-someday-9")
 	if ok || other.Out < m.Out {
 		t.Fatalf("an unknown model is priced at the dearest: %+v", other)
+	}
+	// Its cache reads too: at a tenth of the input's price, no model's share.
+	if got := other.Cost(Usage{CacheReadInputTokens: 1_000_000}); got != 1 {
+		t.Errorf("a cache read of an unknown model: %v", got)
 	}
 	now := time.Date(2026, 10, 14, 23, 0, 0, 0, time.UTC)
 	l := NewLedger(nil, func() time.Time { return now }, nil)

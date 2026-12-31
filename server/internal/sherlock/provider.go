@@ -128,9 +128,13 @@ func (p Provider) Normalized(defaultBase string) Provider {
 		case KindBedrock:
 			p.Endpoint = "https://bedrock-runtime." + p.Region + ".amazonaws.com"
 		case KindVertex:
-			if p.Region == "" || p.Region == "global" {
+			switch p.Region {
+			case "", "global":
 				p.Endpoint = "https://aiplatform.googleapis.com"
-			} else {
+			case "us", "eu":
+				// The multi-regions have a host of their own.
+				p.Endpoint = "https://aiplatform." + p.Region + ".rep.googleapis.com"
+			default:
 				p.Endpoint = "https://" + p.Region + "-aiplatform.googleapis.com"
 			}
 		}

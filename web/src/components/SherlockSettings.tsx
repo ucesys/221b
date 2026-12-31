@@ -30,7 +30,7 @@ export const PRESETS: Preset[] = [
     p: { kind: 'bedrock', region: 'us-east-1' },
     models: ['us.anthropic.claude-opus-5-5-v1:0', 'us.anthropic.claude-sonnet-5-5-v1:0', 'global.anthropic.claude-opus-5-6', 'global.anthropic.claude-sonnet-5-6', 'amazon.nova-pro-v1:0', 'meta.llama4-maverick-17b-instruct-v1:0'],
   },
-  { id: 'vertex', label: 'Google Vertex AI', p: { kind: 'vertex', region: 'us-east5', project: '' }, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'google/gemini-2.5-pro', 'google/gemini-2.5-flash'] },
+  { id: 'vertex', label: 'Google Vertex AI', p: { kind: 'vertex', region: 'global', project: '' }, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'google/gemini-2.5-pro', 'google/gemini-2.5-flash'] },
   { id: 'compatible', label: 'Another OpenAI-compatible API or gateway (vLLM, Ollama, LiteLLM, Portkey, Kong, …)', p: { kind: 'openai', endpoint: '' }, models: [] },
   { id: 'anthropic-gateway', label: 'A gateway in front of the Claude API', p: { kind: 'anthropic', endpoint: '' }, models: [] },
 ]
@@ -52,7 +52,7 @@ export const ENDPOINT_HINT: Record<string, string> = {
   azure: 'https://RESOURCE.openai.azure.com/openai/deployments/DEPLOYMENT',
   compatible: 'https://ai-gateway.corp.example/v1 or http://ollama.ai:11434/v1',
   bedrock: 'https://bedrock-runtime.REGION.amazonaws.com',
-  vertex: 'https://REGION-aiplatform.googleapis.com',
+  vertex: 'https://aiplatform.googleapis.com',
 }
 
 export const AUTHS: Record<ProviderKind, [ProviderAuth, string][]> = {
