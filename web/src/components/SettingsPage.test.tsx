@@ -8,7 +8,7 @@ import { parseHash, setRouteForTests } from '../lib/router'
 import { runRequest, setAnswering, setUIMe } from '../lib/uiControl'
 import { sectionOf, SettingsPanel } from './SettingsPage'
 
-vi.mock('../api/issues', async (original) => ({ ...(await original<typeof import('../api/issues')>()), fetchIssueSettings: vi.fn(), saveIssueSettings: vi.fn(), patchIssueSettings: vi.fn() }))
+vi.mock('../api/issues', async (original) => ({ ...(await original<typeof import('../api/issues')>()), fetchIssueSettings: vi.fn(), patchIssueSettings: vi.fn() }))
 vi.mock('../api/settings', async (original) => ({ ...(await original<typeof import('../api/settings')>()), saveSettings: vi.fn() }))
 vi.mock('../api/setup', async (original) => ({ ...(await original<typeof import('../api/setup')>()), useSetup: () => ({ view: null, error: '', reload: () => undefined, set: () => undefined }) }))
 vi.mock('../api/mail', async (original) => ({ ...(await original<typeof import('../api/mail')>()), fetchMail: vi.fn(), saveMail: vi.fn(), testMail: vi.fn() }))
@@ -109,7 +109,6 @@ describe('Settings (0.12.1)', () => {
     fireEvent.change(field, { target: { value: ' Acme IT ' } })
     fireEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(issues.patchIssueSettings).toHaveBeenCalledWith({ company: 'Acme IT' }))
-    expect(issues.saveIssueSettings).not.toHaveBeenCalled()
   })
 
   // CU-21 (0.14.0, the owner): every SuperAdmin is asked in a banner, each

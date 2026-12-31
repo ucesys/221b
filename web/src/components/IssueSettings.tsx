@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchIssueSettings, saveIssueSettings, type IssueSettings as Settings } from '../api/issues'
+import { fetchIssueSettings, patchIssueSettings, type IssueSettings as Settings } from '../api/issues'
 import { Loading } from './Loading'
 import { SaveBar } from './SaveBar'
 import { aiHref } from '../lib/router'
@@ -9,11 +9,9 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** The settings this page changes; the company is General's and the targets SLA's. */
 const OWN = ['matchThreshold', 'ratePerHour', 'retentionDays', 'duplicateHours', 'bumpP2At', 'bumpP1At', 'reopenDays', 'fixedDays', 'needInfoDays', 'webhook'] as const
 
-/** This page's fields of draft over the settings as they are now, so a save never puts back what another page changed since. */
-function withOwn(now: Settings, draft: Settings): Settings {
-  const out = { ...now }
-  for (const k of OWN) (out as Record<string, unknown>)[k] = draft[k]
-  return out
+/** The fields of this page that draft changes: a save sends no other, so it never puts back what someone else changed since. */
+function changedOf(saved: Settings, draft: Settings): Partial<Settings> {
+  return Object.fromEntries(OWN.filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(saved[k])).map((k) => [k, draft[k]]))
 }
 
 /**
@@ -46,12 +44,12 @@ export function IssueSettings({ open }: { open: boolean }) {
     }
   }, [open])
   const save = async (): Promise<boolean> => {
-    if (!draft) return false
+    if (!draft || !saved) return false
     setBusy(true)
     setError('')
     setNote('')
     try {
-      const s = await saveIssueSettings(withOwn(await fetchIssueSettings(), draft))
+      const s = await patchIssueSettings(changedOf(saved, draft))
       setSaved(s)
       setDraft(s)
       setNote('Saved.')
