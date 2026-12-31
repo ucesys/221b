@@ -173,6 +173,7 @@ func (w *wiring) triageOptions(o *lestrade.Options) {
 	o.TriageReady = func(ctx context.Context, ev jobs.Event) error { return svc.Ready(ctx, jobs.KindAnomalyTriage, ev) }
 	o.TriageMode = func(ctx context.Context) string { return svc.ModeOf(ctx, jobs.KindAnomalyTriage) }
 	o.DiagnoseAsked = svc.Diagnose
+	o.HideAppMetrics = w.hideAppMetrics()
 	reg := w.options()
 	if !slices.Contains(reg.Groups(), lestrade.TriageOptionGroup) {
 		reg.Add(lestrade.TriageOptionGroup, nil)

@@ -156,10 +156,10 @@ func LeakTest(in Input) Result {
 	f.Detail = p.leakDetail(c, of, len(climbs))
 	every := strings.TrimPrefix(duration(period), "1 ")
 	basis := fmt.Sprintf("floors over %s: %d of %d rising over the climb; trend test passed, %s; climbed %s (needs %s) with no dip deeper than %s",
-		every, c.rising, max(c.points-1, 0), pWords(c.tr.P), duration(c.climb), duration(th.ClimbFor), number(th.DipShare*100)+"%")
+		every, c.rising, max(c.points-1, 0), pWords(c.tr.P), Lasted(c.climb), duration(th.ClimbFor), number(th.DipShare*100)+"%")
 	if c.stage == LeakSawtooth {
 		basis = fmt.Sprintf("floors over %s: %d of %d rising since its last restart; climbed %s (needs %s) over %d climbs, each with no dip deeper than %s, a restart or kill between them",
-			every, c.rising, max(c.points-1, 0), duration(c.climb), duration(th.ClimbFor), c.restarts+1, number(th.DipShare*100)+"%")
+			every, c.rising, max(c.points-1, 0), Lasted(c.climb), duration(th.ClimbFor), c.restarts+1, number(th.DipShare*100)+"%")
 	}
 	if c.stage == LeakAtCeiling {
 		basis += fmt.Sprintf("; then within %s of %s for %s (needs %s)", number(leakFlatShare*100)+"%", value(c.ceiling, p.u), duration(c.plateau), duration(LeakPlateauFor))
@@ -415,12 +415,12 @@ func (p prep) climbOf(pf podFloors, period time.Duration) podClimb {
 	c.from, c.to = pts[0].V, pts[len(pts)-1].V
 	c.points, c.rising = len(pts), risingCount(pts, false)
 	if c.climb < th.ClimbFor {
-		c.why = fmt.Sprintf("%s has climbed for %s; a leak climbs for %s", who, duration(c.climb), duration(th.ClimbFor))
+		c.why = fmt.Sprintf("%s has climbed for %s; a leak climbs for %s", who, Lasted(c.climb), duration(th.ClimbFor))
 		return c
 	}
 	rise := tr.Level - tr.At(tr.Start)
 	if least > 0 && rise < least {
-		c.why = fmt.Sprintf("%s rose %s over %s, under the %s a move must be to be raised", who, value(rise, p.u), duration(c.climb), leastWords)
+		c.why = fmt.Sprintf("%s rose %s over %s, under the %s a move must be to be raised", who, value(rise, p.u), Lasted(c.climb), leastWords)
 		return c
 	}
 	if r := floorTooSmall(tr, p.in.Limit, p.now, p.u); r != nil {
@@ -508,17 +508,17 @@ func (p prep) leakDetail(c podClimb, of, showing int) string {
 	switch c.stage {
 	case LeakSawtooth:
 		return fmt.Sprintf("%s climbed, fell back when its pod restarted (%s), and climbs again: %s of climbing, now %s.",
-			who, plural(c.restarts, "restart"), duration(c.climb), value(c.to, p.u))
+			who, plural(c.restarts, "restart"), Lasted(c.climb), value(c.to, p.u))
 	case LeakAtCeiling:
 		where := "a ceiling"
 		if lim := p.in.Limit; lim != nil && !lim.Below && lim.Value > 0 && c.ceiling >= FlatLimitShare*lim.Value {
 			where = limitWords(*lim, p.u)
 		}
 		return fmt.Sprintf("%s climbed for %s, from %s to %s, and has stayed there for %s: at %s.",
-			who, duration(c.climb), value(c.from, p.u), value(c.ceiling, p.u), duration(c.plateau), where)
+			who, Lasted(c.climb), value(c.from, p.u), value(c.ceiling, p.u), duration(c.plateau), where)
 	}
 	s := fmt.Sprintf("%s has climbed for %s, from %s to %s, about %s, with no dip deeper than %s.",
-		who, duration(c.climb), value(c.from, p.u), value(c.to, p.u), perHour(c.tr.Slope.PerHour, p.u), number(p.th.DipShare*100)+"%")
+		who, Lasted(c.climb), value(c.from, p.u), value(c.to, p.u), perHour(c.tr.Slope.PerHour, p.u), number(p.th.DipShare*100)+"%")
 	if a := c.arrives; a != nil && p.in.Limit != nil {
 		when := "in " + between(a.From.Sub(p.now), a.To.Sub(p.now))
 		if !a.To.After(p.now) {

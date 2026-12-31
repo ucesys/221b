@@ -343,7 +343,7 @@ func (w *Watch) diagnose(ctx context.Context, a *Anomaly, severity, status, titl
 	w.o.Diagnose(jobs.Event{Kind: jobs.EventAlert, Cluster: a.Cluster, Key: key, Ref: key, Severity: severity,
 		Label: fmt.Sprintf("%s %s on %s at %s", status, title, a.Object.Name, stamp(a.Began)),
 		Data: jobs.Alert{Cluster: a.Cluster, Key: a.Kind + ":" + a.ID, Kind: a.Kind, ObjectKind: a.Object.Kind, Severity: severity, Name: a.Object.Name,
-			Namespace: a.Object.Namespace, Node: a.Object.Node, Status: status, Reason: a.Check, Message: strings.TrimSpace(a.Sentence + " " + a.Finding.Basis), Began: a.Began}})
+			Namespace: a.Object.Namespace, Node: a.Object.Node, Status: status, Reason: a.Check, Message: w.messageOf(ctx, a), Began: a.Began}})
 	now := w.o.Now().UTC()
 	if err := w.o.Anomalies.AnomalyDiagnosed(ctx, a.ID, now); err != nil {
 		w.o.Logger.Warn("when an anomaly's diagnosis started cannot be kept", "anomaly", a.ID, "err", err)

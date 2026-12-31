@@ -178,6 +178,10 @@ type laneLook struct {
 	// query and window, each object's pooled: the vCPU of memory, threads,
 	// sockets and open files is read once a look.
 	pooledRead map[string]map[string][]metrics.Point
+	// restartsRead are when each object's pods restarted, by the query and
+	// the window: the leak tests of memory, threads, sockets and open files
+	// share them.
+	restartsRead map[string]map[string][]time.Time
 	// What the look could not judge, for the ending of what it did not
 	// find: judged are the object, check and metric (judgeKey) it judged;
 	// held those a planned change is under way on, or has just been, with
@@ -1264,6 +1268,11 @@ func (l *laneLook) restarts(ctx context.Context, s *subject, window time.Duratio
 	if s.restartsQuery == "" {
 		return nil, nil
 	}
+	// Memory, threads, sockets and open files ask the same question.
+	key := s.restartsQuery + "|" + window.String()
+	if got, ok := l.restartsRead[key]; ok {
+		return got, nil
+	}
 	series, err := l.rangeWhole(ctx, s, s.restartsQuery, window, laneStep)
 	if err != nil {
 		return nil, err
@@ -1285,6 +1294,10 @@ func (l *laneLook) restarts(ctx context.Context, s *subject, window time.Duratio
 		slices.SortFunc(at, func(a, b time.Time) int { return a.Compare(b) })
 		out[k] = at
 	}
+	if l.restartsRead == nil {
+		l.restartsRead = map[string]map[string][]time.Time{}
+	}
+	l.restartsRead[key] = out
 	return out, nil
 }
 

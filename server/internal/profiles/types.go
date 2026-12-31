@@ -53,6 +53,9 @@ type Item struct {
 	ObjectKind string
 	// Metric is the metric it reads (container_memory_working_set_bytes).
 	Metric string
+	// AppMetric is the application's own metric the query reads where the
+	// store has none of Metric (process_open_fds); "" for none.
+	AppMetric string
 	// Query is the series to profile, a template that this package fills
 	// with one namespace at a time (for a node or a claim item, as it
 	// says); LimitQuery the limit's series, "" for none.

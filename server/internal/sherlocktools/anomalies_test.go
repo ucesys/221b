@@ -1,6 +1,7 @@
 package sherlocktools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,6 +41,18 @@ func TestSherlockListsWhatTheWatchFound(t *testing.T) {
 			order += " " + a.ID
 		}
 		return out, strings.TrimSpace(order)
+	}
+	// With application metrics hidden from AI, an anomaly on open files is
+	// listed without its figures, and the others as they are.
+	open := `{"number":8,"anomalyId":"ah-8","type":"anomaly","metric":"container_file_descriptors","sentence":"web: 971 open files.","objects":[{"kind":"Pod","namespace":"shop","name":"web-1"}],"began":"2026-12-30T06:00:00Z","active":true,"needsAttention":true,"risk":{"level":"high","reason":"From 200 to 971."},"triage":{"verdict":"real","reason":"971 of 1024."}}`
+	for _, hide := range []bool{false, true} {
+		one := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"clusters":[{}],"anomalies":[`+open+","+rows[1]+`]}`)
+		})
+		text, failed := call(t, New(Console{API: one, HideAppMetrics: func(context.Context) bool { return hide }}, "staging", auth.Session{}, false), "list_anomalies", nil)
+		if failed || strings.Contains(text, "971") == hide || !strings.Contains(text, "ah-8") || !strings.Contains(text, "fills in 4 hours") {
+			t.Errorf("hidden %v: %s", hide, text)
+		}
 	}
 	got, order := ask("staging", nil)
 	if order != "ah-5 ew-1 ah-6" || !strings.Contains(got.Note, "1 of low risk left out") || asked != "http://221b.internal/api/v1/observability/anomalies?cluster=staging" {

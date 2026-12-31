@@ -4,9 +4,11 @@ import (
 	"context"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/stats"
 )
 
@@ -90,6 +92,33 @@ func TestASocketLeakOnOneOfThreeReplicasIsRaisedOnTheLaneMX80(t *testing.T) {
 	}
 }
 
+// The restarts are read once a look for the leak tests of memory, threads,
+// sockets and open files, not once for each.
+func TestTheRestartsAreReadOnceALook(t *testing.T) {
+	o := newOrders()
+	o.sockets("engine", "engine-5f7c9-a1b2c", counted(400, 0, precisionAt, 0))
+	o.own("container_threads", "engine-5f7c9-a1b2c", "app", counted(40, 0, precisionAt, 0))
+	o.own("container_file_descriptors", "engine-5f7c9-a1b2c", "app", counted(300, 0, precisionAt, 0))
+	var mu sync.Mutex
+	asked := map[string]int{}
+	o.note = func(q string, r metrics.Range) {
+		if strings.Contains(q, "kube_pod_container_status_restarts_total") {
+			mu.Lock()
+			defer mu.Unlock()
+			asked[q+" over "+r.End.Sub(r.Start).String()+" to "+r.End.String()]++
+		}
+	}
+	o.look(t, time.Time{})
+	if len(asked) == 0 {
+		t.Fatal("the restarts were not read")
+	}
+	for q, n := range asked {
+		if n > 1 {
+			t.Errorf("asked %d times: %s", n, q)
+		}
+	}
+}
+
 func TestSocketsThatClimbWithTheirVCPUAreNoLeakOnTheLaneMX80(t *testing.T) {
 	start := precisionAt.Add(-10 * time.Hour)
 	rising := func(t time.Time) float64 {
@@ -140,6 +169,33 @@ func TestOpenFilesAtTheirLimitAreAtCeilingOnTheLaneMX80(t *testing.T) {
 	t.Logf("%s | %s | %s", a.Sentence, a.Finding.Detail, a.Risk.Reason)
 	if p, ok := found["proxy workload.open-files"]; ok {
 		t.Errorf("proxy, read from its application's open files: %s | %s", p.Finding.Kind, p.Finding.Basis)
+	}
+}
+
+// With application metrics hidden from AI, what is sent about an anomaly on
+// open files, which may be the application's process_open_fds, has none of
+// its figures; one on sockets, cAdvisor's, has them.
+func TestOpenFilesGoToWigginsWithoutTheirFiguresWhereHidden(t *testing.T) {
+	ctx := context.Background()
+	for _, hide := range []bool{false, true} {
+		m := newM3(t, t0, nil, func(o *Options) { o.HideAppMetrics = func(context.Context) bool { return hide } })
+		of := func(check, metric string) *Anomaly {
+			return &Anomaly{ID: "x", Cluster: "c1", Check: check, Object: leakEngine, Sentence: "It holds 971.", Risk: Risk{RiskHigh, "Up to 971."},
+				Finding: stats.Finding{Kind: stats.FindingLeak, Check: check, Metric: metric, Query: metric, Value: 971, Baseline: 400, Detail: "to 971", Basis: "from 400 to 971",
+					Leak: &stats.Leak{Stage: stats.LeakClimbing, ClimbFor: 10 * time.Hour, Pods: 1, PodsOf: 3}}}
+		}
+		files, sockets := of("workload.open-files", "container_file_descriptors"), of("workload.sockets", "container_sockets")
+		for _, a := range []*Anomaly{files, sockets} {
+			want := !hide || a == sockets
+			for what, text := range map[string]string{"packet": m.w.packet(ctx, a).text, "message": m.w.messageOf(ctx, a)} {
+				if strings.Contains(text, "971") != want || !strings.Contains(text, "engine") && what == "packet" {
+					t.Errorf("hidden %v, %s's %s:\n%s", hide, a.Check, what, text)
+				}
+			}
+			if c := m.w.chartPart(ctx, a, t0.Add(-time.Hour), t0); strings.HasPrefix(c.unread, "Not given") == want {
+				t.Errorf("hidden %v, %s's chart: %+v", hide, a.Check, c)
+			}
+		}
 	}
 }
 

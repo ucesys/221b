@@ -173,6 +173,10 @@ type Options struct {
 	Triage      func(ev jobs.Event) int
 	TriageReady func(ctx context.Context, ev jobs.Event) error
 	TriageMode  func(ctx context.Context) string
+	// HideAppMetrics says whether an application's own metrics are kept from
+	// AI (the option Hide application metrics from AI): what is sent about
+	// an anomaly on one goes without its figures. nil is no.
+	HideAppMetrics func(ctx context.Context) bool
 	// TriagesPerDay reads Triages a day (OptionTriagesPerDay); nil is
 	// DefaultTriagesPerDay.
 	TriagesPerDay func(ctx context.Context) (int, error)

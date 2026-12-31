@@ -142,6 +142,12 @@ func TestWords(t *testing.T) {
 			t.Errorf("between(%v, %v) = %q, want %q", c.from, c.to, got, c.want)
 		}
 	}
+	// How long something lasted is rounded down, a limit not reached never said to be.
+	for d, want := range map[time.Duration]string{25 * time.Minute: "25 minutes", 9*time.Hour + 40*time.Minute: "9 hours", 11*time.Hour + 59*time.Minute: "11 hours", 12 * time.Hour: "12 hours", 47*time.Hour + 50*time.Minute: "47 hours", 71 * time.Hour: "2 days"} {
+		if got := Lasted(d); got != want {
+			t.Errorf("Lasted(%s) = %q, want %q", d, got, want)
+		}
+	}
 	if duration(25*time.Minute) != "25 minutes" || duration(time.Hour) != "1 hour" || duration(3*time.Hour) != "3 hours" || duration(14*24*time.Hour) != "14 days" {
 		t.Error("durations")
 	}

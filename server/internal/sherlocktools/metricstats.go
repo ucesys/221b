@@ -680,6 +680,7 @@ type profileView struct {
 	Course       *stats.Finding   `json:"onCourse,omitempty"`
 	CourseNote   string           `json:"onCourseNote,omitempty"`
 	MadeNow      string           `json:"madeNow,omitempty"`
+	ReadFrom     string           `json:"readFrom,omitempty"`
 }
 
 func viewOf(p stats.Profile) profileView {
@@ -852,6 +853,18 @@ func (tb *Toolbox) describeMetric(ctx context.Context, in map[string]any) sherlo
 	return result(out, objectRef(obj))
 }
 
+// appMetricOf is the application's own metric the catalogue reads where the
+// store has none of a metric (process_open_fds for cAdvisor's open files);
+// "" for none.
+func appMetricOf(metric string) string {
+	for _, it := range profiles.Catalogue() {
+		if it.Metric == metric {
+			return it.AppMetric
+		}
+	}
+	return ""
+}
+
 // levelNow is a metric's level on an object at a moment: the highest of
 // its series, as a limit is reached by the first to get there.
 func levelNow(ctx context.Context, m Metrics, q string, t time.Time) (*pointJSON, error) {
@@ -878,6 +891,20 @@ func (tb *Toolbox) courseOf(ctx context.Context, m Metrics, o *Observe, obj fire
 	}
 	q := seriesQuery(p.Metric, sels, rate)
 	now, err := levelNow(ctx, m, q, w.End)
+	if app := appMetricOf(p.Metric); app != "" && (now == nil || now.Value == 0) {
+		// The profile came from the application's own metric.
+		if tb.hideApps(ctx) {
+			*v = profileView{Metric: p.Metric, CatalogueKey: p.CatalogueKey, Kind: p.Kind, CourseNote: "Its figures are not given: " + ErrAppMetricsHidden.Error() + "."}
+			return
+		}
+		if err != nil {
+			return
+		}
+		q = seriesQuery(app, sels, rate)
+		if now, err = levelNow(ctx, m, q, w.End); now != nil {
+			v.ReadFrom = app
+		}
+	}
 	if err != nil || now == nil {
 		return
 	}
@@ -982,6 +1009,15 @@ func (tb *Toolbox) profileNow(ctx context.Context, m Metrics, o *Observe, obj fi
 	var pts []metrics.Point
 	for _, s := range res.Series {
 		pts = append(pts, finite(s.Points)...)
+	}
+	if app := appMetricOf(metric); app != "" && !tb.hideApps(ctx) && !slices.ContainsFunc(pts, func(p metrics.Point) bool { return p.V != 0 }) {
+		p, note, err := tb.profileNow(ctx, m, o, obj, sels, app)
+		if p != nil {
+			// The profile of the catalogue's item, whichever it is read from.
+			p.Metric = metric
+			note += " It was read from " + app + ", the application's own: the store has no " + metric + " of it."
+		}
+		return p, note, err
 	}
 	if len(pts) == 0 {
 		return nil, "No series of " + metric + " on this object in what the store holds, or none the person asking may see.", nil

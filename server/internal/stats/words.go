@@ -206,6 +206,19 @@ func duration(d time.Duration) string {
 	return plural(int(math.Round(d.Hours()/24)), "day")
 }
 
+// Lasted says how long something has gone on, in whole hours below two days
+// and in whole days from there, rounded down: 9 hours and 40 minutes are
+// "9 hours", so a climb is never said to have reached a length it has not.
+func Lasted(d time.Duration) string {
+	switch {
+	case d >= 48*time.Hour:
+		d = d.Truncate(24 * time.Hour)
+	case d >= time.Hour:
+		d = d.Truncate(time.Hour)
+	}
+	return duration(d)
+}
+
 // between says a range of time in one unit, the earliest rounded down and
 // the latest up: 5 to 7 hours, 40 to 55 minutes.
 func between(from, to time.Duration) string {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/firetest"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"github.com/ucesys/221b/server/internal/sim/promsim"
 	"github.com/ucesys/221b/server/internal/stats"
 )
@@ -25,6 +26,8 @@ const precisionStep = time.Minute
 
 // orders builds the simulated store of a test.
 type orders struct {
+	// note is told each range question a look asks; nil for none.
+	note     func(query string, r metrics.Range)
 	from, at time.Time
 	gens     []promsim.Generated
 }
@@ -112,7 +115,7 @@ func (o *orders) look(t *testing.T, pass time.Time) map[string]Anomaly {
 		p, q := simStore(t, opt.Now, nil)
 		p.AddGenerated("orders", o.gens, nil)
 		opt.Querier = func(context.Context, string) (firetest.Querier, time.Duration, error) {
-			return q, precisionStep, nil
+			return notedQuerier{q, o.note}, precisionStep, nil
 		}
 	})
 	if !pass.IsZero() {
@@ -126,6 +129,19 @@ func (o *orders) look(t *testing.T, pass time.Time) map[string]Anomaly {
 		}
 	}
 	return found
+}
+
+// notedQuerier tells note each range question.
+type notedQuerier struct {
+	firetest.Querier
+	note func(query string, r metrics.Range)
+}
+
+func (q notedQuerier) QueryRange(ctx context.Context, query string, r metrics.Range) (metrics.Result, error) {
+	if q.note != nil {
+		q.note(query, r)
+	}
+	return q.Querier.QueryRange(ctx, query, r)
 }
 
 // working is a working set of base, bumped by a tenth for a minute in

@@ -112,7 +112,18 @@ func (tb *Toolbox) anomalies(ctx context.Context, in map[string]any) sherlock.To
 		prefix = "#/c/" + url.PathEscape(cluster) + "/observability/"
 	}
 	list, low := []anomalyEntry{}, 0
+	hide := tb.hideApps(ctx)
 	for _, a := range got.Anomalies {
+		if hide && appMetricOf(a.Metric) != "" {
+			// Its figures may be the application's own (process_open_fds).
+			a.Sentence = "Its figures are not given: " + ErrAppMetricsHidden.Error() + "."
+			if a.Risk != nil {
+				a.Risk.Reason = ""
+			}
+			if a.Triage != nil {
+				a.Triage.Reason = ""
+			}
+		}
 		e := anomalyEntry{ID: a.AnomalyID, Type: a.Type, Metric: a.Metric, Sentence: a.Sentence, Began: a.Began.UTC().Format(time.RFC3339), Active: a.Active, Attention: a.NeedsAttention}
 		if a.Number > 0 {
 			e.Number = fmt.Sprintf("A-%d", a.Number)

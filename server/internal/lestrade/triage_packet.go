@@ -306,6 +306,19 @@ func objectWords(o firetest.Object) string {
 func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly, harm Harm) string {
 	f, say := a.Finding, saying(a)
 	var b strings.Builder
+	if w.hidesFigures(ctx, a.Check) {
+		fmt.Fprintf(&b, "check: %s\nobject: %s\nfound by: %s (%s)\n", a.Check, objectWords(a.Object), f.Kind, FindingWords(f.Kind))
+		fmt.Fprintf(&b, "began: %s; confirmed: %s\n", when(firstTime(f.Onset, a.Began)), confirmedWords(a))
+		if a.Risk.Level != "" {
+			fmt.Fprintf(&b, "risk, rated with no AI: %s\n", a.Risk.Level)
+		}
+		fmt.Fprintf(&b, "signs of harm on it now: %s\n", harm.Words())
+		if f.Peers != nil && f.Peers.Of > 0 {
+			fmt.Fprintf(&b, "replicas showing it: %d of %d\n", f.Peers.Showing, f.Peers.Of)
+		}
+		fmt.Fprintf(&b, "its figures: %s\n", figuresHidden)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "check: %s\nobject: %s\nsentence: %s\n", a.Check, objectWords(a.Object), clipText(a.Sentence, 500))
 	fmt.Fprintf(&b, "found by: %s (%s)\n", f.Kind, FindingWords(f.Kind))
 	fmt.Fprintf(&b, "began: %s; confirmed: %s\n", when(firstTime(f.Onset, a.Began)), confirmedWords(a))
@@ -363,6 +376,28 @@ func (w *Watch) anomalyPart(ctx context.Context, a *Anomaly, harm Harm) string {
 		fmt.Fprintf(&b, "basis: %s\n", clipText(f.Basis, 500))
 	}
 	return b.String()
+}
+
+// figuresHidden is what is said in place of the figures of an anomaly on a
+// metric that may be the application's own.
+const figuresHidden = "left out: they may be read from the application's own metrics, which this console hides from AI. Judge by the rest, and leave it to a person when that is not enough."
+
+// hidesFigures says whether a check's figures are kept from AI: the option
+// is on, and the check reads an application's own metric where the
+// cluster's store has no other (open files, from process_open_fds). A
+// signature's metric is one a person chose, and is not hidden.
+func (w *Watch) hidesFigures(ctx context.Context, check string) bool {
+	it, ok := profiles.ItemOf(check)
+	return ok && it.AppMetric != "" && w.o.HideAppMetrics != nil && w.o.HideAppMetrics(ctx)
+}
+
+// messageOf is an anomaly as an agent that diagnoses it is told: its
+// sentence and its basis, without them where its figures are hidden.
+func (w *Watch) messageOf(ctx context.Context, a *Anomaly) string {
+	if w.hidesFigures(ctx, a.Check) {
+		return fmt.Sprintf("%s on %s: %s. Its figures are %s", a.Check, objectWords(a.Object), FindingWords(a.Finding.Kind), figuresHidden)
+	}
+	return strings.TrimSpace(a.Sentence + " " + a.Finding.Basis)
 }
 
 // unitOfCheck is the unit the catalogue gives a check's values; "" for a
@@ -425,7 +460,7 @@ func FindingWords(kind string) string {
 // climbed, on how many pods, whether their vCPU followed it, its restarts
 // and its ceiling.
 func leakWords(l stats.Leak, say func(float64) string) string {
-	s := fmt.Sprintf("stage %s; its floor climbed for %s", firstNonEmpty(l.Stage, "none"), hoursWords(l.ClimbFor))
+	s := fmt.Sprintf("stage %s; its floor climbed for %s", firstNonEmpty(l.Stage, "none"), stats.Lasted(l.ClimbFor))
 	if l.PodsOf > 0 {
 		s += fmt.Sprintf(", on %d of %d pods", l.Pods, l.PodsOf)
 	}
@@ -485,6 +520,9 @@ func (w *Watch) profileOf(ctx context.Context, a *Anomaly) *stats.Profile {
 // finding writes it, thinned; its first series, or the one of its pod.
 func (w *Watch) chartPart(ctx context.Context, a *Anomaly, from, to time.Time) chartPart {
 	f := a.Finding
+	if w.hidesFigures(ctx, a.Check) {
+		return chartPart{head: "the series:", unread: "Not given: " + figuresHidden}
+	}
 	head := fmt.Sprintf("the series, as written: %s\nfrom %s to %s; time (UTC) and value:", firstNonEmpty(f.Query, "none"), when(from), when(to))
 	if f.Query == "" {
 		return chartPart{head: head, unread: "Not read: the finding names no series."}
@@ -700,7 +738,11 @@ func (w *Watch) otherAnomalyLines(ctx context.Context, a *Anomaly, from, to time
 		if b.Ended != nil {
 			state += ", ended " + when(*b.Ended)
 		}
-		text := fmt.Sprintf("%s %s %s on %s (%s): %s", when(b.Began), b.Kind, b.Check, objectWords(b.Object), state, clipText(b.Sentence, 200))
+		sentence := clipText(b.Sentence, 200)
+		if w.hidesFigures(ctx, b.Check) {
+			sentence = "its figures are hidden from AI"
+		}
+		text := fmt.Sprintf("%s %s %s on %s (%s): %s", when(b.Began), b.Kind, b.Check, objectWords(b.Object), state, sentence)
 		out = append(out, packetLine{at: b.Began, text: text})
 	}
 	return out
@@ -731,8 +773,13 @@ func (w *Watch) pastLines(ctx context.Context, a *Anomaly) []packetLine {
 		return nil
 	}
 	var out []packetLine
+	hidden := w.hidesFigures(ctx, a.Check)
 	for _, p := range list {
-		text := fmt.Sprintf("%s on %s: Wiggins said %s (%s confidence, %s): %s", when(p.Began), objectWords(p.Object), p.Verdict, p.Confidence, p.Mode, clipText(p.Reason, 200))
+		why := clipText(p.Reason, 200)
+		if hidden {
+			why = "its reason may give figures, which are hidden from AI."
+		}
+		text := fmt.Sprintf("%s on %s: Wiggins said %s (%s confidence, %s): %s", when(p.Began), objectWords(p.Object), p.Verdict, p.Confidence, p.Mode, why)
 		did := []string{}
 		reason := p.Dismissed != nil && p.Dismissed.ByKind == DismissedByPerson && p.Dismissed.Reason != ""
 		said := false

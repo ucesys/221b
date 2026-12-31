@@ -42,6 +42,13 @@ load 30s
   node_load1{namespace="monitoring", instance="192.0.2.24:9100", job="node-exporter", pod="node-exporter-d"} 9x150
 `
 
+// filesScript is an application's own count of its open files.
+const filesScript = `history 1h
+meta process_open_fds gauge Number of open file descriptors.
+load 30s
+  process_open_fds{namespace="analytics", pod="web-7c8b5-m9q4z", instance="192.0.2.31:8080", job="web"} 741x150
+`
+
 // counting is a store that counts what it was asked.
 type counting struct {
 	MetricsReader
@@ -92,6 +99,9 @@ func statsStore(t *testing.T) *metrics.Client {
 		t.Fatal(err)
 	}
 	if err := p.Load("nodes", nodesScript, metricsNow.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Load("files", filesScript, metricsNow.Add(-10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(p)
@@ -486,6 +496,43 @@ func TestDescribeMetric(t *testing.T) {
 	// Nothing on the object: said, nothing made.
 	if text, _ := call(t, tb, "describe_metric", map[string]any{"kind": "StatefulSet", "namespace": "analytics", "name": "nothing-here", "metric": "container_memory_working_set_bytes"}); !strings.Contains(text, "No series of container_memory_working_set_bytes") {
 		t.Errorf("nothing there: %s", text)
+	}
+}
+
+// Open files the store has only from the application (process_open_fds):
+// a kept profile gets its level now, one is made now, and with application
+// metrics hidden from AI neither gives a figure.
+func TestDescribeMetricReadsOpenFilesFromTheApplication(t *testing.T) {
+	web := firetest.Object{Cluster: "c", Kind: "Deployment", Namespace: "analytics", Name: "web"}
+	kept := []stats.Profile{{Object: web, Metric: "container_file_descriptors", CatalogueKey: "workload.open-files", Kind: stats.ProfileNoisy, Median: 733, Low: 700, High: 760, HistoryStart: metricsNow.Add(-6 * time.Hour), HistoryEnd: metricsNow}}
+	in := map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "web", "metric": "container_file_descriptors"}
+	for _, c := range []struct {
+		name string
+		kept []stats.Profile
+		hide bool
+		want []string
+		not  []string
+	}{
+		{"kept", kept, false, []string{`"readFrom":"process_open_fds"`, `"value":741`}, nil},
+		{"made now", nil, false, []string{"this one was made now", "read from process_open_fds", `"metric":"container_file_descriptors"`, `"value":741`}, nil},
+		{"kept and hidden", kept, true, []string{"hidden from AI"}, []string{"733", "741", "700"}},
+		{"none kept and hidden", nil, true, []string{"No series of container_file_descriptors"}, []string{"741", "made now, over"}},
+	} {
+		tb, _ := statsBox(t, analyticsOnly, c.hide, &fakes{profiles: c.kept})
+		text, failed := call(t, tb, "describe_metric", in)
+		if failed {
+			t.Errorf("%s: %s", c.name, text)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%s: no %q in %s", c.name, w, text)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(text, w) {
+				t.Errorf("%s: %q in %s", c.name, w, text)
+			}
+		}
 	}
 }
 

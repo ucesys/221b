@@ -132,7 +132,7 @@ var catalogue = []Item{
 	// process_max_fds: a limit is of one process, so a pod's is the highest
 	// of its containers', not their sum. Zeros are left out: a running
 	// process always has some files open, so 0 is one not measured.
-	{Key: "workload.open-files", Title: "Open files", ObjectKind: ObjectWorkload, Metric: "container_file_descriptors", By: ByPod, Unit: "count",
+	{Key: "workload.open-files", Title: "Open files", ObjectKind: ObjectWorkload, Metric: "container_file_descriptors", AppMetric: "process_open_fds", By: ByPod, Unit: "count",
 		Query: `(sum by (namespace, pod) (container_file_descriptors{namespace=$namespace,` + ownContainers + `}) > 0)` +
 			` or sum by (namespace, pod) (process_open_fds{namespace=$namespace})`,
 		LimitQuery: `(max by (namespace, pod) (container_ulimits_soft{namespace=$namespace,ulimit="max_open_files",` + ownContainers + `}) > 0)` +

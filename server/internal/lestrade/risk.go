@@ -132,7 +132,7 @@ func RateRisk(f stats.Finding, p *stats.Profile, h Harm, th stats.Thresholds, no
 			high = append(high, "It leaks: it climbs, on course to its ceiling within 24 hours.")
 		case stats.LeakClimbing:
 			if l.ClimbFor >= th.LeakMediumAfter {
-				medium = append(medium, fmt.Sprintf("It leaks: its floor has climbed for %s, %s or longer.", hoursWords(l.ClimbFor), hoursWords(th.LeakMediumAfter)))
+				medium = append(medium, fmt.Sprintf("It leaks: its floor has climbed for %s, %s or longer.", stats.Lasted(l.ClimbFor), hoursWords(th.LeakMediumAfter)))
 			}
 		}
 	}
@@ -368,7 +368,7 @@ func lowWhy(f stats.Finding, p *stats.Profile, ranged, inside bool, th stats.Thr
 		return fmt.Sprintf("All %d replicas show it: its load or a change.", pe.Of)
 	}
 	if l := f.Leak; l != nil && l.Stage == stats.LeakClimbing {
-		return fmt.Sprintf("Its floor has climbed for %s, under the %s that rate a leak medium.", hoursWords(l.ClimbFor), hoursWords(th.LeakMediumAfter))
+		return fmt.Sprintf("Its floor has climbed for %s, under the %s that rate a leak medium.", stats.Lasted(l.ClimbFor), hoursWords(th.LeakMediumAfter))
 	}
 	if p == nil && f.Profile == "" {
 		return "No usual range to compare with yet."
