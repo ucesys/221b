@@ -20,7 +20,9 @@ import { approvalRow, caseRow, draftRunRow, failedPageRow, knownRow, pageRequest
 /**
  * Who sees which kind (IN-02): cases to anyone with a case to work or
  * follow (approvers, the console-wide roles, operators and reporters),
- * proposed changes to approvers and the console-wide roles, approvals to
+ * proposed changes to approvers, an Admin among them as the chart names
+ * them (cases.approverRoles, which the server knows and this page does
+ * not: anyone else is answered 403), and the console-wide roles, approvals to
  * approvers, known issues pending (drafts, and those back for their
  * owner) to operators, knowledge drafts to the console-wide roles,
  * suggested validation rules to a SuperAdmin, who may promote them
@@ -32,7 +34,7 @@ export function kindsFor(a: CasesAccess): InboxKind[] {
       case 'case':
         return a.approver || a.console || a.operator || a.reporter
       case 'proposal':
-        return a.approver || a.console
+        return a.approver || a.console || !!a.asksPages
       case 'approval':
         return a.approver
       case 'known':

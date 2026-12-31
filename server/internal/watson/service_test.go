@@ -200,6 +200,34 @@ func TestChangesWaitForApprovalAndRunAsTheApprover(t *testing.T) {
 	}
 }
 
+// What waits for approval is listed over every cluster, and a follower of
+// every cluster hears of it (IN-13); a read is not among it.
+func TestWhatWaitsIsToldOverEveryClusterIN13(t *testing.T) {
+	svc, cl, _, _, _ := setup(t, Options{})
+	sub := svc.Subscribe("")
+	defer svc.Unsubscribe(sub)
+	read := svc.Submit(context.Background(), cl, alice(), "kubectl get nodes", "typed", "", true)[0]
+	wait(t, svc, read.ID, isDone)
+	if ids := svc.Waiting(); len(ids) != 0 {
+		t.Fatalf("a read waits: %v", ids)
+	}
+	it := svc.Submit(context.Background(), cl, alice(), "kubectl cordon worker-002", "typed", "", true)[0]
+	wait(t, svc, it.ID, isReady)
+	if ids := svc.Waiting(); len(ids) != 1 || ids[0] != it.ID {
+		t.Fatalf("what waits: %v, want %s", ids, it.ID)
+	}
+	for {
+		select {
+		case id := <-sub.C:
+			if id == it.ID {
+				return
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a follower of every cluster did not hear of it")
+		}
+	}
+}
+
 // The Storage tab's three changes run once approved, with cards that say
 // what each does (ST-18): a claim grows when its class allows it, a
 // deleted claim's volume follows its reclaim policy, and the default class

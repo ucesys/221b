@@ -11,6 +11,7 @@ import { PoliciesTab } from './components/PoliciesTab'
 import { StorageTab } from './components/StorageTab'
 // --- Observability (Phase 14, MX-33) ---
 import { ObservabilityPage } from './components/observability/ObservabilityPage'
+import { ApprovalPops } from './components/ApprovalPops'
 import { Banners } from './components/Banners'
 import { DatabaseBanner } from './components/DatabaseBanner'
 import { ClusterEditor } from './components/ClusterEditor'
@@ -757,6 +758,7 @@ function Shell() {
               />
             )}
             {toast && <Toast message={toast} onDone={clearToast} />}
+            <ApprovalPops me={me} item={aiopsItem} now={now} />
             <LoadingMessage />
             <TipLayer />
           </div>

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { countOf } from '../lib/alerts'
 import { holdStream, withHeldFleets } from '../lib/heldFleets'
+import { sayWaiting } from '../lib/waiting'
 import { checkSession } from './auth'
 import type { AlertCount, AlertRow, ClusterInfo, Counts, MetaEvent, RefreshEvent, RowsEvent, Settings, Snapshot, Usage } from './types'
 
@@ -346,6 +347,8 @@ export class LiveStore {
       told = true
       this.commit({ ...current(), accessError: a.error ?? '' })
     })
+    // What waits for approval changed (IN-13); the event says no more.
+    es.addEventListener('waiting', () => sayWaiting())
     es.addEventListener('refresh', (e) => {
       const next = applyRefresh(current(), JSON.parse((e as MessageEvent<string>).data) as RefreshEvent)
       if (next === null) this.reopen(100)

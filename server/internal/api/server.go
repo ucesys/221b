@@ -231,6 +231,9 @@ type Options struct {
 	// Database says how the database is (Phase 13); nil for a console that
 	// keeps its records in ConfigMaps.
 	Database func() DatabaseState
+	// OnNotice calls fn when the database says that something of a topic
+	// changed (db.DB.Subscribe); nil for a console with no database.
+	OnNotice func(topic string, fn func())
 	Logger   *slog.Logger
 	// MaxStreams caps concurrent event streams.
 	MaxStreams int
@@ -460,6 +463,8 @@ type Server struct {
 	reqs  map[reqKey]uint64
 	// quiet are the routes that failed for the database being away (DB-15).
 	quiet map[string]*db.Quiet
+	// waits tells the open pages that what waits for approval changed (IN-13).
+	waits *waitFeed
 	// expiring keeps the run requests' expiry, asked at every page of the
 	// home, quiet while the database is away (the eleventh cluster test's F1).
 	expiring db.Quiet
@@ -534,6 +539,7 @@ func New(o Options) *Server {
 		o.ProxyWatch = auth.NewProxyWatch(o.Logger, o.Now)
 	}
 	s := &Server{opts: o, mux: http.NewServeMux(), reqs: map[reqKey]uint64{}, allowedHosts: map[string]bool{}, leaderChecks: leaderChecks, roleCheck: make(chan struct{}, 1)}
+	s.waits = s.newWaitFeed()
 	s.useRules()
 	s.addSharedOptions(cmp.Or(o.GeneralOptions, settings.GeneralOptions))
 	if s.backups = o.Backup; s.backups == nil {
@@ -1623,6 +1629,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if err := write("snapshot", snap); err != nil {
 		return
 	}
+	// What waits for approval changed (waiting.go): the page reads its Inbox again.
+	waits, unfollow := s.followWaits(r)
+	defer unfollow()
 	beat := time.NewTicker(s.opts.Heartbeat)
 	defer beat.Stop()
 	// The person's access is asked again before it runs out, or when
@@ -1692,6 +1701,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err := flush(); err != nil {
+				return
+			}
+		case <-waits:
+			if err := write("waiting", []byte("{}")); err != nil {
 				return
 			}
 		case <-recheck:

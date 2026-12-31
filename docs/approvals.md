@@ -1,6 +1,6 @@
 # What goes through Watson, and what does not
 
-Nothing a person starts changes a cluster, a node or a host, or runs something on one, before it is approved (owner-45, owner-46; P6-06). This page says how each action is approved, whose rights it uses and what its audit record is. A test holds it to the code: see [How it is held](#how-it-is-held).
+Nothing a person starts changes a cluster, a node or a host, or runs something on one, before it is approved (owner-45, owner-46; P6-06). What waits for someone's approval is in their AIOps › Inbox, and pops up over the page they are on as it is asked for (IN-13). This page says how each action is approved, whose rights it uses and what its audit record is. A test holds it to the code: see [How it is held](#how-it-is-held).
 
 ## The kinds of approval
 
