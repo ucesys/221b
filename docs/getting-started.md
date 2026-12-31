@@ -2,7 +2,7 @@
 
 Phase 12 (0.12.0); the step Metrics since 0.15.0. The requirements are *Phase 12: Getting started* (GS-01 to GS-14) and MX-39 in [requirements.md](requirements.md); the decisions ADR-103 and ADR-104 in [architecture.md](architecture.md), and decisions 29 and 30 of [observability.md](observability.md).
 
-Getting started is a checklist of setting the console up. A SuperAdmin sees it on the home page until every step is done or dismissed, and always in **Administration › Settings › Getting started**. The console checks each step against what it has now, every time the list is read: nobody ticks a step by hand, and a step that stops being true opens again. A step that does not apply here (no SSH, say) can be dismissed, and brought back; both are in the audit log (`setup.dismiss`).
+Getting started is a checklist of setting the console up. A SuperAdmin sees its progress in the top bar until every step is done or dismissed, and always the list in **Administration › Settings › Getting started**. Until 0.15.0 the home page had a card of it too. The console checks each step against what it has now, every time the list is read: nobody ticks a step by hand, and a step that stops being true opens again. A step that does not apply here (no SSH, say) can be dismissed, and brought back; both are in the audit log (`setup.dismiss`).
 
 The checklist works without AI: the first steps come before any model is set up. Once a provider works, Sherlock helps with the rest (its *setup skill*, below).
 

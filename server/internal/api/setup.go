@@ -316,7 +316,7 @@ func (s *Server) setupClusters(_ context.Context, _ setupRecord) (bool, string) 
 	}
 	detail := fmt.Sprintf("%s, %d connected.", plural(len(list), "cluster", "clusters"), up)
 	if len(list) == 1 {
-		detail += " Only the console's own so far: add the others from the home page."
+		detail += " Only the console's own so far: add the others on Administration › Clusters."
 	}
 	return up > 0, detail
 }

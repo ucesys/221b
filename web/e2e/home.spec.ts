@@ -373,7 +373,6 @@ test('someone who may list the pods of one namespace has their apps there, and n
     await dev.goto('/')
     await expect(day.getByTestId('home-cell').first()).toBeVisible({ timeout: 20_000 })
     expect(await dev.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
-    await dev.screenshot({ path: 'test-results/home-apps.png', fullPage: true })
   } finally {
     await dev.context().close()
     await cluster.limitDev()

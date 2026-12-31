@@ -1,6 +1,6 @@
 # Home: design
 
-Dec 30, 2026 · Mikhail Stolpner · **Agreed design, December 30, 2026, for 0.15.1. Nothing is built.** It replaces the home page of 0.15.0 (MX-59). Written against the code of December 23 (`5d1c9494`). The rules for rows were run as a script over the two examples below and over 4,000 made mornings. Everything else comes from reading the code. The screens are on the canvas "221B Home design" and in [`design/home/`](design/home/). The session that builds it starts from [home-handover.md](home-handover.md).
+Dec 30, 2026 · Mikhail Stolpner · **Agreed design, December 30, 2026. Built for 0.15.1, all 27 requirements.** It replaces the home page of 0.15.0 (MX-59). What was built otherwise than drawn is under [As built](#as-built). Written against the code of December 23 (`5d1c9494`). The rules for rows were run as a script over the two examples below and over 4,000 made mornings. Everything else comes from reading the code. The screens are on the canvas "221B Home design" and in [`design/home/`](design/home/). [home-handover.md](home-handover.md) is how the work was handed over.
 
 ## In one page
 
@@ -302,7 +302,7 @@ Two choices for people with some namespaces:
     "cases": [{"id": "C-41", "priority": 1, "mine": true}],
     "counts": {"alerts": 1, "anomalies": 2, "warnings": 1, "changes": 1},
     "began": "2026-12-30T03:54:00Z", "new": true,
-    "step": {"do": "review", "ref": "PC-12", "href": "#/aiops/inbox/proposal/PC-12",
+    "step": {"do": "review", "what": "change", "kind": "proposal", "id": "proposal/PC-12", "ref": "PC-12",
              "why": "PC-12 waits for your approval", "since": "2026-12-30T06:10:00Z"},
     "moments": [{"at": "2026-12-30T03:54:00Z", "kind": "anomaly", "severity": "medium", "text": "Memory starts to climb"}],
     "next": {"by": "2026-12-30T07:13:00Z", "text": "The engine slows", "basis": "It did after 4 of the last 5 drops like this one"},
@@ -311,7 +311,7 @@ Two choices for people with some namespaces:
   "more": 0,
   "less": [{"what": "alerts", "count": 5}, {"what": "cases", "count": 1}],
   "new": 3, "cleared": 1,
-  "coming": [{"at": "2026-12-30T07:13:00Z", "by": true, "text": "The engine slows", "cluster": "lakehouse-prod", "ref": "A-122"}],
+  "coming": [{"at": "2026-12-30T07:13:00Z", "by": true, "text": "The engine slows", "kind": "warning", "id": "anomaly/…", "cluster": "lakehouse-prod", "ref": "A-122"}],
   "agents": [{"agent": "Troubleshooter", "text": "analyzed C-40 and C-41"}],
   "unread": [{"what": "prometheus", "cluster": "edge-dev", "why": "it did not answer within 3 seconds"}]
 }
@@ -324,8 +324,9 @@ Two choices for people with some namespaces:
 ```json
 {
   "from": "2026-12-29T07:00:00Z", "to": "2026-12-30T07:00:00Z",
+  "by": "clusters",
   "lines": [{"key": "lakehouse-prod", "bars": "oooooooeoooooooooooooooooooooooooooooooooooowwwe",
-             "changes": [{"at": "2026-12-30T05:04:00Z", "text": "worker-7 cordoned through Watson", "href": "…"}]}],
+             "changes": [{"at": "2026-12-30T05:04:00Z", "text": "worker-7 cordoned through Watson"}]}],
   "cut": []
 }
 ```
@@ -363,6 +364,20 @@ Nothing else is kept. The moment of the last visit stays in the browser.
 - **Two apps with one name and one chart** in different teams' hands would share a line. It can only happen within one person's namespaces, and the cell names the cluster and the namespace.
 - **A wider first answer.** Everything that waits is read before the page draws. The limit of 3 seconds for each source and the test with a store that hangs are there for this.
 
+## As built
+
+Where the code or the data asked for a choice, the smallest was taken:
+
+- **The step has no address.** It names the record (`kind`, `id`, `ref`), and the page makes the link, as for every other object.
+- **An acknowledged alert, and one that a P3 or P4 case covers, are counted** and start no row.
+- **What Prometheus' own alerts lead to is *Open***: there is no *New case* from them on Home.
+- **The bars are aligned to the clock's half hours.** The legend's word for a hollow one is *Not watched*, shown only when part of the day is hollow. Before the first recorded watch, an alert marks the half hours it was on and the rest is hollow.
+- **A line's bars are one link**, over the whole day by keyboard and around the moment pointed at with a pointer.
+- **A namespace's *Now* says how many pods run**, as the Namespaces tab counts them. What is in no namespace has the line *Nodes and cluster*.
+- **An app that is no release is known by its pods**, so a workload scaled to nothing has no line. Its version is its image's tag. Its bars know a pod that is gone by the name its controller gave it.
+- **Two clusters or namespaces of one environment share a cell**, each version with its name.
+- **The version that runs in production** is in the table, not in an opened row, and *Compare 4.2.1 with 4.3.0* is the release's own page.
+
 ## Later
 
 - **What fills up in more than a day.** Lestrade raises a trend only within 24 hours of its limit. A disk with two weeks left joins *Coming up* when the Capacity review exists (MX-31, M4).
@@ -370,7 +385,7 @@ Nothing else is kept. The moment of the last visit stays in the browser.
 - Prometheus' own alerts in the bars.
 - The same answer as a message in the morning, to a notification channel.
 
-## Decision records this would add
+## Decision records
 
 - **ADR-184: Home has one row for each problem, tied by recorded links and by no opinion.** It changes ADR-41.
 - **ADR-185: The console records when it was watching a cluster.**
