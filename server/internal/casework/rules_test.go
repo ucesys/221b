@@ -96,7 +96,7 @@ func TestTheMergedListOfValidationRules(t *testing.T) {
 	if v.ClusterNames["prod"] != "Production" || v.ClusterNames["local"] != "local" {
 		t.Errorf("the clusters' names by id: %v", v.ClusterNames)
 	}
-	if got := offered(w, jobs.KindAudit); len(got) != len(jobs.AuditChecks) || got[0] != jobs.AuditChecks[0].ID {
+	if got := offered(w, jobs.KindAudit); len(got) != len(jobs.AuditChecks)-len(jobs.ShippedRetired) || got[0] != jobs.AuditChecks[0].ID {
 		t.Fatalf("offered to the audit: %v", got)
 	}
 	v, err := w.svc.Rules().Add(ctx, RuleInput{ID: "pod.host-port", Says: "a pod uses a host port", Type: "security", Jobs: []string{jobs.KindAudit}}, sam)
@@ -851,4 +851,32 @@ func shippedSays(id string) string {
 		}
 	}
 	return ""
+}
+
+// A rule no tool can show ships retired (PT-13): its agent is not offered
+// it, what is keyed by it still matches, new words leave it retired, and a
+// SuperAdmin can bring it back.
+func TestARuleThatShipsRetired(t *testing.T) {
+	const id = "sa.token-automount"
+	w := setup(t)
+	ctx := context.Background()
+	book := func() jobs.Rules { return w.svc.Rules().Book(ctx) }
+	audit := jobs.Kind{Checks: jobs.AuditChecks, ID: jobs.KindAudit}
+	v := w.rules(t)
+	if r, _ := ruleOf(v, id); r.State != RuleRetired || r.Edited || !r.BuiltIn || slices.Contains(offered(w, jobs.KindAudit), id) || !book().Known(audit, id) {
+		t.Fatalf("as it ships: %+v", r)
+	}
+	says := "pods mount a token"
+	v, err := w.svc.Rules().Edit(ctx, id, RulePatch{Says: &says}, sam)
+	if r, _ := ruleOf(v, id); err != nil || r.State != RuleRetired || r.Says != says {
+		t.Fatalf("with new words: %+v %v", r, err)
+	}
+	v, err = w.svc.Rules().Activate(ctx, id, sam)
+	if r, _ := ruleOf(v, id); err != nil || r.State != RuleActive || !slices.Contains(offered(w, jobs.KindAudit), id) {
+		t.Fatalf("made active: %+v %v", r, err)
+	}
+	v, err = w.svc.Rules().Retire(ctx, id, sam)
+	if r, _ := ruleOf(v, id); err != nil || r.State != RuleRetired {
+		t.Fatalf("retired again: %+v %v", r, err)
+	}
 }

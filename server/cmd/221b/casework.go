@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/audit"
 	"github.com/ucesys/221b/server/internal/backup"
@@ -178,6 +179,9 @@ func (w *wiring) wireCasework(ctx context.Context) error {
 	w.jobsW.svc.SetRules(caseSvc.Rules().Book)
 	jobs.SetRuleMeaning(caseSvc.Rules().Meaning)
 	w.jobsW.svc.SetObjects(objectsOf(w.manager))
+	if w.alertHistory != nil {
+		w.jobsW.svc.SetAlertBegan(alertBeganOf(w.alertHistory, time.Now))
+	}
 	// Mycroft's inventory and drift check leave out what an open known
 	// issue or an active exception covers (KN-31).
 	w.knowledgeSvc.SetCovers(knowledgeCovers{issues: w.issueSvc, lessons: lessonsSvc, rules: caseSvc.Rules().Book})

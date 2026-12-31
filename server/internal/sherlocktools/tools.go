@@ -301,7 +301,7 @@ var tools = append(append([]tool{
 		run: (*Toolbox).access,
 	},
 	{
-		def: sherlock.ToolDef{Name: "review_cluster", Description: "A review of how the cluster is set up, as counted findings with examples and advice, most severe first: reliability (failing and restarting pods, single replicas, workloads without disruption budgets, blocked drains), resources (missing requests and limits, quotas, LimitRanges), security (NetworkPolicies, Pod Security, host networking, RBAC grants) and platform health (nodes, kubelet versions, admission webhooks, Services, Helm releases, DNS). Use it first for questions about deficiencies, best practices or the cluster's overall health.", InputSchema: toolSchema(nil, map[string]string{"namespace": "string|Only this namespace; by default every namespace but the system ones."})},
+		def: sherlock.ToolDef{Name: "review_cluster", Description: "A review of how the cluster is set up, as counted findings with the objects they are on and advice, most severe first: reliability (failing and restarting pods, single replicas, workloads without probes or disruption budgets, blocked drains), resources (missing requests and limits, quotas, LimitRanges), security (NetworkPolicies, Pod Security, image tags, RBAC grants) and platform health (nodes, kubelet versions, admission webhooks, Services, Helm releases, DNS). Use it first for questions about deficiencies, best practices or the cluster's overall health.", InputSchema: toolSchema(nil, map[string]string{"namespace": "string|Only this namespace; by default every namespace but the system ones."})},
 		label: func(in map[string]any) string {
 			return "Review the cluster's setup" + suffixIf(" in ", str(in, "namespace"))
 		},
@@ -383,6 +383,13 @@ var tools = append(append([]tool{
 			return "Read the audit log" + suffixIf(" for ", firstOf(str(in, "action"), str(in, "query")))
 		},
 		run: (*Toolbox).auditLog,
+	},
+	{
+		def: sherlock.ToolDef{Name: "list_anomalies", Description: "What the console's watch found in this cluster's metrics, as Observability › Anomalies lists it, the highest risk first: early warnings (a signature that fired before a failure), anomalies (a metric out of its usual range) and trends (one on course to a limit). Each with its number (A-118), object, sentence, when it began and whether it still holds, its risk and why, Wiggins' verdict, its case, and its address to link. It reads the console's list and no metrics: use it before a metric tool for what is unusual now, or what began before a failure.", InputSchema: toolSchema(nil, map[string]string{
+			"namespace": "string|Only those on objects of this namespace.", "query": "string|Only those with this text (an object, a metric, A-118).", "low": "boolean|Also those of low risk, left out by default.", "ended": "boolean|Also those that ended in the last day, and those dismissed.", "limit": "integer|At most this many (default 30).",
+		})},
+		label: func(in map[string]any) string { return "List the anomalies" + suffixIf(" in ", str(in, "namespace")) },
+		run:   (*Toolbox).anomalies,
 	},
 	{
 		def: sherlock.ToolDef{Name: "list_cases", Description: "The cases of AIOps › Inbox, on every cluster: id, title, priority, status, outcome, cluster, the object it is about, source, assignee, its stage and analysis, when opened and changed. Only for those who may see the cases.", InputSchema: toolSchema(nil, map[string]string{

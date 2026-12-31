@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -178,4 +179,35 @@ func TestTheHistoryOfAlertsIsKeptWithoutAnAlertJobAndOverARestart(t *testing.T) 
 	if after := rows(); !goesOn(after) || !after[id].Seen.After(seen) {
 		t.Errorf("after the restart's looks the alert did not go on in its row %s: %+v", id, after)
 	}
+}
+
+// When an alert began is the history's, by its cluster, kind and object
+// (PT-26).
+func TestTheHistorySaysWhenAnAlertBegan(t *testing.T) {
+	began := time.Date(2026, 12, 30, 6, 33, 0, 0, time.UTC)
+	repo := beganRepo{list: []alerthistory.Alert{
+		{Cluster: "dev", Kind: "pod", Namespace: "web", Name: "api-0", Began: began.Add(-time.Hour)},
+		{Cluster: "dev", Kind: "pod", Namespace: "shop", Name: "api-0", Began: began},
+	}}
+	of := alertBeganOf(repo, time.Now)
+	if at, ok := of(t.Context(), jobs.Alert{Cluster: "dev", Kind: "pod", Namespace: "shop", Name: "api-0"}); !ok || !at.Equal(began) {
+		t.Errorf("%v %v", at, ok)
+	}
+	if _, ok := of(t.Context(), jobs.Alert{Cluster: "dev", Kind: "node", Name: "api-0"}); ok {
+		t.Error("another object's")
+	}
+	repo.err = errors.New("no database")
+	if _, ok := alertBeganOf(repo, time.Now)(t.Context(), jobs.Alert{Cluster: "dev", Kind: "pod", Namespace: "shop", Name: "api-0"}); ok {
+		t.Error("known with no history to read")
+	}
+}
+
+type beganRepo struct {
+	alerthistory.Repo
+	list []alerthistory.Alert
+	err  error
+}
+
+func (r beganRepo) Active(context.Context, []string, time.Time) ([]alerthistory.Alert, error) {
+	return r.list, r.err
 }

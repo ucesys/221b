@@ -61,7 +61,7 @@ describe('Sherlock’s UI actions are one list (P6U-04, P6U-12)', () => {
   it('accepts exactly the tabs, filters and values of the fixture the server’s descriptions are tested against (S-3)', () => {
     const fixture = JSON.parse(readFileSync(resolve(__dirname, '../../../server/internal/sherlock/testdata/ui_tabs.json'), 'utf8')) as { tabs: unknown }
     expect(JSON.parse(JSON.stringify(TAB_SPECS))).toEqual(fixture.tabs)
-    expect(Object.keys(TAB_SPECS).sort()).toEqual(TABS.map((t) => t.id).sort())
+    expect(Object.keys(TAB_SPECS).sort()).toEqual([...TABS.map((t) => t.id), 'anomalies', 'timeline', 'signatures'].sort())
   })
 
   it('has nothing that clicks, types, runs script, reads the page, or reaches Watson or shared settings', () => {
@@ -88,7 +88,7 @@ describe('Sherlock’s UI actions are one list (P6U-04, P6U-12)', () => {
     const open = ACTIONS.find((a) => a.name === 'view_open')!
     const tabs = (open.input_schema.properties as Record<string, { enum?: string[] }>).tab!.enum!
     expect(tabs).not.toContain('admin')
-    expect(tabs.sort()).toEqual(TABS.map((t) => t.id).sort())
+    expect(tabs.sort()).toEqual([...TABS.map((t) => t.id), 'anomalies', 'timeline', 'signatures'].sort())
     setRouteForTests('#/pods')
     expect(() => REGISTRY.view_open!(currentRoute(), { tab: 'admin' })).toThrow('There is no tab "admin"')
     // A page that is neither a tab nor Administration's has no tables to drive.
@@ -109,7 +109,7 @@ describe('Sherlock’s UI actions are one list (P6U-04, P6U-12)', () => {
   })
 
   it('declares the filters of every tab', () => {
-    expect(Object.keys(TAB_SPECS).sort()).toEqual(TABS.map((t) => t.id).sort())
+    expect(Object.keys(TAB_SPECS).sort()).toEqual([...TABS.map((t) => t.id), 'anomalies', 'timeline', 'signatures'].sort())
     for (const spec of Object.values(TAB_SPECS)) expect(spec.filters).not.toHaveProperty('peek')
   })
 
@@ -129,12 +129,15 @@ describe('Sherlock’s UI actions are one list (P6U-04, P6U-12)', () => {
       networks: 'NetworksTab',
       access: 'AccessTab',
       policies: 'PoliciesTab',
+      anomalies: 'observability/Anomalies',
+      timeline: 'observability/Timeline',
     }
     for (const [tab, file] of Object.entries(files)) {
       const src = readFileSync(resolve(__dirname, `../components/${file}.tsx`), 'utf8')
       const read = new Set([...src.matchAll(/(?:\.get\(|listParam\(\w+, )'([a-z]+)'/g)].map((m) => m[1]!))
       const spec = TAB_SPECS[tab as keyof typeof TAB_SPECS]
-      const searched = new Set(['open', spec.search, tab === 'access' ? 'tq' : undefined])
+      // The cluster is the one the person is on; asOf and case are the person's own to set.
+      const searched = new Set(['open', 'cluster', 'asOf', 'case', spec.search, tab === 'access' ? 'tq' : undefined])
       for (const name of read) if (!searched.has(name)) expect(spec.filters, `${tab} reads ${name}`).toHaveProperty(name)
     }
   })
@@ -159,6 +162,24 @@ describe('the actions', () => {
       expect((e as { link?: string }).link).toBe('#/c/staging/nodes')
     }
     expect(window.location.hash).toBe('#/pods?status=failing')
+  })
+
+  // PT-23: what the watch found, its Timeline and the signatures open as a tab does, with the cluster chosen.
+  it('opens, filters and searches Anomalies, Timeline and Signatures', () => {
+    const on = { cluster: 'staging', view: 'tabs' as const, tab: 'pods' as const, path: [], params: new URLSearchParams() }
+    expect(REGISTRY.view_open!(on, { tab: 'anomalies', filters: { risk: 'high', ns: 'web' } }).label).toBe('Opened Anomalies with risk high, ns web')
+    expect(window.location.hash).toBe('#/c/staging/observability/anomalies?risk=high&ns=web&cluster=staging')
+    REGISTRY.view_filter!(parseHash(window.location.hash), { set: { show: 'all' }, clear: ['ns'] })
+    REGISTRY.view_search!(parseHash(window.location.hash), { text: 'A-118' })
+    expect(Object.fromEntries(parseHash(window.location.hash).params)).toEqual({ risk: 'high', show: 'all', q: 'A-118', cluster: 'staging' })
+    REGISTRY.view_open!(on, { tab: 'timeline', path: ['ah-1'] })
+    expect(window.location.hash).toBe('#/c/staging/observability/timeline/ah-1')
+    REGISTRY.view_open!(on, { tab: 'timeline', filters: { object: 'Deployment/web/api', show: 'changes' } })
+    expect(parseHash(window.location.hash).params.get('object')).toBe('Deployment/web/api')
+    REGISTRY.view_open!(on, { tab: 'signatures', filters: { state: 'live' } })
+    expect(window.location.hash).toBe('#/c/staging/observability/signatures?state=live')
+    expect(() => REGISTRY.view_open!(on, { tab: 'anomalies', filters: { risk: 'low' } })).toThrow('risk must be one of')
+    expect(() => REGISTRY.view_open!(on, { tab: 'activity' })).toThrow('There is no tab')
   })
 
   // MX-34: Alerts moved to Observability with its filters; Sherlock filters and searches it there, and opens it from the old tab id.

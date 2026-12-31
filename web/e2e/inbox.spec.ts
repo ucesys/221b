@@ -394,8 +394,8 @@ test('Sherlock is in the dock over Cases and is told the page and the item open;
   const answer = page.getByTestId('sherlock-dock').locator(`[data-testid=sherlock-question]:has-text("${question}") + [data-testid=sherlock-answer]`)
   await expect(answer).toHaveAttribute('data-status', /done|stopped|failed/, { timeout: 30_000 })
   const sent = (await cluster.claudeRequests()).join('\n')
-  // The Cases skill (AIOps), and the view: the Inbox, with the change open.
-  expect(sent).toContain('AIOps. The person is asking from AIOps')
+  // The guides on demand, and the view: the Inbox, with the change open.
+  expect(sent).toContain('console_guide')
   expect(sent).toMatch(/\\"view\\":\\"aiops\\"/)
   expect(sent).toMatch(/\\"kind\\":\\"proposal\\",\\"id\\":\\"PC-900\\"/)
   expect(sent).toContain('Restart web')

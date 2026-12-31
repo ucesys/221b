@@ -913,3 +913,21 @@ func TestNoNodeStartsOnceTheFailureLimitIsReached(t *testing.T) {
 		t.Fatalf("%v: %+v", c, done.Nodes)
 	}
 }
+
+// A review's verdict is one of three words however it is written, and
+// nothing else (PT-17).
+func TestAReviewsVerdictIsOneOfThree(t *testing.T) {
+	for in, want := range map[string]string{
+		"approve": VerdictApprove, " Approve. ": VerdictApprove, "Fix first": VerdictFixFirst, "fix-first": VerdictFixFirst, "do not approve": VerdictDoNot, "DO NOT APPROVE!": VerdictDoNot,
+		"": "", "approve after the fixes": "", "approve|fix first|do not approve": "", "reject": "",
+	} {
+		if got := VerdictOf(in); got != want {
+			t.Errorf("%q is %q, want %q", in, got, want)
+		}
+	}
+	for _, v := range []string{VerdictApprove, VerdictFixFirst, VerdictDoNot} {
+		if !strings.Contains(ReviewPrompt, v) {
+			t.Errorf("the reviewer is not told %q", v)
+		}
+	}
+}

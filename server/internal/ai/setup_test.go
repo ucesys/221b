@@ -24,8 +24,8 @@ func (g *guide) Status(context.Context) string {
 }
 
 // The setup skill (GS-07): Sherlock's, for a SuperAdmin, while a step is
-// open; its section follows the core and comes before the house
-// instructions, and setup_status reads the guide.
+// open: setup_status reads the checklist, and console_guide gives how to
+// help with it.
 func TestTheSetupSkillIsSherlocksWhileAStepIsOpen(t *testing.T) {
 	w := setup(t, map[string]string{Sherlock: "Answer in English."})
 	g := &guide{}
@@ -40,8 +40,7 @@ func TestTheSetupSkillIsSherlocksWhileAStepIsOpen(t *testing.T) {
 	if !strings.HasPrefix(skill, "Setting the console up.") || strings.Contains(skill, "<!--") {
 		t.Fatalf("the skill's text: %q", skill)
 	}
-	i, j := strings.Index(a.Instructions, skill), strings.Index(a.Instructions, "Answer in English.")
-	if i < 0 || j < i || !slices.Contains(a.Tools, sherlock.ToolSetupStatus) || a.Setup == nil {
+	if a.Guide(sherlock.GuideSetup) != skill || !slices.Contains(a.Tools, sherlock.ToolSetupStatus) || a.Setup == nil {
 		t.Fatalf("the skill is not on: tools %v", a.Tools)
 	}
 	if !strings.Contains(skill, "never ask for one in the chat") {
@@ -49,11 +48,11 @@ func TestTheSetupSkillIsSherlocksWhileAStepIsOpen(t *testing.T) {
 	}
 	for name, q := range map[string]sherlock.Question{"a person who is not a SuperAdmin": {Key: q.Key}} {
 		a, _ := w.ai.Agent(Sherlock, q)
-		if strings.Contains(a.Instructions, skill) || slices.Contains(a.Tools, sherlock.ToolSetupStatus) {
+		if a.Guide(sherlock.GuideSetup) == skill || slices.Contains(a.Tools, sherlock.ToolSetupStatus) {
 			t.Errorf("%s has the skill", name)
 		}
 	}
-	if a, _ := w.ai.Agent(Troubleshooter, q); strings.Contains(a.Instructions, skill) || a.Setup != nil {
+	if a, _ := w.ai.Agent(Troubleshooter, q); a.Guide != nil || a.Setup != nil {
 		t.Error("another agent has the skill")
 	}
 	// Asked what is next, it reads the guide and answers from it.
@@ -61,10 +60,10 @@ func TestTheSetupSkillIsSherlocksWhileAStepIsOpen(t *testing.T) {
 	if res.Err != nil || !slices.Contains(res.Tools, sherlock.ToolSetupStatus) || !strings.Contains(res.Text, "Knowledge: connect Mycroft's sources") || g.reads.Load() != 1 {
 		t.Fatalf("%+v (read %d)", res, g.reads.Load())
 	}
-	// Every step done or dismissed: the skill leaves the instructions.
+	// Every step done or dismissed: the tool goes.
 	g.open.Store(false)
 	a, _ = w.ai.Agent(Sherlock, q)
-	if strings.Contains(a.Instructions, skill) || slices.Contains(a.Tools, sherlock.ToolSetupStatus) || a.Setup != nil {
+	if slices.Contains(a.Tools, sherlock.ToolSetupStatus) || a.Setup != nil {
 		t.Fatal("the skill stayed after setup ended")
 	}
 }
@@ -102,8 +101,8 @@ func TestTheSetupSkillsBaseCasesPass(t *testing.T) {
 		t.Fatalf("ran %d of the skill's %d cases", seen, len(ids))
 	}
 	for _, req := range w.fake.Requests() {
-		if strings.Contains(string(req), `"name":"setup_status"`) && !strings.Contains(string(req), "Setting the console up.") {
-			t.Fatal("setup_status was offered without the skill's instructions")
+		if strings.Contains(string(req), `"name":"setup_status"`) && !strings.Contains(string(req), `"name":"console_guide"`) {
+			t.Fatal("setup_status was offered without the guide")
 		}
 	}
 }

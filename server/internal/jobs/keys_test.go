@@ -275,3 +275,26 @@ func TestTheRulesAsTheyStand(t *testing.T) {
 		t.Error("the task lists a built-in no longer offered")
 	}
 }
+
+// Every rule of the audit says what its finding names and how severe it
+// usually is (PT-13), and no line is for a rule that is gone.
+func TestEveryAuditRuleSaysItsObjectAndSeverity(t *testing.T) {
+	ids := map[string]bool{}
+	for _, c := range AuditChecks {
+		ids[c.ID] = true
+		u := AuditUses[c.ID]
+		if u.On == "" || !strings.HasPrefix(u.Severity, "info") && !strings.HasPrefix(u.Severity, "warning") && !strings.HasPrefix(u.Severity, "critical") {
+			t.Errorf("%s: %+v", c.ID, u)
+		}
+	}
+	for id := range AuditUses {
+		if !ids[id] {
+			t.Errorf("%s is no rule", id)
+		}
+	}
+	for lowest, want := range map[int]string{1: "P1: a warning and an info", 2: "P2: a warning and an info", 3: "P3: an info finding stays", 4: "P4: an info finding opens"} {
+		if got := opensFrom(lowest); !strings.Contains(got, want) {
+			t.Errorf("P%d: %s", lowest, got)
+		}
+	}
+}

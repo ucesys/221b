@@ -5,40 +5,70 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ucesys/221b/server/internal/sherlock"
 )
 
-// The AIOps skill (IB-10): Sherlock's while the person asks from the
-// AIOps area, after its core and before the house instructions; never
-// another agent's, and gone when the question comes from elsewhere.
-func TestTheAIOpsSkillIsSherlocksInAIOps(t *testing.T) {
+// The guide to AIOps (IB-10) is read on demand (PT-24): Sherlock has
+// console_guide wherever the person asks from, no other agent has, and a
+// topic there is not is said so.
+func TestSherlockReadsTheGuidesOnDemand(t *testing.T) {
 	w := setup(t, map[string]string{Sherlock: "Answer in English."})
 	skill := AIOpsSkill()
-	if !strings.HasPrefix(skill, "AIOps.") || strings.Contains(skill, "<!--") {
-		t.Fatalf("the skill's text: %q", skill)
+	if !strings.HasPrefix(skill, "AIOps.") || strings.Contains(skill, "<!--") || strings.Contains(skill, "The person is asking from AIOps") {
+		t.Fatalf("the guide's text: %q", skill)
 	}
 	for _, want := range []string{"Proposed changes", "Jobs › Runs", "Exceptions", "You change nothing in AIOps yourself", "who approved it and when", "Validation rules", "Fixes", "Rebuild now"} {
 		if !strings.Contains(skill, want) && !strings.Contains(strings.ToLower(skill), strings.ToLower(want)) {
-			t.Errorf("the skill does not say %q", want)
+			t.Errorf("the guide does not say %q", want)
 		}
 	}
-	q := sherlock.Question{Key: sherlock.Key{Cluster: "local"}, Cases: true}
-	a, err := w.ai.Agent(Sherlock, q)
+	a, err := w.ai.Agent(Sherlock, sherlock.Question{Key: sherlock.Key{Cluster: "local"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	i, j := strings.Index(a.Instructions, skill), strings.Index(a.Instructions, "Answer in English.")
-	if i < 0 || j < i {
-		t.Fatalf("the skill is not in Sherlock's core: %d %d", i, j)
+	if !slices.Contains(a.Tools, sherlock.ToolConsoleGuide) || a.Guide == nil || !strings.Contains(a.Instructions, "read console_guide first") {
+		t.Fatalf("Sherlock has no guides: %v", a.Tools)
 	}
-	if a, _ := w.ai.Agent(Sherlock, sherlock.Question{Key: q.Key}); strings.Contains(a.Instructions, skill) {
-		t.Error("asked from a cluster's tabs, Sherlock has the AIOps skill")
+	if a.Guide(sherlock.GuideAIOps) != skill || a.Guide("billing") != "" {
+		t.Error("the guide by its topic")
 	}
-	if a, _ := w.ai.Agent(Troubleshooter, q); strings.Contains(a.Instructions, skill) {
-		t.Error("another agent has the AIOps skill")
+	if got := a.Guide(sherlock.GuideSetup); !strings.HasPrefix(got, "You have no setup_status now") || !strings.HasSuffix(got, SetupSkill()) {
+		t.Errorf("the setup guide with no step open: %q", got)
+	}
+	if b, _ := w.ai.Agent(Troubleshooter, sherlock.Question{Key: sherlock.Key{Cluster: "local"}}); b.Guide != nil || slices.Contains(b.Tools, sherlock.ToolConsoleGuide) {
+		t.Error("another agent has the guides")
+	}
+}
+
+// Sherlock's instructions are the same bytes from a cluster's tabs, from
+// AIOps and with a step of Getting started open (PT-24), so that a
+// conversation that moves between them keeps its cached start.
+func TestSherlocksInstructionsStayTheSameWhereverAsked(t *testing.T) {
+	w := setup(t, map[string]string{Sherlock: "Answer in English."})
+	q := sherlock.Question{Key: sherlock.Key{Cluster: "local"}, SuperAdmin: true}
+	first, err := w.ai.Agent(Sherlock, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &guide{}
+	g.open.Store(true)
+	w.ai.SetSetup(g)
+	q.View = `{"cluster":"local","view":"aiops","path":["inbox"]}`
+	then, err := w.ai.Agent(Sherlock, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if then.Setup == nil || first.Setup != nil || then.Instructions != first.Instructions {
+		t.Errorf("the instructions changed: %d and %d bytes", len(first.Instructions), len(then.Instructions))
+	}
+	for _, guide := range []string{AIOpsSkill(), SetupSkill()} {
+		if strings.Contains(then.Instructions, guide[:40]) {
+			t.Errorf("a guide is in the instructions: %q", guide[:40])
+		}
 	}
 }
 

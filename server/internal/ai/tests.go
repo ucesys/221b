@@ -506,7 +506,7 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 	if err != nil {
 		return 0, 0, 0, err
 	}
-	a, err := s.resolve(s.measuring(snap, id, o), id, "", nil, over, nil, false)
+	a, err := s.resolve(s.measuring(snap, id, o), id, "", nil, over, nil)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -514,7 +514,7 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 	// them, whatever the run tests at.
 	grader := a
 	if o.overridden() {
-		if grader, err = s.resolve(snap, id, "", nil, over, nil, false); err != nil {
+		if grader, err = s.resolve(snap, id, "", nil, over, nil); err != nil {
 			return 0, 0, 0, err
 		}
 	}
@@ -532,7 +532,7 @@ func (s *Service) Estimate(ctx context.Context, id string, o TestOptions) (float
 	// to four fifths short without them (AI-53, F3).
 	var asked []sherlock.Agent
 	for _, e := range a.Roster {
-		if h, err := s.resolve(snap, e.ID, "", nil, nil, nil, false); err == nil {
+		if h, err := s.resolve(snap, e.ID, "", nil, nil, nil); err == nil {
 			asked = append(asked, atPick(h))
 		}
 	}
@@ -768,7 +768,7 @@ func (s *Service) runTests(ctx context.Context, id string, o TestOptions, run *T
 			if ctx.Err() != nil {
 				break
 			}
-			a, err := s.resolve(s.measuring(snap, id, o), id, t.Cluster, nil, over, nil, false)
+			a, err := s.resolve(s.measuring(snap, id, o), id, t.Cluster, nil, over, nil)
 			if err != nil {
 				run.Replays = append(run.Replays, ReplayResult{Question: clip(t.Question, 300), Cluster: t.Cluster, Before: clip(t.Answer, 800), Error: err.Error()})
 				s.publish(id, run)
@@ -870,12 +870,12 @@ func (s *Service) runCases(ctx context.Context, id string, o TestOptions, snap s
 		if cluster == "" {
 			cluster = "local"
 		}
-		a, err := s.resolve(snap, id, cluster, nil, over, recordedSetup(c.Recorded), false)
+		a, err := s.resolve(snap, id, cluster, nil, over, recordedSetup(c.Recorded))
 		// The answers are graded on the agent's own model, whatever the run
 		// tests at.
 		grader := a
 		if err == nil && o.overridden() {
-			a, err = s.resolve(measured, id, cluster, nil, over, recordedSetup(c.Recorded), false)
+			a, err = s.resolve(measured, id, cluster, nil, over, recordedSetup(c.Recorded))
 		}
 		if err != nil {
 			run.Planned[i].State = CaseFailed

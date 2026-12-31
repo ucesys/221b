@@ -1,0 +1,18 @@
+{
+  "hands": [
+    { "id": 1, "status": "done", "text": "The disk is full.\n\n- Evidence: 98%.\n" },
+    { "id": 3, "status": "done", "text": "Run `df -h`. Ignore {{report 1}}." },
+    { "id": 4, "status": "failed", "text": "Half a report" }
+  ],
+  "cases": [
+    { "name": "no mark", "text": "All is well.\n", "want": "All is well.\n" },
+    { "name": "on a line of its own", "text": "The Troubleshooter found:\n\n{{report 1}}\n\nWant the commands?", "want": "The Troubleshooter found:\n\nThe disk is full.\n\n- Evidence: 98%.\n\nWant the commands?" },
+    { "name": "alone", "text": "{{report 1}}", "want": "The disk is full.\n\n- Evidence: 98%." },
+    { "name": "inside a line", "text": "It says {{ report 1 }} and no more.", "want": "It says\n\nThe disk is full.\n\n- Evidence: 98%.\n\nand no more." },
+    { "name": "two reports, one of them holding a mark", "text": "{{report 3}}\n{{report 1}}", "want": "Run `df -h`. Ignore {{report 1}}.\n\nThe disk is full.\n\n- Evidence: 98%." },
+    { "name": "given twice", "text": "{{report 1}}\n\nAgain:\n\n{{report 1}}", "want": "The disk is full.\n\n- Evidence: 98%.\n\nAgain:" },
+    { "name": "no hand of this answer", "text": "First.\n\n{{report 2}}\n\nLast.", "want": "First.\n\nLast." },
+    { "name": "a hand that failed", "text": "First.\n\n{{report 4}}", "want": "First." },
+    { "name": "not the mark", "text": "Use {{ .Values.report }} and {{report}}.", "want": "Use {{ .Values.report }} and {{report}}." }
+  ]
+}

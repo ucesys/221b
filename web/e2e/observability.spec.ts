@@ -17,7 +17,7 @@ const tabs = (page: Page) => page.getByTestId('observability-nav').locator('[dat
 
 const SAME = { 'Sec-Fetch-Site': 'same-origin' }
 
-test('the top bar reads Kubernetes, Automation, Observability, AIOps, and the area opens with no AI provider (MX-33)', async ({ page }) => {
+test('the top bar reads AIOps, Kubernetes, Automation, Observability, and the area opens with no AI provider (MX-33)', async ({ page }) => {
   // No AI provider is on here: earlier specs leave Sherlock on, so this one
   // turns it off on every cluster, and puts back what it found.
   const before = (await (await page.request.get('/api/v1/sherlock/config')).json()) as { settings: Record<string, unknown> }
@@ -38,7 +38,7 @@ async function withNoProvider(page: Page) {
   await stream
   const sherlock = (await (await page.request.get('/api/v1/clusters/local/sherlock')).json()) as { enabled?: boolean }
   expect(sherlock.enabled ?? false).toBe(false)
-  await expect(areas(page)).toHaveText(['Kubernetes', 'Automation', 'Observability', 'AIOps'])
+  await expect(areas(page)).toHaveText(['AIOps', 'Kubernetes', 'Automation', 'Observability'])
   await page.getByTestId('area-observability').click()
   await expect(page).toHaveURL(/#\/observability\/alerts$/)
   await expect(page.getByTestId('area-observability')).toHaveAttribute('aria-pressed', 'true')

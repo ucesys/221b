@@ -220,7 +220,9 @@ func (s Settings) Price() Model {
 	m, _ := ModelOf(s.Model)
 	if s.PriceIn > 0 || s.PriceOut > 0 {
 		dear := dearest()
-		m.In, m.Out, m.LongAbove = s.PriceIn, s.PriceOut, 0
+		// What reading from the cache costs at a price of the
+		// administrator's is not known: a tenth, as on most models.
+		m.In, m.Out, m.LongAbove, m.CacheShare = s.PriceIn, s.PriceOut, 0, 0
 		if m.In <= 0 {
 			m.In = dear.In
 		}
@@ -488,9 +490,6 @@ type Question struct {
 	// SuperAdmin says the person asking is a SuperAdmin: Sherlock's setup
 	// skill is theirs, while Getting started has a step open (GS-07).
 	SuperAdmin bool
-	// Cases says the person asks from the Cases area: Sherlock's Cases
-	// skill joins its instructions (Phase 12, IB-10).
-	Cases bool
 	// Context is what a kept conversation starts from, sent before its
 	// first question each time (a case, quoted as data: CF-47).
 	Context string
@@ -872,7 +871,7 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			}
 		}()
 		now := s.opts.Now()
-		text, cited := Cite(FixBlocks(withLead(lead, answerOr(ans.Text, ans.Note)), s.opts.CommandOK), c.known)
+		text, cited := Cite(FixBlocks(passOn(withLead(lead, answerOr(ans.Text, ans.Note)), ans.Hands), s.opts.CommandOK), c.known)
 		ans.Text, ans.Refs, ans.Note = text, cited, ""
 		for i := range ans.Steps {
 			if ans.Steps[i].Status == "running" {

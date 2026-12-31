@@ -24,10 +24,22 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Acting on an anomaly takes the role that works the cases**: opening a case for it, diagnosing, dismissing and restoring it are for those named by `cases.approverRoles` or `issues.operatorRoles`, an Admin and a SuperAdmin as built in. The drawer offers them to nobody else.
 - **Applying a metrics source's Role adds to what is there**: where a Role and RoleBinding `221b-metrics` exist already, their other rules and accounts stay, and the card says so.
 - **More of a command is hidden where it is recorded**: every form of a label selector, and a line that was refused or cannot be read, when it labels or annotates a Secret.
+- **AIOps is first in the top bar**: AIOps, Kubernetes, Automation, Observability.
 - **The agents' instructions and the jobs' tasks are reworded** (the review of December 30, 2026, [docs/prompts-review.md](docs/prompts-review.md)). Wiggins calls a harm a case also where a rollout explains it; a case's second analysis gives the whole analysis again; the Change planner asks for a number it was not given and no longer assumes one; the forms of the answers show the choices and ask for the reasons first. An agent whose built-in text was edited keeps the edited text.
 - **A reply at high effort or above may take 64,000 tokens**, its thinking included, on a Claude model (16,000 before): the most urgent cases' analyses had the least room for their answer. The spending limits hold as before.
 - **An agent is told more where it works**: that nobody is there to answer, in a job's hand-over; what Watson runs, where it checks a command; and the nodes' operating systems, for the Script reviewer.
+- **The nightly audit names the same object every night.** Each of its rules says what its finding names and how severe it usually is: missing limits, requests, probes and fixed image tags, and a namespace's missing levels, policies and quotas, are one *info* finding on the namespace with its workloads, and so stay in the report as the job ships; what can hurt someone is a *warning* or *critical* and opens a case. An exception to one of these rules on a workload is made anew on its namespace.
+- **`review_cluster` names every object and the rule each finding is about**, the largest first, up to 40, instead of six examples. It counts pods without probes and images without a fixed tag, single replicas in every namespace (only those with a quota until now), and no longer calls an admission webhook unreachable that has some endpoints ready or is behind a URL.
+- **The rule `sa.token-automount` ships retired**, as nothing the console reads shows whether a pod uses its token; `rbac.pod-create` is about creating pods in every namespace, and `pod.no-limits` about memory. A SuperAdmin can make a retired rule active again.
+- **Sherlock reads its guides when it needs them**, with a new tool `console_guide`: how AIOps works, from any page and not only from AIOps, and how the console is set up. Its instructions are the same wherever it is asked, and shorter.
+- **Sherlock and the Troubleshooter list what the watch found**, with a new tool `list_anomalies`: the rows of Observability › Anomalies, the highest risk first, each with its risk and why, Wiggins' verdict and its case. Sherlock opens Anomalies, Timeline and Signatures with their filters, as it opens a tab.
+- **An alert's diagnosis is told when the alert began**, where the console knows it.
+- **Sherlock has the tools for the work it does itself**: with the Troubleshooter off, those that read an incident's timeline and compare metrics; with the Change planner off, the check of a command against Watson.
+- **The daily digest is asked for findings alone**, not for changes, re-checks and exceptions it has no use for.
+- **A script's review gives its verdict as a tag**, *approve*, *fix first* or *do not approve*, beside its text in the script's drawer. It is advice, as before: an approval does not ask for it. A review of before has no tag until the script is reviewed again. One schema step adds the column.
+- **Sherlock passes another agent's report on as it stands**: the console puts the report in the answer where Sherlock marks its place, instead of Sherlock writing the whole of it again.
 - **More test cases ship for the agents**: Wiggins, the alert diagnosis, a case sent back, a changed parameter and a request that leaves its number open, each asked in the job's own words.
+- **Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 are among the models offered**, with their own prices, which were counted at the highest listed one before, and with *medium* as the effort Opus 5.6 and Sonnet 5.6 run at when none is set. Claude Opus 5.5 stays the recommended model. Anthropic keeps the requests to Opus 5.6 and Fable 5.2 for 30 days, so an account with zero data retention cannot use those two.
 - **A test case an agent fails says why each point was missed**, in the grader's words, and a whole test of the instructions in force counts as the check of the agent's baseline: the console does not pay for the same cases again at its next start.
 
 ### Fixed
@@ -57,6 +69,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **A job's run says when its agent's reply was cut** at its length limit, and fails when the model refused; both counted as finished.
 - **A second try for a job's findings keeps the task and its validation rules**, and a case's analysis, an RCA's draft and a report's triage have one too.
 - **The daily digest says what it was not given**: on a busy day it covered the newest 300 records and called them the day.
+- **Mycroft never replaces a page it was not given.** Where its answer rewrites one, it is asked once more with that page as it reads, and a page rewritten unseen again is left out of the draft and named in the run's report.
 - **Mycroft is given a page whole to rewrite**, up to 64 KiB; a page over 16 KiB lost its end.
 - **Sherlock's short form is no longer told to use two tools it does not have**, and the tools' descriptions say their own windows and pages right.
 

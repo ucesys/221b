@@ -92,7 +92,7 @@ These apply on top of the requirements for every phase (X-01 to X-17). Those tha
 | Action | What it does | Limits |
 | --- | --- | --- |
 | `view_state` | Reads the view state (P6U-02). | Read only. |
-| `view_open` | Opens a tab of the cluster you are on, with an optional path and filters. | Tabs and filters the console has; no other cluster. |
+| `view_open` | Opens a tab of the cluster you are on, or Observability's Anomalies, Timeline or Signatures for it (PT-23), with an optional path and filters. | Tabs and filters the console has; no other cluster. |
 | `view_filter` | Sets, adds to or clears the filters of the tab you are on, such as namespace, node, status, labels, taints, fleet and object kinds. | Names and values the tab accepts. |
 | `view_search` | Sets or clears the search text of a table. | 200 characters. |
 | `view_sort` | Sorts a table by a column, ascending or descending. | Sortable columns of that table. |

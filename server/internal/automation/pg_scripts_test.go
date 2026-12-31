@@ -38,7 +38,7 @@ func TestScriptsInTheDatabase(t *testing.T) {
 		must(st.Save(ctx, "restart-agent", "Patching", node, ada, true))
 		must(st.Save(ctx, "restart-agent", "Patching", node+"# again\n", bob, false))
 		must(st.Submit(ctx, "restart-agent", 1, ada))
-		must(st.SetReview(ctx, "restart-agent", 1, Review{Summary: "Restarts one unit.", At: now(),
+		must(st.SetReview(ctx, "restart-agent", 1, Review{Summary: "Restarts one unit.", Verdict: "Fix first.", At: now(),
 			Findings: []ReviewFinding{{Level: LevelWarning, Line: 8, Msg: "no check that the unit exists"}, {Level: LevelWarning, Msg: "no timeout"}}}))
 		must(st.Approve(ctx, "restart-agent", 1, cy))
 		must(st.Revoke(ctx, "restart-agent", 1, cy))

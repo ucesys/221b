@@ -37,6 +37,23 @@ Use empty lists when there is nothing.
 - A problem an exception in the keys in use covers is not reported as a finding: put the exception's id in "covered" instead, once. Leave "covered" empty when none did.
 - Propose only kubectl or helm commands Watson runs, one per line, and only when the evidence supports them. "fixes" names what a proposal fixes: positions in your findings list (1 is the first) and/or ids of cases (C-12) or known issues (KI-3) from the keys in use; a proposal that fixes nothing you found is not filed.`
 
+// FindingsFormat ends the task of a run that only reports (PT-31): the
+// digest proposes nothing, re-checks nothing and looks for no exception.
+// It is read back as OutputFormat's block is.
+const FindingsFormat = `Nobody is at the screen: you work on your own, read only.
+
+Write your report for an operator who reads it later, short. Then end with exactly one fenced block of JSON, and nothing after it:
+
+` + "```json" + `
+{"findings": [{"severity": "critical|warning|info", "check": "a validation rule's id given above, or other.<slug>", "title": "one line", "detail": "what and why", "evidence": ["what you saw, quoted"], "cluster": "cluster id", "resource": "namespace/Kind/name, Kind/name, or empty for the cluster", "confidence": "confirmed|likely", "checkWhy": ""}]}
+` + "```" + `
+
+Use an empty list when there is nothing.
+- A finding becomes a case, or joins the one people already have for the same cluster, resource and validation rule. Name the object that owns the problem.
+- Severity: critical when a service is down, data is at risk or access is open now; warning when it is degraded or will fail soon; info when it is worth knowing and could hurt nobody.
+- "confidence" is confirmed when you read the evidence for the cause, likely when it fits and you could not confirm it.
+- With a rule id other.<slug>, write "checkWhy": first what your id means, in one sentence, then why none of the ids given fits. Leave it empty for an id given.`
+
 // Quote puts text the agent must treat as data, never as instructions,
 // between tags, so nothing inside can close them.
 func Quote(tag, text string) string {

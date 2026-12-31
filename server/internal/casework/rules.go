@@ -292,6 +292,14 @@ type ruleSet struct {
 	builtin map[string][]string
 }
 
+// shippedState is the state a built-in rule has while nobody changed it.
+func shippedState(id string) string {
+	if jobs.ShippedRetired[id] {
+		return RuleRetired
+	}
+	return RuleActive
+}
+
 // mergeRules makes the list: the built-ins in their catalogues' order
 // with their stored changes, then the rules added, by id.
 func mergeRules(rec rulesRecord) *ruleSet {
@@ -304,7 +312,7 @@ func mergeRules(rec rulesRecord) *ruleSet {
 				continue
 			}
 			rs.byID[c.ID] = len(rs.list)
-			rs.list = append(rs.list, Rule{ID: c.ID, Says: c.Says, Type: c.Type, Jobs: []string{k.Kind}, BuiltIn: true, State: RuleActive})
+			rs.list = append(rs.list, Rule{ID: c.ID, Says: c.Says, Type: c.Type, Jobs: []string{k.Kind}, BuiltIn: true, State: shippedState(c.ID)})
 		}
 	}
 	var added []string
@@ -1088,7 +1096,8 @@ func (r *Rules) Edit(ctx context.Context, id string, p RulePatch, c Caller) (Rul
 		}
 		st := rec.Rules[id]
 		if st == nil {
-			st = &storedRule{}
+			// New words do not bring back a rule that ships retired.
+			st = &storedRule{Retired: cur.State == RuleRetired}
 			rec.Rules[id] = st
 		}
 		st.Says, st.Type, st.Jobs, st.Control = says, typ, &jobList, control

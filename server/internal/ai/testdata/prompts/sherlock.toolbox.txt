@@ -144,7 +144,7 @@ RBAC as the Access tab has it: bindings with their subjects, roles and risk find
 
 ## review_cluster
 
-A review of how the cluster is set up, as counted findings with examples and advice, most severe first: reliability (failing and restarting pods, single replicas, workloads without disruption budgets, blocked drains), resources (missing requests and limits, quotas, LimitRanges), security (NetworkPolicies, Pod Security, host networking, RBAC grants) and platform health (nodes, kubelet versions, admission webhooks, Services, Helm releases, DNS). Use it first for questions about deficiencies, best practices or the cluster's overall health.
+A review of how the cluster is set up, as counted findings with the objects they are on and advice, most severe first: reliability (failing and restarting pods, single replicas, workloads without probes or disruption budgets, blocked drains), resources (missing requests and limits, quotas, LimitRanges), security (NetworkPolicies, Pod Security, image tags, RBAC grants) and platform health (nodes, kubelet versions, admission webhooks, Services, Helm releases, DNS). Use it first for questions about deficiencies, best practices or the cluster's overall health.
 
 {"additionalProperties":false,"properties":{"namespace":{"description":"Only this namespace; by default every namespace but the system ones.","type":"string"}},"required":[],"type":"object"}
 
@@ -195,6 +195,12 @@ Watson's commands on this cluster that the person's Watson panel lists (those th
 The console's audit log, newest first, as Observability › Activity › Audit log shows it: action, who, cluster, target, outcome, detail and from where; and every action among the events kept. Only for a SuperAdmin, as that page is.
 
 {"additionalProperties":false,"properties":{"action":{"description":"Only this action or the actions under it (watson, watson.command, automation, ai.agent, …).","type":"string"},"limit":{"description":"At most this many (default 50, at most 200).","type":"integer"},"outcome":{"description":"Only this outcome (ok, denied, failed, …).","type":"string"},"query":{"description":"Only events with every one of these words.","type":"string"}},"required":[],"type":"object"}
+
+## list_anomalies
+
+What the console's watch found in this cluster's metrics, as Observability › Anomalies lists it, the highest risk first: early warnings (a signature that fired before a failure), anomalies (a metric out of its usual range) and trends (one on course to a limit). Each with its number (A-118), object, sentence, when it began and whether it still holds, its risk and why, Wiggins' verdict, its case, and its address to link. It reads the console's list and no metrics: use it before a metric tool for what is unusual now, or what began before a failure.
+
+{"additionalProperties":false,"properties":{"ended":{"description":"Also those that ended in the last day, and those dismissed.","type":"boolean"},"limit":{"description":"At most this many (default 30).","type":"integer"},"low":{"description":"Also those of low risk, left out by default.","type":"boolean"},"namespace":{"description":"Only those on objects of this namespace.","type":"string"},"query":{"description":"Only those with this text (an object, a metric, A-118).","type":"string"}},"required":[],"type":"object"}
 
 ## list_cases
 

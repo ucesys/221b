@@ -928,7 +928,7 @@ func (w *Watch) raise(ctx context.Context, c Cluster, wt signatures.Watched, mem
 			Label: fmt.Sprintf("Early warning %s on %s at %s", title, objectsWord(members), stamp(head.Began)),
 			Data: jobs.Alert{Cluster: c.ID, Key: Key(head.ID), Kind: signatures.AlertKind, ObjectKind: head.Object.Kind, Severity: sev,
 				Name: head.Object.Name, Namespace: head.Object.Namespace, Node: head.Object.Node, Status: "Early warning", Reason: sig.Check,
-				Message: sentence + " " + basis}})
+				Message: sentence + " " + basis, Began: head.Began}})
 	}
 	w.count(func(s *dayCounts) { s.raised++ })
 	if w.o.Audit != nil {

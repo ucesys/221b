@@ -74,7 +74,9 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 
 - **Look at who changes things through the console with no Admin or SuperAdmin role of 221B.** From this release a Viewer, a SuperViewer and someone with no role change nothing, whatever Kubernetes would let them do: give those who should the Admin role (in their namespaces) or SuperAdmin. Until 0.15.0 they could acknowledge alerts and anomalies, act on an anomaly, and ask Watson for a change that Kubernetes then decided.
 - **A role that only reads in `cases.approverRoles`, `issues.operatorRoles` or the editors of jobs is passed over.** Nothing has to be changed at the upgrade.
-- No schema step and no new chart value.
+- No new chart value.
+- **A schema step**, `0085`: a column of `script_versions` for the verdict of a script's review. It changes no data: a review of before shows its text without a tag until the script is reviewed again. A replica of the release before, still running during the rolling update, writes none.
+- **An agent whose instructions someone changed keeps them.** Most built-in instructions are reworded in this release; the drawer of an agent you edited says so, and *Compare with built-in* shows the difference.
 
 ## 0.15.0 (2026-12-22)
 

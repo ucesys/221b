@@ -187,10 +187,14 @@ func Event(a Alert, clusterName string) jobs.Event {
 	if msg == "" {
 		msg = "The cluster's Prometheus rule " + a.Name + " is firing."
 	}
+	var began time.Time
+	if a.Since != nil {
+		began = *a.Since
+	}
 	return jobs.Event{Kind: jobs.EventAlert, Cluster: a.Cluster, Key: key, Ref: key, Severity: sev,
 		Label: fmt.Sprintf("The Prometheus alert %s on %s in %s", a.Name, where, clusterName),
 		Data: jobs.Alert{Cluster: a.Cluster, Key: a.Key, Kind: Kind, ObjectKind: a.Object.Kind, Severity: sev,
-			Name: firstOf(a.Object.Name, clusterName), Namespace: a.Object.Namespace, Node: a.Object.Node, Status: "Firing", Reason: a.Name, Message: msg}}
+			Name: firstOf(a.Object.Name, clusterName), Namespace: a.Object.Namespace, Node: a.Object.Node, Status: "Firing", Reason: a.Name, Message: msg, Began: began}}
 }
 
 // EventKey is the key of a diagnosis of the cluster's own alert:

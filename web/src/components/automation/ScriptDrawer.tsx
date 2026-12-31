@@ -815,6 +815,9 @@ export function VersionRow({
   )
 }
 
+/** The reviewer's verdict, in the tones of its findings. */
+const VERDICT_TONES = { approve: 'ok', 'fix first': 'warn', 'do not approve': 'err' } as const
+
 /** A version's text, or what changed since another version. */
 export function VersionPane({ script, v, against, onAgainst, onReviewed }: { script: Script; v: Version; against: number | null; onAgainst: (n: number | null) => void; onReviewed: (s: Script) => void }) {
   const [reviewing, setReviewing] = useState(false)
@@ -900,6 +903,11 @@ export function VersionPane({ script, v, against, onAgainst, onReviewed }: { scr
           <h4 className="rk-h" style={{ margin: 0 }}>
             Sherlock review
           </h4>
+          {v.review?.verdict && (
+            <Pill tone={VERDICT_TONES[v.review.verdict]} testId="version-review-verdict">
+              {v.review.verdict}
+            </Pill>
+          )}
           <span style={{ color: 'var(--fg3)' }}>advice: it never approves</span>
           <span style={{ flex: '1 1 auto' }} />
           <button className="rk-btn" onClick={review} disabled={reviewing} data-testid="version-review-ask">

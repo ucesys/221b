@@ -79,6 +79,8 @@ export interface Version {
   /** Sherlock's latest reading: advice, never an approval. */
   review?: {
     summary: string
+    /** What it says the approver should do; absent where it gave none. */
+    verdict?: 'approve' | 'fix first' | 'do not approve'
     findings?: { level: string; line?: number; msg: string }[]
     at: string
   }

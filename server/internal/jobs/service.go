@@ -198,6 +198,10 @@ type Alert struct {
 	// whose Kind is "early-warning"; "" for an alert of the Alerts tab,
 	// whose Kind says it.
 	ObjectKind string
+	// Began is when it began (PT-26); zero while not known: an alert of
+	// the Alerts tab has no time of its own, and its run asks the history
+	// of alerts (Options.AlertBegan).
+	Began time.Time
 }
 
 // Object is what the alert is about: "shop/web-7f9" or "worker-3".
@@ -223,6 +227,9 @@ type Options struct {
 	// Alerts lists every cluster's alerts now, for the alert jobs; nil
 	// watches none.
 	Alerts func(ctx context.Context) []Alert
+	// AlertBegan is when an alert that holds now began, as the history of
+	// alerts has it; false when it does not say. Nil knows none.
+	AlertBegan func(ctx context.Context, a Alert) (time.Time, bool)
 	// AlertsReady says whether a cluster has listed every kind its
 	// alerts are made of (kube#13): until then its alerts are noted, and
 	// none fires. Nil takes every cluster as ready.

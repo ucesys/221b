@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // --- One flow for findings and cases (Phase 12, wave 6, CF-05 to CF-18) ---
@@ -36,14 +37,14 @@ var AuditChecks = []Check{
 	{"rbac.pod-exec", "a subject can exec into pods cluster-wide or outside its own namespace", "security"},
 	{"rbac.sa-overprivileged", "a ServiceAccount no pod uses holds a role, or one holds cluster-wide rights", "security"},
 	{"rbac.escalation-verbs", "a subject can escalate, bind or impersonate", "security"},
-	{"rbac.pod-create", "a subject can create pods in a namespace it does not own", "security"},
+	{"rbac.pod-create", "a subject can create pods in every namespace", "security"},
 	{"sa.token-automount", "pods mount a ServiceAccount token they do not use", "security"},
 	{"sa.long-lived-token", "a ServiceAccount has a long-lived token", "security"},
 	{"pod.privileged", "a container runs privileged or with host namespaces", "security"},
 	{"pod.root-user", "a container runs as root", "security"},
 	{"pod.host-path", "a container mounts a host path or the runtime's socket", "security"},
 	{"pod.privilege-escalation", "a container may gain privileges or adds dangerous capabilities", "security"},
-	{"pod.no-limits", "a container has no vCPU or memory limits", "capacity"},
+	{"pod.no-limits", "a container has no memory limit", "capacity"},
 	{"pod.no-requests", "a container has no vCPU or memory requests", "capacity"},
 	{"pod.no-probes", "a container has no readiness or liveness probe", "availability"},
 	{"image.latest-tag", "an image uses the latest tag or none", "security"},
@@ -65,6 +66,59 @@ var AuditChecks = []Check{
 	{"node.not-ready", "a node is not ready", "availability"},
 	{"node.version-skew", "a kubelet is too far from the control plane's version", "configuration"},
 }
+
+// RuleUse says how a built-in rule is used: the object its finding names,
+// so that a problem keeps one key from run to run, and the severity it
+// usually has.
+type RuleUse struct {
+	On       string
+	Severity string
+}
+
+// AuditUses are the nightly audit's rules by id (PT-13). What concerns
+// many workloads of a namespace is one finding on the namespace. A rule
+// that a SuperAdmin added has no line here.
+var AuditUses = map[string]RuleUse{
+	"rbac.cluster-admin-binding": {"ClusterRoleBinding or RoleBinding", "warning"},
+	"rbac.wildcard-rule":         {"ClusterRole or Role", "warning"},
+	"rbac.secrets-read":          {"the binding that gives it", "warning"},
+	"rbac.pod-exec":              {"the binding that gives it", "warning"},
+	"rbac.sa-overprivileged":     {"ServiceAccount", "warning with rights on the whole cluster, else info"},
+	"rbac.escalation-verbs":      {"the binding that gives it", "warning"},
+	"rbac.pod-create":            {"the binding that gives it", "warning"},
+	"sa.token-automount":         {"ServiceAccount", "info"},
+	"sa.long-lived-token":        {"ServiceAccount", "warning with rights on the whole cluster, else info"},
+	"pod.privileged":             {"the workload", "warning"},
+	"pod.root-user":              {"Namespace", "info"},
+	"pod.host-path":              {"the workload", "warning"},
+	"pod.privilege-escalation":   {"Namespace; the workload where it adds capabilities", "info; warning where it adds capabilities"},
+	"pod.no-limits":              {"Namespace", "info"},
+	"pod.no-requests":            {"Namespace", "info"},
+	"pod.no-probes":              {"Namespace", "info"},
+	"image.latest-tag":           {"Namespace", "info"},
+	"psa.level-missing":          {"Namespace", "info"},
+	"netpol.missing":             {"Namespace", "info"},
+	"quota.missing":              {"Namespace", "info"},
+	"quota.nearly-full":          {"ResourceQuota", "warning"},
+	"workload.single-replica":    {"Deployment", "info"},
+	"pdb.missing":                {"the workload", "info"},
+	"pdb.blocks-drain":           {"PodDisruptionBudget", "warning"},
+	"service.no-pods":            {"Service", "warning"},
+	"helm.release-failed":        {"namespace/HelmRelease/name", "warning"},
+	"webhook.unreachable":        {"ValidatingWebhookConfiguration or MutatingWebhookConfiguration", "critical"},
+	"pvc.nearly-full":            {"PersistentVolumeClaim", "warning"},
+	"pvc.unbound":                {"PersistentVolumeClaim", "warning"},
+	"cert.expiring":              {"the certificate's Secret", "warning"},
+	"node.disk-pressure":         {"Node", "warning"},
+	"node.memory-pressure":       {"Node", "warning"},
+	"node.not-ready":             {"Node", "critical"},
+	"node.version-skew":          {"the cluster, an empty resource, once for all nodes", "warning"},
+}
+
+// ShippedRetired are the built-in rules that ship retired: no tool shows
+// what they are about. Their ids still match, and a SuperAdmin can make
+// them active again.
+var ShippedRetired = map[string]bool{"sa.token-automount": true}
 
 // AlertChecks are the alert diagnosis's.
 var AlertChecks = []Check{
@@ -156,7 +210,9 @@ type RuleBook func(ctx context.Context) Rules
 // builtinRules are the kinds' own catalogues, while nobody keeps others.
 type builtinRules struct{}
 
-func (builtinRules) Offered(k Kind) []Check { return k.Checks }
+func (builtinRules) Offered(k Kind) []Check {
+	return slices.DeleteFunc(slices.Clone(k.Checks), func(c Check) bool { return ShippedRetired[c.ID] })
+}
 func (builtinRules) Known(k Kind, id string) bool {
 	return slices.ContainsFunc(k.Checks, func(c Check) bool { return c.ID == id })
 }
@@ -165,6 +221,12 @@ func (builtinRules) Canon(id string) string { return id }
 // SetRules gives the service the validation rules as they stand
 // (ADR-138); nil keeps the kinds' built-in catalogues.
 func (s *Service) SetRules(f RuleBook) { s.o.Rules = f }
+
+// SetAlertBegan gives the service the history of alerts, which says when
+// one that holds now began (PT-26).
+func (s *Service) SetAlertBegan(f func(ctx context.Context, a Alert) (time.Time, bool)) {
+	s.o.AlertBegan = f
+}
 
 // rules are the validation rules for a run or a task.
 func (s *Service) rules(ctx context.Context) Rules {
@@ -441,11 +503,21 @@ func (e *RunEnv) KeysIn(ctx context.Context, cluster string, scope *Scope) strin
 	offered := e.s.rules(ctx).Offered(e.Kind)
 	var b strings.Builder
 	b.WriteString("The validation rules: give each finding, as its \"check\", one of these rule ids or, when none fits, other.<slug> (lower case, digits and dashes, at most 48 characters). A finding with any other id is refused.\n\n")
+	if e.Kind.Uses != nil {
+		b.WriteString("In brackets: what the finding names as its resource, and the severity it usually has. Where that is the Namespace, one finding stands for all its workloads: name them in the detail.\n\n")
+	}
 	var cat strings.Builder
 	for _, c := range offered {
+		if u, ok := e.Kind.Uses[c.ID]; ok {
+			fmt.Fprintf(&cat, "- %s (%s, %s): %s\n", c.ID, u.On, u.Severity, c.Says)
+			continue
+		}
 		fmt.Fprintf(&cat, "- %s: %s\n", c.ID, c.Says)
 	}
 	b.WriteString(Quote("check-ids", cat.String()))
+	if e.Kind.Uses != nil {
+		b.WriteString("\n\n" + opensFrom(e.Job.Lowest()))
+	}
 	if e.s.o.Router != nil {
 		keys, err := e.s.o.Router.KeysInUse(ctx, cluster)
 		if err != nil {
@@ -466,6 +538,18 @@ func (e *RunEnv) KeysIn(ctx context.Context, cluster string, scope *Scope) strin
 		}
 	}
 	return b.String()
+}
+
+// opensFrom says which findings open a case under a job's lowest
+// priority: a critical one is P1, a warning P3, an info P4.
+func opensFrom(lowest int) string {
+	switch {
+	case lowest >= 4:
+		return "This job opens a case from P4: an info finding opens one too."
+	case lowest == 3:
+		return "This job opens a case from P3: an info finding stays on the run."
+	}
+	return fmt.Sprintf("This job opens a case from P%d: a warning and an info finding stay on the run.", lowest)
 }
 
 func orCluster(object string) string {

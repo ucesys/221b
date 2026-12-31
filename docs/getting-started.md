@@ -37,7 +37,7 @@ Done when the default provider has its credential and a default model, on **Admi
 
 Done when Sherlock is on for at least one cluster, on **Administration › AI › Agents**, and the total limits (a day's and a month's spend, all agents on all providers) are set, on **Administration › AI › Limits**; a provider can have limits of its own there too, and 0 means no limit. Choices worth making here:
 
-- **Which model.** Sherlock and the Change planner do well on a balanced model; the Troubleshooter on the strongest reasoning model; the Auditor on a strong model with a long context, since it reads a whole cluster's review at once; the Summarizer on the cheapest. The Script reviewer runs on another provider than the Automation author, so its second opinion is independent.
+- **Which model.** Sherlock and the Change planner do well on a balanced model; the Troubleshooter on the strongest reasoning model; the Auditor on a strong model with a long context, since it reads a whole cluster's review at once; the Summarizer on the cheapest. The Script reviewer runs on another provider than the Automation author, so its second opinion is independent. Of the Claude models the list also has Opus 5.6, Sonnet 5.6 and Fable 5.2; Opus 5.5 stays the recommended one. Anthropic keeps the requests to Opus 5.6 and Fable 5.2 for 30 days: an account with zero data retention is refused them, and Opus 5.5 and Sonnet 5.6 have no such condition. On Google Vertex AI the newer Claude models are not in a single region: set the location to `global`.
 - **What acting on its own costs.** A job runs an agent with no person asking; every run is charged to the agent's own budget and to the job's budgets per run and per day, and stops before its next model call when one is spent, the calls of the agents it hands work to counted with its own. Start small, read what the first runs cost on **AIOps › Jobs › Runs**, then raise it.
 - **Which role an agent on its own reads with.** An agent asked by a person reads as that person. On its own it reads as a reserved identity with the role a SuperAdmin picks in **Administration › AI › Jobs**: Viewer unless a job needs to read more, and never a role that may change anything.
 
@@ -84,11 +84,11 @@ A restore whose secrets were sealed with another key asks *Restore the rest with
 
 ## Sherlock's setup skill
 
-While a step is open, a SuperAdmin's Sherlock has one more part to its instructions and one more read-only tool, `setup_status`, which reads this checklist as the console works it out; the Sherlock panel shows a *setup* tag. It:
+While a step is open, a SuperAdmin's Sherlock can read one more guide with its tool `console_guide` (since 0.15.1; a part of its instructions before) and has one more read-only tool, `setup_status`, which reads this checklist as the console works it out; the Sherlock panel shows a *setup* tag. It:
 
 - answers **What's next?** from the checklist: what is left, in what order, and why;
 - takes the person to the step's screen: a link to it, which field or button to use there, and for the Nodes and Fleets tabs the tab itself when Sherlock may change the view;
 - explains choices, such as those of step 5 and the choice of step 3, citing this page and the organization's own best-practice pages in Mycroft's wiki (`ask_knowledge`);
 - never touches a secret: it opens the screen and the person types. Pasted into the chat, one is not repeated, and Sherlock says to type it into its field instead.
 
-Once every step is done or dismissed the skill leaves Sherlock's instructions, and the tool goes with it. Other people's Sherlock never has it. Its behaviour is tested by three of Sherlock's shipped test cases (`base-sherlock-setup-*`).
+Once every step is done or dismissed the guide and the tool go. Other people's Sherlock never has it. Its behaviour is tested by three of Sherlock's shipped test cases (`base-sherlock-setup-*`).

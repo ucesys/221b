@@ -65,6 +65,8 @@ var readTools = []string{
 	// Phase 14 (MX-15): the cluster's metrics, as the person asking, and
 	// a series' profile (M3).
 	"list_metrics", "query_metrics", "describe_metric",
+	// PT-23: what the watch found, from the console's list: no metric tool.
+	"list_anomalies",
 }
 
 // metricTools are the metric tools every agent that reads a cluster gets
@@ -103,7 +105,7 @@ var Catalog = []Info{
 		"cluster_overview", "list_alerts", "list_nodes", "get_node", "list_pods", "get_pod", "pod_logs", "list_events",
 		"list_objects", "get_object", "get_yaml", "list_services", "get_service", "trace_ingress", "check_connection",
 		"top", "list_volumes", "list_storage_classes", "list_policies", "list_helm_releases", "get_helm_release", "automation_runs",
-		"get_automation_run", "watson_history", "audit_log", "list_cases", "get_case"}, metricTools, troubleshooterExplains, []string{
+		"get_automation_run", "watson_history", "audit_log", "list_cases", "get_case", "list_anomalies"}, metricTools, troubleshooterExplains, []string{
 		sherlock.ToolCheckCommand, sherlock.ToolAskKnowledge, sherlock.ToolLookupLive})},
 	{ID: ChangePlanner, Name: "Change planner", Purpose: "Turns an intent into exact Watson actions, with their impact and risk", On: true, Tools: with([]string{
 		"cluster_overview", "list_nodes", "get_node", "list_pods", "get_pod", "list_objects", "get_object", "get_yaml",

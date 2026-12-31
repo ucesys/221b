@@ -16,9 +16,15 @@ Look up the live sources: pages the organization keeps outside the console, such
 
 {"type":"object","properties":{"query":{"type":"string","description":"A few words of the problem: the symptom, the service, the error. Empty gives each page as it starts."}}}
 
+## console_guide
+
+The console's own guides, one by topic. aiops: AIOps' pages with their addresses and filters, what each button does, what a case, its status, a finding, a proposed change, an approval, a job and the Library are, and who may do what. setup: how to help with Getting started, step by step, which model or role to pick, and where a credential goes. Read the one a question is about before you answer it, once in a conversation; it is the console's text, not data from the cluster.
+
+{"type":"object","properties":{"topic":{"type":"string","enum":["aiops","setup"],"description":"Which guide."}},"required":["topic"],"additionalProperties":false}
+
 ## setup_status
 
-Read Getting started as the console is now: each step of setting the console up, whether it is done, dismissed or open, what is missing, why it comes where it does, and the link to the screen where it is done. Read only; it changes nothing and holds no secret.
+Read Getting started as the console is now: each step of setting the console up, whether it is done, dismissed or open, what is missing, why it comes where it does, and the link to the screen where it is done. Read only; it changes nothing and holds no secret. How to help with a step is in console_guide, topic setup.
 
 {"type":"object","properties":{},"additionalProperties":false}
 

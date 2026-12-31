@@ -171,7 +171,7 @@ func (w *Watch) Diagnose(ctx context.Context, id string) error {
 	ev := jobs.Event{Kind: jobs.EventAlert, Cluster: a.Cluster, Key: key, Ref: key, Severity: a.Severity,
 		Label: fmt.Sprintf("Anomaly %s on %s at %s, diagnosis asked by a person", a.Check, a.Object.Name, stamp(a.Began)),
 		Data: jobs.Alert{Cluster: a.Cluster, Key: a.Kind + ":" + a.ID, Kind: a.Kind, ObjectKind: a.Object.Kind, Severity: a.Severity, Name: a.Object.Name,
-			Namespace: a.Object.Namespace, Node: a.Object.Node, Status: "Anomaly", Reason: a.Check, Message: strings.TrimSpace(a.Sentence + " " + a.Finding.Basis)}}
+			Namespace: a.Object.Namespace, Node: a.Object.Node, Status: "Anomaly", Reason: a.Check, Message: strings.TrimSpace(a.Sentence + " " + a.Finding.Basis), Began: a.Began}}
 	if err := w.o.DiagnoseAsked(ctx, ev); err != nil {
 		return refusal(jobs.DiagnoseRefusal(err))
 	}

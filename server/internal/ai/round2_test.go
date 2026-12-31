@@ -210,18 +210,18 @@ func TestSherlockIsCompactOnASmallModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	// On the Claude API, Sherlock is whole.
-	whole, err := w.ai.Agent(Sherlock, sherlock.Question{Key: sherlock.Key{Cluster: "local"}, SuperAdmin: true, Cases: true})
+	whole, err := w.ai.Agent(Sherlock, sherlock.Question{Key: sherlock.Key{Cluster: "local"}, SuperAdmin: true})
 	if err != nil || whole.Compact || whole.MaxTokens != 0 || len(whole.Roster) == 0 {
 		t.Fatalf("on the Claude API: compact %v, max %d, roster %d, %v", whole.Compact, whole.MaxTokens, len(whole.Roster), err)
 	}
 	if err := w.ai.SaveAgent(ctx, Sherlock, AgentChange{AgentSettings: AgentSettings{Provider: "a5000"}}); err != nil {
 		t.Fatal(err)
 	}
-	a, err := w.ai.Agent(Sherlock, sherlock.Question{Key: sherlock.Key{Cluster: "local"}, Cases: true})
+	a, err := w.ai.Agent(Sherlock, sherlock.Question{Key: sherlock.Key{Cluster: "local"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.Compact || !strings.HasPrefix(a.Instructions, CompactCore()) || !strings.Contains(a.Instructions, "Our on-call rota") || strings.Contains(a.Instructions, "hand_over") || strings.Contains(a.Instructions, AIOpsSkill()) || len(a.Roster) != 0 || a.MaxTokens != 4096 {
+	if !a.Compact || !strings.HasPrefix(a.Instructions, CompactCore()) || !strings.Contains(a.Instructions, "Our on-call rota") || strings.Contains(a.Instructions, "hand_over") || a.Guide != nil || len(a.Roster) != 0 || a.MaxTokens != 4096 {
 		t.Fatalf("compact %v, roster %d, max %d:\n%s", a.Compact, len(a.Roster), a.MaxTokens, a.Instructions)
 	}
 	for _, tool := range a.Tools {

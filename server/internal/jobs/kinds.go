@@ -49,7 +49,7 @@ const (
 	AuditTask = `Find what has gone wrong or become risky, using review_cluster first and then the access, policy and storage tools:
 - RBAC risks: bindings to cluster-admin or to wildcard rules, who can read Secrets, exec into pods or create pods in other namespaces, ServiceAccounts with more than they need.
 - Volumes nearly full (85% or more of their capacity) or claims that cannot bind.
-- Practices not met: Pod Security levels, namespaces without network policies, containers without resource requests, limits or probes, quotas missing on shared namespaces.
+- Practices not met: Pod Security levels, namespaces without network policies, containers without resource requests, memory limits or probes, images with no fixed tag, quotas missing on shared namespaces.
 - Reliability: workloads with one replica, several replicas and no disruption budget, budgets that let no pod go, drains that are blocked.
 - Platform: kubelets too far from the control plane's version, admission webhooks that fail closed and do not answer, Helm releases failed or pending, ServiceAccounts with long-lived tokens.`
 	AlertTask = `First decide what the alert is: a problem now; one that has already recovered (say what it was and whether it will come back: info, or warning when it keeps returning); or the system working as intended (an expected finding). When other alerts on the same node or workload fired with it (list_alerts), find the one cause, name it once on the object that owns it, and say which alerts it explains.
@@ -62,6 +62,10 @@ Read the object, its events, its logs and what it depends on, and say what is wr
 // definitions of the kinds that use OutputFormat.
 const ProposesFindings = "A report; findings (each with a severity and a validation rule), each of which becomes a case or joins one; and changes as kubectl or helm commands, each naming the cases or known issues it resolves (one that resolves none is not filed), which wait in AIOps › Inbox as proposed changes until a person approves them. Nothing a run makes changes anything."
 
+// ReportsFindings is what a run may make that proposes nothing: the kinds
+// that use FindingsFormat (PT-31).
+const ReportsFindings = "A report, and findings (each with a severity and a validation rule), each of which becomes a case or joins one. It proposes no change, and nothing it makes changes anything."
+
 // RegisterBuiltins adds the console's own kinds to a registry.
 func (s *Service) RegisterBuiltins() {
 	s.o.Kinds.Register(Kind{ID: KindAudit, Label: "Nightly audit", Agent: agentAuditor, AgentName: "Auditor", Order: 10,
@@ -73,6 +77,7 @@ func (s *Service) RegisterBuiltins() {
 		Budget:      Budget{RunUSD: 4, DayUSD: 4},
 		Schedulable: true,
 		Checks:      AuditChecks,
+		Uses:        AuditUses,
 		Run:         s.runAudit})
 	s.o.Kinds.Register(Kind{ID: KindAlert, Label: "Alert diagnosis", Agent: agentTroubleshooter, AgentName: "Troubleshooter", Order: 30,
 		Does:     "A diagnosis on each new alert, ready when someone opens it",
@@ -102,7 +107,7 @@ func (s *Service) RegisterBuiltins() {
 		Does:        "What changed in the last 24 hours, from the audit log and the runs",
 		Task:        DigestTask,
 		Reads:       "The audit log's records of the last 24 hours and the jobs' runs, given to it as data; on the first cluster it covers, the alerts and events now.",
-		Proposes:    ProposesFindings,
+		Proposes:    ReportsFindings,
 		Default:     When{Schedule: &schedule.Spec{Kind: schedule.Weekdays, At: "08:00"}},
 		Budget:      Budget{RunUSD: 1, DayUSD: 1},
 		Schedulable: true,
@@ -234,6 +239,9 @@ func withBreak(part string) string {
 func alertTask(a Alert, name, keys, instructions string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "kind: %s\nobject: %s\nseverity: %s\nstatus: %s\n", a.Kind, a.Object(), a.Severity, a.Status)
+	if !a.Began.IsZero() {
+		fmt.Fprintf(&b, "began: %s\n", a.Began.UTC().Format("2006-01-02 15:04 UTC"))
+	}
 	if a.Reason != "" {
 		fmt.Fprintf(&b, "reason: %s\n", a.Reason)
 	}
@@ -277,6 +285,11 @@ func (s *Service) runAlert(ctx context.Context, env *RunEnv) (Outcome, error) {
 		var scope *Scope
 		if obj := alertObject(a); obj != "" {
 			scope = &Scope{Objects: []ScopedObj{{Cluster: a.Cluster, Object: obj}}}
+		}
+		if a.Began.IsZero() && s.o.AlertBegan != nil {
+			if at, ok := s.o.AlertBegan(ctx, a); ok {
+				a.Began = at
+			}
 		}
 		p, err := env.AskParsed(ctx, a.Cluster, alertTask(a, name, env.KeysIn(ctx, a.Cluster, scope), env.Instructions()), a.Object())
 		if err != nil {
@@ -379,7 +392,7 @@ func (s *Service) runDigest(ctx context.Context, env *RunEnv) (Outcome, error) {
 
 %s
 
-%s%s`, strings.Join(names, ", "), env.Instructions(), Quote("audit-log", strings.Join(events, "\n")), Quote("runs", strings.Join(runs, "\n")), withBreak(env.Keys(ctx, cluster)), OutputFormat)
+%s%s`, strings.Join(names, ", "), env.Instructions(), Quote("audit-log", strings.Join(events, "\n")), Quote("runs", strings.Join(runs, "\n")), withBreak(env.Keys(ctx, cluster)), FindingsFormat)
 	// One step about every cluster the digest covers (jobs#6).
 	env.SetAbout(env.Clusters)
 	p, err := env.AskParsed(ctx, cluster, task, "the digest")

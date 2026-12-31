@@ -25,6 +25,8 @@ func TestEffortForAModelAI43(t *testing.T) {
 		{"gpt-5", "high", ""},
 		{"claude-opus-5-5", "", ""},
 		{"claude-opus-5-5", "extreme", ""},
+		{"claude-opus-5-6", "xhigh", "xhigh"},
+		{"global.anthropic.claude-sonnet-5-6", "max", "max"},
 	} {
 		if got := EffortFor(c.model, c.level); got != c.want {
 			t.Errorf("EffortFor(%s, %s) = %q, want %q", c.model, c.level, got, c.want)
@@ -32,6 +34,25 @@ func TestEffortForAModelAI43(t *testing.T) {
 	}
 	if !PerMessageEffort("claude-sonnet-5-5") || PerMessageEffort("claude-sonnet-5") || PerMessageEffort("claude-opus-4-8") {
 		t.Fatal("PerMessageEffort")
+	}
+}
+
+// What a model runs at when it is sent no effort: Claude Opus 5.6 and
+// Sonnet 5.6 are not read as Opus 5 and Sonnet 5, whose default is high.
+func TestTheDefaultEffortOfAModel(t *testing.T) {
+	for model, want := range map[string]string{
+		"claude-opus-5-6": "medium", "global.anthropic.claude-opus-5-6": "medium", "claude-sonnet-5-6": "medium",
+		"claude-opus-5-5": "medium", "claude-haiku-5-5": "medium",
+		"claude-opus-5": "high", "claude-sonnet-5-5": "high", "claude-sonnet-5": "high", "claude-fable-5-2": "high",
+	} {
+		if got := DefaultEffortOf(model); got != want {
+			t.Errorf("DefaultEffortOf(%s) = %q, want %q", model, got, want)
+		}
+	}
+	for _, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2"} {
+		if !PerMessageEffort(model) {
+			t.Errorf("%s takes a change of effort mid-conversation", model)
+		}
 	}
 }
 
