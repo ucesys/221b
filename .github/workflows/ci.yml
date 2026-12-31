@@ -47,10 +47,10 @@ jobs:
   go:
     name: Go
     runs-on: ubuntu-24.04
-    # The race-detector suite takes about 25 minutes, internal/api alone up
-    # to 30 on a slow machine (make test-go allows a package 45), and the
-    # tests over the database about 24: with the setup, 52 minutes on
-    # December 22, 2026, and up to about 80 with the suite's whole 45.
+    # With the setup, 52 minutes on December 22, 2026, when internal/api's
+    # tests still ran one after another, up to 30 minutes of it twice (the
+    # suite, and over the database). They run in four processes since
+    # (hack/go-test-split.sh); measure again before lowering this.
     timeout-minutes: 95
     # The repositories' tests run against a PostgreSQL (Phase 13, DB-16);
     # without TEST_DATABASE they are skipped, as on a laptop. A service

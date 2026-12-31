@@ -61,16 +61,18 @@ sim: ## Build bin/221b-sim, the simulated API server for development and tests
 
 test: test-go test-web test-hack ## Run the Go and browser unit tests, and the scripts' tests
 
-# 45 minutes a package: internal/api's 422 tests run one after another, 14
-# to 24 minutes with the race detector, and a slow CI machine took it past
-# 30 (December 22, 2026; the owner chose 45 while its tests are made to
-# run in parallel). A test that hangs still fails.
+# internal/api's 457 tests run one after another in a process, 14 to 30
+# minutes with the race detector: they go in API_PARTS processes, after the
+# other packages, which fill the machine by themselves. 45 minutes a
+# package or process: a test that hangs still fails.
+API_PARTS ?= 4
 test-go:
-	cd server && $(GO) test -race -timeout 45m ./...
+	cd server && $(GO) test -race -timeout 45m $$($(GO) list ./... | grep -v '/internal/api$$')
+	GO="$(GO)" hack/go-test-split.sh ./internal/api $(API_PARTS)
 
 test-go-store: ## Run the tests of the packages whose records have moved with those records in the database TEST_DATABASE names
 	cd server && TEST_STORE=database $(GO) test -race ./internal/ai/ ./internal/jobs/ ./internal/casework/ ./internal/cards/ ./internal/fixes/ ./internal/lessons/ ./internal/knowledge/ ./internal/issues/ ./internal/credentials/ ./internal/apps/... ./internal/clusters/... ./internal/watson/
-	cd server && TEST_STORE=database $(GO) test -race -timeout 45m ./internal/api/
+	TEST_STORE=database GO="$(GO)" hack/go-test-split.sh ./internal/api $(API_PARTS)
 
 test-web: web/node_modules
 	cd web && $(NPM) test
