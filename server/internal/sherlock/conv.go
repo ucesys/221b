@@ -869,7 +869,7 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 			}
 		}()
 		now := s.opts.Now()
-		text, cited := Cite(FixBlocks(withLead(lead, answerOr(ans.Text, ans.Note)), s.opts.CommandOK), c.known)
+		text, cited := Cite(FixBlocks(passOn(withLead(lead, answerOr(ans.Text, ans.Note)), ans.Hands), s.opts.CommandOK), c.known)
 		ans.Text, ans.Refs, ans.Note = text, cited, ""
 		for i := range ans.Steps {
 			if ans.Steps[i].Status == "running" {

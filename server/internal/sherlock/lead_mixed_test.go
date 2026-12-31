@@ -1,6 +1,7 @@
 package sherlock
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,8 @@ import (
 type scriptedRound struct {
 	text  string
 	tools []string
+	// input is what its tools are called with, "{}" when empty.
+	input string
 }
 
 // scriptedModel answers each request with the next of its rounds, streamed
@@ -62,7 +65,7 @@ func scriptedModelSent(t *testing.T, rounds ...scriptedRound) (*httptest.Server,
 		}
 		for j, name := range rd.tools {
 			ev(map[string]any{"type": "content_block_start", "index": i, "content_block": map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", k, j), "name": name, "input": map[string]any{}}})
-			ev(map[string]any{"type": "content_block_delta", "index": i, "delta": map[string]any{"type": "input_json_delta", "partial_json": "{}"}})
+			ev(map[string]any{"type": "content_block_delta", "index": i, "delta": map[string]any{"type": "input_json_delta", "partial_json": cmp.Or(rd.input, "{}")}})
 			ev(map[string]any{"type": "content_block_stop", "index": i})
 			i++
 		}

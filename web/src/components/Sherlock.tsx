@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useFollowNewest } from '../lib/followNewest'
+import { passOn } from '../lib/passOn'
 import { askSherlock, newSherlockChat, stopSherlock, SherlockError, usd, type AskContext, type SherlockHand, type SherlockMsg, type SherlockRef, type SherlockState } from '../api/sherlock'
 import { useShowCosts } from '../lib/costs'
 import { saveTestCase } from '../api/ai'
@@ -490,7 +491,10 @@ function Answer({
   /** Whether its view changes are this person's, to undo or show: on a shared conversation, only the asker's (SR-19). */
   views?: boolean
 }) {
-  const thinking = (m.status === 'thinking' || m.status === 'answering') && !m.text
+  const writing = m.status === 'thinking' || m.status === 'answering'
+  // A report passed on by its mark is shown in its place while the answer is written; the server has put it there once it ends (PT-30).
+  const text = writing ? passOn(m.text, m.hands) : m.text
+  const thinking = writing && !text
   const costs = useShowCosts()
   const meta = [m.model, m.effort, m.doneAt ? seconds(m.at, m.doneAt) : '', admin && costs && m.costUSD ? usd(m.costUSD) : ''].filter(Boolean).join(' · ')
   return (
@@ -513,15 +517,15 @@ function Answer({
           </span>
         </div>
       )}
-      {!m.text && m.note && (
+      {!text && m.note && (
         <div className="rk-ans-body" style={{ color: 'var(--fg3)' }} aria-label="What Sherlock said before reading more" data-testid="sherlock-note">
           <Markdown text={m.note} link={link} code={(text, lang, _open, key) => <CodeBlock key={key} text={text} lang={lang} open={false} draft />} />
         </div>
       )}
-      {m.text && (
+      {text && (
         <div className="rk-ans-body" data-testid="sherlock-text">
           <Markdown
-            text={m.text}
+            text={text}
             link={link}
             code={(text, lang, open, key) => <CodeBlock key={key} text={text} lang={lang} open={open && m.status !== 'done'} why={question ? `Sherlock proposed this answering “${question}”.` : undefined} />}
           />

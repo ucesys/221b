@@ -766,6 +766,9 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 	if err := s.capsErr(ctx, &to); err != nil {
 		return refused(h, err)
 	}
+	// Sherlock passes a report on by its mark, in the answer that asked
+	// for it (PT-30).
+	marked := from.ID == SherlockID && len(r.chain.agents) == 1 && h.ID > 0
 	r.chain.agents = append(r.chain.agents, to.ID)
 	r.chain.asked = append(r.chain.asked, to.ID)
 	defer func() { r.chain.agents = r.chain.agents[:len(r.chain.agents)-1] }()
@@ -807,7 +810,11 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 	if res.Err != nil {
 		return ToolResult{Text: fmt.Sprintf("%s could not finish: %s\nWhat it had so far:\n%s", to.Name, res.Err, res.Text), Error: true}
 	}
-	return ToolResult{Text: fmt.Sprintf("%s answered (%s):\n%s", to.Name, to.Model, res.Text)}
+	text = fmt.Sprintf("%s answered (%s):\n%s", to.Name, to.Model, res.Text)
+	if marked && strings.TrimSpace(res.Text) != "" {
+		text += passOnHelp(h.ID)
+	}
+	return ToolResult{Text: text}
 }
 
 // RunResult is what an agent's run on its own came to.
@@ -852,6 +859,7 @@ func (s *Service) RunAgent(ctx context.Context, a Agent, q Question, task string
 	seq := 0
 	r := &run{chain: ch, known: Known{}, hands: &hands, seq: &seq}
 	res := s.loop(ctx, &a, q, task, r, nil)
+	res.Text = passOn(res.Text, hands)
 	res.Hands, res.HandOvers, res.PickCostUSD = hands, ch.asked, pickCost
 	if err := s.opts.Ledger.Save(context.Background()); err != nil {
 		s.opts.Logger.Warn("saving the Sherlock spend failed", "err", err)
