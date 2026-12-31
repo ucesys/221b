@@ -340,6 +340,7 @@ func syncFacts(r SyncResult, x Source) []jobs.Fact {
 		parts := []string{n(len(r.Batches), "request", "requests")}
 		for _, o := range []struct{ key, one, many string }{
 			{BatchSplit, "cut and split in two", "cut and split in two"},
+			{BatchAgain, "asked again with a page it had not been given", "asked again with a page they had not been given"},
 			{BatchTooLarge, "item too large", "items too large"},
 			{BatchFailed, "failed", "failed"},
 			{BatchNotSent, "not sent", "not sent"},
