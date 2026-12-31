@@ -154,8 +154,14 @@ func TestTheMoveOfTheOptionsLosesNothing(t *testing.T) {
 		Next     int           `json:"next"`
 	}
 	raw, _, err = jobs.NewJobsPG(d).LoadKey(ctx, jobs.JobsKey)
-	if err != nil || json.Unmarshal(raw, &js) != nil || strings.Join(js.Settings.Editors, " ") != "admin viewer" || js.Settings.ReaderGroup != "team-a" || js.Settings.SetBy != "Ann" || js.Next != 9 {
+	if err != nil || json.Unmarshal(raw, &js) != nil || strings.Join(js.Settings.Editors, " ") != "admin" || js.Settings.ReaderGroup != "team-a" || js.Settings.SetBy != "Ann" || js.Next != 9 {
 		t.Errorf("the jobs' record is %s: %v", raw, err)
+	}
+	// The move keeps the editors as they were saved; reading them passes
+	// over a role that only reads, since 0.15.1.
+	var editors string
+	if err := d.Pool().QueryRow(ctx, "SELECT value::text FROM options WHERE option_id = 'jobs.editors'").Scan(&editors); err != nil || editors != `["admin", "viewer"]` {
+		t.Errorf("the editors moved are %s: %v", editors, err)
 	}
 	if n := load[cards.NotifySettings](t, cards.NewNotifyPG(d), cards.NotifyKey); n.Link != "https://221b.example.com" {
 		t.Errorf("the link is %q", n.Link)
