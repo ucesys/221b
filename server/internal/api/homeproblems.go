@@ -181,10 +181,11 @@ type homeGathered struct {
 	proposals []proposalView
 	requests  []approvalRow
 	// What stands beside the rows (homeaside.go): the certificates that
-	// expire, the alerts of the time since the person was last here, the
+	// expire, the limits reached in days (MX-31), the alerts of the time since the person was last here, the
 	// anomalies of the day with those that ended or were dismissed, the
 	// jobs with their runs, and every proposed change.
 	certs     []homeDue
+	limits    []homeDue
 	past      []alerthistory.Alert
 	day       []anomalyRow
 	jobs      []jobs.View

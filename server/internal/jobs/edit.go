@@ -531,7 +531,7 @@ func (s *Service) RunNow(ctx context.Context, id string, by Person) (RunBrief, e
 		s.record(audit.Event{Action: ActionRun, Who: who(by), Target: id, From: by.From, Outcome: audit.OutcomeOK, Detail: fmt.Sprintf("%s started by hand (set in %s)", k.Label, k.External.Where)})
 		return RunBrief{Job: id, Label: k.Label, Status: StatusRunning, Started: s.o.Now().UTC(), Trigger: Trigger{Kind: TriggerManual, What: "Run now", By: by.Label()}}, nil
 	}
-	if k.Run == nil || !k.Schedulable && !slices.Contains(k.Events, EventAlert) {
+	if k.Run == nil || !k.Schedulable && !slices.Contains(k.Events, EventAlert) && !slices.Contains(k.Events, EventCompleted) {
 		w := describeWhen(j.When)
 		return RunBrief{}, fmt.Errorf("%w: %s cannot be run by hand; it runs %s", ErrInvalid, k.Label, strings.ToLower(w[:1])+w[1:])
 	}

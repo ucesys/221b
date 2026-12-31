@@ -302,6 +302,7 @@ func (w *Watch) settle(ctx context.Context, o *observeLook, a *Anomaly, x *found
 		}
 		at := l.now
 		a.Confirmed, a.ConfirmedAt, a.ConfirmedBy = true, &at, by
+		w.compare(a)
 		w.count(func(s *dayCounts) { s.confirmed++ })
 		if w.o.Audit != nil {
 			w.o.Audit.Record(audit.Event{Action: ActionAnomalyRaise, Who: Who, Cluster: a.Cluster, Target: a.Check, Outcome: audit.OutcomeOK,
@@ -592,6 +593,7 @@ func (w *Watch) trends(ctx context.Context, l *laneLook, founds []found, evaluat
 				a.Severity, a.Sentence = severity, sentence
 			}
 		}
+		w.compare(a)
 		w.raiseTrend(ctx, a, x, checks, l.scrape)
 	}
 	// As for an anomaly: not found at two slow looks, returned or, its
@@ -699,4 +701,12 @@ func (w *Watch) clusterName(id string) string {
 		}
 	}
 	return id
+}
+
+// compare hands a confirmed anomaly or trend to whoever names the past
+// cases it resembles (MX-30).
+func (w *Watch) compare(a *Anomaly) {
+	if w.o.Compare != nil {
+		w.o.Compare(*a)
+	}
 }

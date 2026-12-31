@@ -744,6 +744,8 @@ func describeWhen(w When) string {
 		parts = append(parts, "When a case is opened")
 	case EventAnomaly:
 		parts = append(parts, "When an anomaly is confirmed with no open case")
+	case EventCompleted:
+		parts = append(parts, "When a case is completed")
 	}
 	if len(parts) == 0 {
 		return "Only when run by hand"
@@ -754,11 +756,12 @@ func describeWhen(w When) string {
 	return parts[0]
 }
 
-var nextEvent = map[string]string{EventAlert: "On the next alert", EventReport: "On the next report", EventSource: "On the next change", EventCase: "On the next case", EventAnomaly: "On the next confirmed anomaly"}
+var nextEvent = map[string]string{EventAlert: "On the next alert", EventReport: "On the next report", EventSource: "On the next change", EventCase: "On the next case", EventAnomaly: "On the next confirmed anomaly",
+	EventCompleted: "On the next completed case"}
 
 // view builds a job's row.
 func (s *Service) view(ctx context.Context, rec jobsRecord, runs []Run, j Job, k Kind) View {
-	v := View{Job: j, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, Manual: k.Schedulable || k.Run != nil && slices.Contains(k.Events, EventAlert),
+	v := View{Job: j, Label: k.Label, Agent: k.Agent, AgentName: k.AgentName, Does: k.Does, Events: k.Events, Schedulable: k.Schedulable, Manual: k.Schedulable || k.Run != nil && (slices.Contains(k.Events, EventAlert) || slices.Contains(k.Events, EventCompleted)),
 		BuiltinTask: k.Task, Reads: k.Reads, Proposes: k.Proposes, Rebuild: k.Rebuild && k.Run != nil,
 		SuperAdmin: k.SuperAdmin, NoAI: k.Agent == "" && k.NoFindings && k.External == nil, Badge: k.Badge, KindLanes: k.Lanes,
 		KindModes: k.Modes, KindSecond: k.SecondOpinion}

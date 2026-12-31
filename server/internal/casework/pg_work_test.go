@@ -45,6 +45,7 @@ func TestTheWorkAndTheChatOfACaseInTheDatabase(t *testing.T) {
 	var work Work
 	dbtest.Fill(&work)
 	work.Number = 1
+	work.RCA.Category = "software-defect" // one of the twelve
 	var chat chatRecord
 	dbtest.Fill(&chat)
 	rawWork, _ := json.Marshal(work)

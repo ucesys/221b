@@ -30,12 +30,18 @@ var (
 )
 
 const sigColumns = `signature_id, check_name, state, origin, origin_case_key, coalesce(live_signature_version_id::text, ''),
-	state_changed_at, state_changed_by, state_reason, created_at, created_by`
+	state_changed_at, state_changed_by, state_reason, created_at, created_by,
+	suggestion_reason, suggestion_run_key, score_reviewed_at, score_reviewed_by, score_reviewed_not_followed`
 
 func scanSignature(r pgx.CollectableRow) (Signature, error) {
 	var s Signature
-	err := r.Scan(&s.ID, &s.Check, &s.State, &s.Origin, &s.OriginCase, &s.LiveVersionID, &s.StateChangedAt, &s.StateChangedBy, &s.StateReason, &s.CreatedAt, &s.CreatedBy)
+	err := r.Scan(&s.ID, &s.Check, &s.State, &s.Origin, &s.OriginCase, &s.LiveVersionID, &s.StateChangedAt, &s.StateChangedBy, &s.StateReason, &s.CreatedAt, &s.CreatedBy,
+		&s.Suggestion, &s.SuggestionRun, &s.ReviewedAt, &s.ReviewedBy, &s.ReviewedNotFollowed)
 	s.StateChangedAt, s.CreatedAt = s.StateChangedAt.UTC(), s.CreatedAt.UTC()
+	if s.ReviewedAt != nil {
+		at := s.ReviewedAt.UTC()
+		s.ReviewedAt = &at
+	}
 	return s, err
 }
 
@@ -295,9 +301,9 @@ func (p *PG) Create(ctx context.Context, s Signature, v Version) (Entry, error) 
 		w := v
 		w.ID, w.SignatureID, w.Number, w.Channels = db.NewID(), s.ID, 1, ids
 		tag, err := tx.Exec(ctx, `INSERT INTO signatures (signature_id, check_name, state, origin, origin_case_key, live_signature_version_id,
-			state_changed_at, state_changed_by, state_reason, created_at, created_by)
-			VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, $9, $10) ON CONFLICT (check_name) DO NOTHING`,
-			s.ID, s.Check, s.State, s.Origin, s.OriginCase, s.StateChangedAt.UTC(), s.StateChangedBy, s.StateReason, s.CreatedAt.UTC(), s.CreatedBy)
+			state_changed_at, state_changed_by, state_reason, created_at, created_by, suggestion_reason, suggestion_run_key)
+			VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (check_name) DO NOTHING`,
+			s.ID, s.Check, s.State, s.Origin, s.OriginCase, s.StateChangedAt.UTC(), s.StateChangedBy, s.StateReason, s.CreatedAt.UTC(), s.CreatedBy, s.Suggestion, s.SuggestionRun)
 		if err != nil {
 			return err
 		}
@@ -385,6 +391,23 @@ func (p *PG) ChangeState(ctx context.Context, id string, decide func(Entry) (Sta
 	}
 	e, err := p.Get(ctx, id)
 	return e, c, err
+}
+
+func (p *PG) ReviewScore(ctx context.Context, id string, at time.Time, by string, notFollowed int) (Entry, error) {
+	if !validID(id) {
+		return Entry{}, ErrNotFound
+	}
+	err := p.d.Do(ctx, func(q db.Querier) error {
+		tag, err := q.Exec(ctx, `UPDATE signatures SET score_reviewed_at = $2, score_reviewed_by = $3, score_reviewed_not_followed = $4 WHERE signature_id = $1`, id, at.UTC(), by, notFollowed)
+		if err == nil && tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return err
+	})
+	if err != nil {
+		return Entry{}, err
+	}
+	return p.Get(ctx, id)
 }
 
 func (p *PG) StartBacktest(ctx context.Context, b Backtest) (Backtest, error) {

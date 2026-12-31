@@ -76,6 +76,7 @@ func (w *wiring) wireAPI() error {
 		Profiles:                w.profilesAPI(), // what Lestrade watches (Phase 14 M3)
 		ProfileLimits:           w.profileLimits(),
 		Signatures:              w.signatures, // Observability › Signatures (Phase 14 M2)
+		Learning:                w.learning,   // what the completed cases taught (Phase 14 M4)
 		Sherlock:                w.sherlockSvc,
 		SherlockKeys:            w.keys,
 		AI:                      w.aiSvc.Service,

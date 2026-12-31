@@ -177,6 +177,9 @@ type Store interface {
 	// signature as it is, with no other change of it meanwhile. A version
 	// in effect that is not the signature's own is refused.
 	ChangeState(ctx context.Context, id string, decide func(Entry) (StateChange, error)) (Entry, StateChange, error)
+	// ReviewScore records that a person looked at a signature's score and
+	// kept it, with how many firings were not followed by then.
+	ReviewScore(ctx context.Context, id string, at time.Time, by string, notFollowed int) (Entry, error)
 	// StartBacktest records a backtest that has begun, and gives its id.
 	StartBacktest(ctx context.Context, b Backtest) (Backtest, error)
 	// EndBacktest records how a backtest ended: its state, numbers, error
@@ -481,6 +484,19 @@ func (m *Memory) ChangeState(_ context.Context, id string, decide func(Entry) (S
 	s.State, s.StateChangedAt, s.StateChangedBy, s.StateReason = c.To, c.At, c.By, c.Reason
 	m.sigs[id] = s
 	return m.entry(id), c, nil
+}
+
+func (m *Memory) ReviewScore(_ context.Context, id string, at time.Time, by string, notFollowed int) (Entry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sigs[id]
+	if !ok {
+		return Entry{}, ErrNotFound
+	}
+	at = at.UTC()
+	s.ReviewedAt, s.ReviewedBy, s.ReviewedNotFollowed = &at, by, notFollowed
+	m.sigs[id] = s
+	return m.entry(id), nil
 }
 
 func (m *Memory) StartBacktest(_ context.Context, b Backtest) (Backtest, error) {

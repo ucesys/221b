@@ -39,6 +39,7 @@ func (s *Server) signaturesRoutes() {
 	// signatureId "new" makes one, and so does a key (a UUID) nobody has.
 	s.handle("PUT /api/v1/observability/signatures/{signatureId}", "signature-save", s.putSignature)
 	s.handle("POST /api/v1/observability/signatures/{signatureId}/state", "signature-state", s.postSignatureState)
+	s.handle("POST /api/v1/observability/signatures/{signatureId}/score", "signature-score", s.postSignatureScore)
 	s.handle("POST /api/v1/observability/signatures/{signatureId}/backtests", "signature-backtest", s.postSignatureBacktest)
 	s.handle("GET /api/v1/observability/signatures/{signatureId}/firings", "signature-firings", s.getSignatureFirings)
 }
@@ -55,6 +56,15 @@ type signatureRow struct {
 	StateReason    string    `json:"stateReason,omitempty"`
 	CreatedAt      time.Time `json:"createdAt"`
 	CreatedBy      string    `json:"createdBy,omitempty"`
+	// Suggestion is why its metric would predict the problem, as the agent
+	// that suggested it from a case says; Waits says no SuperAdmin has
+	// promoted or dismissed it, and ScoresPoorly that most of its firings
+	// were not followed and nobody has kept it so since. Both are rows of
+	// AIOps › Inbox (MX-29).
+	Suggestion    string `json:"suggestion,omitempty"`
+	SuggestionRun string `json:"suggestionRun,omitempty"`
+	Waits         bool   `json:"waits,omitempty"`
+	ScoresPoorly  bool   `json:"scoresPoorly,omitempty"`
 	// Newest is the newest version's number, InEffect the number of the
 	// version the watch evaluates (0 before it went to pilot or live).
 	Newest   int `json:"newest"`
@@ -276,6 +286,7 @@ func (s *Server) signatureRowOf(e signatures.Entry, channels []signatures.Channe
 	row := signatureRow{ID: e.Signature.ID, Check: e.Signature.Check, State: e.Signature.State, Origin: e.Signature.Origin, OriginCase: e.Signature.OriginCase,
 		StateChangedAt: e.Signature.StateChangedAt, StateChangedBy: e.Signature.StateChangedBy, StateReason: e.Signature.StateReason,
 		CreatedAt: e.Signature.CreatedAt, CreatedBy: e.Signature.CreatedBy, Newest: e.Newest().Number,
+		Suggestion: e.Signature.Suggestion, SuggestionRun: e.Signature.SuggestionRun, Waits: e.Waiting(), ScoresPoorly: e.ScoresPoorly(),
 		Version: signatureVersionOf(scored, byID, false), Leads: e.Leads, LastFiredAt: e.LastFired, NotEvaluated: []signatureClusterState{}}
 	if v, ok := e.InEffect(); ok {
 		row.InEffect = v.Number
@@ -340,11 +351,26 @@ func (s *Server) getSignatures(w http.ResponseWriter, r *http.Request) {
 		// MayChange says the person may write and promote signatures.
 		MayChange bool `json:"mayChange"`
 	}{Signatures: []signatureRow{}, MayChange: s.isSuperAdmin(r)}
+	reads := s.readsCases(r)
 	for _, e := range list {
-		out.Signatures = append(out.Signatures, s.signatureRowOf(e, channels))
+		row := s.signatureRowOf(e, channels)
+		if !reads {
+			row.Suggestion, row.SuggestionRun = "", ""
+		}
+		out.Signatures = append(out.Signatures, row)
 	}
 	b, _ := json.Marshal(out)
 	writeJSON(w, r, b)
+}
+
+// readsCases says whether the person reads the cases, or is a SuperAdmin:
+// why a signature was suggested is drawn from its case.
+func (s *Server) readsCases(r *http.Request) bool {
+	if s.isSuperAdmin(r) {
+		return true
+	}
+	c, ok := s.caseworkCaller(r)
+	return ok && c.MayRead()
 }
 
 // signatureDetailOf is a signature's page.
@@ -360,6 +386,9 @@ func (s *Server) signatureDetailOf(r *http.Request, e signatures.Entry) (signatu
 	}
 	d := signatureDetail{signatureRow: s.signatureRowOf(e, channels), Text: signatureVersionOf(e.Newest(), byID, true),
 		Versions: []signatureVersionNote{}, Backtests: []signatureBacktest{}, MayChange: s.isSuperAdmin(r), CanBacktest: svc.CanBacktest()}
+	if !s.readsCases(r) {
+		d.Suggestion, d.SuggestionRun = "", ""
+	}
 	for i := len(e.Versions) - 1; i >= 0; i-- {
 		v := e.Versions[i]
 		d.Versions = append(d.Versions, signatureVersionNote{Number: v.Number, CreatedAt: v.CreatedAt, CreatedBy: v.CreatedBy, InEffect: v.ID == e.Signature.LiveVersionID})

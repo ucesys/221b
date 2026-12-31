@@ -42,6 +42,9 @@ const (
 	// EventAnomaly is a confirmed anomaly with no open case on its object,
 	// or a question to the AI judge (after M3): the Anomaly triage job's.
 	EventAnomaly = "anomaly"
+	// EventCompleted is a case that ended with a fix, whose RCA says when
+	// its problem began (Phase 14 M4, MX-29): Signature suggestions'.
+	EventCompleted = "completed"
 )
 
 // The modes of a job whose kind has them (Kind.Modes, after M3): a pilot

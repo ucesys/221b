@@ -31,7 +31,10 @@ End with exactly one fenced block of JSON, and nothing after it:
 
 ```json
 {"cause": "the root cause, in a few lines", "fixApplied": "what was done to fix it, from the record: the changes applied, the commands run", "prevention": "what would keep it from happening again",
- "timeline": "when it started, when it was detected and when it was fixed, from the record", "detection": "how it was found: an alert, a job's run or a person", "impact": "what was affected, and for how long"}
+ "timeline": "when it started, when it was detected and when it was fixed, from the record", "detection": "how it was found: an alert, a job's run or a person", "impact": "what was affected, and for how long",
+ "began": "2026-01-31T09:20:00Z", "category": "one of the ids below"}
 ```
 
 Say only what the record and the cluster support; where the record does not say, write that it does not.
+- "began" is when the problem itself began, in UTC, which may be before anyone or any alert noticed it: the first failure or the change that caused it, as the record or the cluster shows it. Leave it empty when neither does.
+- "category" is the kind of root cause, one of: deployment (a rollout or a new version went wrong), configuration (a setting or a manifest was wrong), capacity (memory, vCPU or space ran out), software-defect (a bug in the application, a leak among them), node-or-hardware (a node, a disk or other hardware failed), network (connections were lost, slow or refused by the network), storage (a volume or its storage system failed), dependency (a service it depends on failed), access-or-certificate (a right, a password or a certificate was missing or expired), platform (Kubernetes itself or an add-on failed), operator-action (a person's action caused it), not-determined (the record does not show it).

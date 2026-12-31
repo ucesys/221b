@@ -205,6 +205,7 @@ own	POST /api/v1/observability/anomalies/{alertHistoryId}/dismiss
 own	POST /api/v1/observability/anomalies/{alertHistoryId}/restore
 own	POST /api/v1/observability/early-warnings/{alertHistoryId}/ack
 own	POST /api/v1/observability/signatures/{signatureId}/backtests
+own	POST /api/v1/observability/signatures/{signatureId}/score
 own	POST /api/v1/observability/signatures/{signatureId}/state
 own	POST /api/v1/observability/timeline/case
 job	POST /api/v1/runs/{id}/cancel

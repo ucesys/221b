@@ -41,6 +41,7 @@ import (
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/kv"
 	"github.com/ucesys/221b/server/internal/leader"
+	"github.com/ucesys/221b/server/internal/learning"
 	"github.com/ucesys/221b/server/internal/lessons"
 	"github.com/ucesys/221b/server/internal/lestrade"
 	"github.com/ucesys/221b/server/internal/live"
@@ -180,6 +181,8 @@ type wiring struct {
 	planned plannedChanges
 	// Lestrade, the watch, and its store (lestrade.go, Phase 14 M2).
 	lestrade *lestradeWiring
+	// learning is what the completed cases taught (learning.go, M4).
+	learning *learning.Service
 	// lestradeReady is the watch once made, for the judge's answers, which
 	// come from another goroutine (lestrade.go, Phase 14 M3).
 	lestradeReady atomic.Pointer[lestrade.Watch]
@@ -390,6 +393,7 @@ func serve(parent context.Context, args []string, h *hooks) error {
 	}
 	w.wirePlanned()     // the changes under way, which Lestrade asks (Phase 14 M2)
 	w.wireVerdicts(ctx) // the case snapshot and the AI judge (Phase 14 M3)
+	w.wireLearning(ctx) // what a completed case teaches (Phase 14 M4)
 	w.wireLestrade(ctx) // Lestrade, the watch (Phase 14 M2)
 	w.wireTimeline(ctx) // the Timeline and the cluster's own alerts (Phase 14 M3)
 	if err := w.wireAPI(); err != nil {

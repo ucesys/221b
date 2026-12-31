@@ -469,6 +469,23 @@ func TestASecondSignConfirmsAnAnomaly(t *testing.T) {
 	})
 }
 
+// Whoever names the past cases an anomaly resembles hears of it once, when
+// it is confirmed, and not before (MX-30).
+func TestAConfirmedAnomalyIsComparedOnce(t *testing.T) {
+	var heard []Anomaly
+	m := newM3(t, t0.Add(time.Hour), map[string]time.Time{"leak-after-rollout": t0}, func(o *Options) { o.Compare = func(a Anomaly) { heard = append(heard, a) } })
+	m.tests.set(stats.FindingLevelShift, on("query-engine", "workload.memory-floor", harmedShift))
+	for i, want := range []int{0, 0, 1, 1} {
+		m.steadyAt(t0.Add(time.Hour + time.Duration(i)*5*time.Minute))
+		if len(heard) != want {
+			t.Fatalf("look %d: heard %d times, want %d", i+1, len(heard), want)
+		}
+	}
+	if a := heard[0]; !a.Confirmed || a.ID == "" || a.Object.Name != "query-engine" {
+		t.Fatalf("what it heard: %+v", a)
+	}
+}
+
 // With an open case on its object it joins that case at once, its
 // snapshot taken there, and starts nothing more, confirmed or not
 // (decision 19).

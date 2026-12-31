@@ -223,6 +223,11 @@ type RCA struct {
 	Fix        string `json:"fix"`
 	Prevention string `json:"prevention"`
 	Text       string `json:"text,omitempty"`
+	// Began is when the problem really began, which is not when it was
+	// noticed; nil when whoever wrote it did not say. Category is its
+	// root-cause category, an RCACategories id; "" for none given (MX-29).
+	Began    *time.Time `json:"began,omitempty"`
+	Category string     `json:"category,omitempty"`
 	// Cases are the other cases closed as fixed with it at once: one root
 	// cause, one RCA, on each of them.
 	Cases []string  `json:"cases,omitempty"`
@@ -256,12 +261,15 @@ type Completion struct {
 	Fix        string `json:"fix"`
 	Prevention string `json:"prevention"`
 	Text       string `json:"text,omitempty"`
+	// Began and Category are the RCA's.
+	Began    *time.Time `json:"began,omitempty"`
+	Category string     `json:"category,omitempty"`
 }
 
 // Empty says it holds nothing. Fix counts for nothing: the RCA's fix is
 // what was done (CF-44).
 func (c Completion) Empty() bool {
-	return c.Cause == "" && c.Prevention == "" && c.Text == ""
+	return c.Cause == "" && c.Prevention == "" && c.Text == "" && c.Began == nil && c.Category == ""
 }
 
 // Closing is a close being written, kept in a draft. An outcome before
@@ -323,7 +331,11 @@ func (d Draft) part(name string) string {
 		if d.RCA == nil || d.RCA.Empty() {
 			return ""
 		}
-		return d.RCA.Cause + "\x00" + d.RCA.Fix + "\x00" + d.RCA.Prevention + "\x00" + d.RCA.Text
+		began := ""
+		if d.RCA.Began != nil {
+			began = d.RCA.Began.UTC().Format(time.RFC3339)
+		}
+		return d.RCA.Cause + "\x00" + d.RCA.Fix + "\x00" + d.RCA.Prevention + "\x00" + d.RCA.Text + "\x00" + began + "\x00" + d.RCA.Category
 	}
 	return ""
 }

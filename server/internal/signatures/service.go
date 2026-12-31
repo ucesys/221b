@@ -27,6 +27,8 @@ const (
 	ActionState = "signature.state"
 	// ActionBacktest is a backtest started.
 	ActionBacktest = "signature.backtest"
+	// ActionScore is a poor score a SuperAdmin looked at and kept.
+	ActionScore = "signature.score"
 )
 
 // DefaultBacktestTimeout is how long a backtest may run.
@@ -200,6 +202,82 @@ func (s *Service) Create(ctx context.Context, id, form, by string) (Entry, error
 	return e, channelError(form, err)
 }
 
+// --- Learned from cases (Phase 14 M4, MX-29) ---
+
+// Suggest makes a signature an agent suggested from a completed case, in
+// Draft, with why its metric would predict the problem and the run that
+// wrote it. A SuperAdmin finds it in AIOps › Inbox.
+func (s *Service) Suggest(ctx context.Context, form, reason, run, by string) (Entry, error) {
+	v, errs := Parse(form)
+	if len(errs) == 0 && (v.Origin != OriginSuggested || v.OriginCase == "") {
+		errs = append(errs, FieldError{Field: "source", Line: FieldLine(form, "source"), Message: "a suggested signature names the case it was mined from"})
+	}
+	if len(errs) > 0 {
+		return Entry{}, &FormError{Fields: errs}
+	}
+	if strings.TrimSpace(reason) == "" {
+		return Entry{}, errors.New("a suggested signature says why its metric would predict the problem")
+	}
+	now := s.Now()
+	v.CreatedAt, v.CreatedBy = now, by
+	e, err := s.o.Store.Create(ctx, Signature{Check: v.Check, State: StateDraft, Origin: v.Origin, OriginCase: v.OriginCase, StateChangedAt: now, StateChangedBy: by,
+		CreatedAt: now, CreatedBy: by, Suggestion: strings.TrimSpace(reason), SuggestionRun: run}, v)
+	return e, channelError(form, err)
+}
+
+// Waiting says a signature is one an agent suggested that nobody has
+// decided on: a draft, or backtested.
+func (e Entry) Waiting() bool {
+	return e.Signature.Suggestion != "" && (e.Signature.State == StateDraft || e.Signature.State == StateTest)
+}
+
+// The score of a signature a SuperAdmin should look at.
+const (
+	// poorFrom is how many firings must have their result.
+	poorFrom = 5
+	// poorAgain is how many more must not have been followed since a
+	// person kept it before it is offered again.
+	poorAgain = 5
+)
+
+// ScoresPoorly says a signature in Pilot or Live is mostly not followed by
+// what it predicts, and that nobody has kept it as it is since: at least
+// five firings with a result, more than half of them not followed. What it
+// predicted that someone prevented speaks for it.
+func (e Entry) ScoresPoorly() bool {
+	if e.Signature.State != StatePilot && e.Signature.State != StateLive {
+		return false
+	}
+	c := e.Scored().Counts
+	if c.Followed+c.Prevented+c.NotFollowed < poorFrom || c.NotFollowed <= c.Followed+c.Prevented {
+		return false
+	}
+	return e.Signature.ReviewedAt == nil || c.NotFollowed-e.Signature.ReviewedNotFollowed >= poorAgain
+}
+
+// KeepScore records that a SuperAdmin looked at a signature's score and
+// keeps it as it is.
+func (s *Service) KeepScore(ctx context.Context, id, by string) (Entry, error) {
+	e, err := s.o.Store.Get(ctx, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	return s.o.Store.ReviewScore(ctx, id, s.Now(), by, e.Scored().Counts.NotFollowed)
+}
+
+// tested puts a suggested signature that is still a draft in Test once
+// its backtest has ended with its numbers: nobody has to press for what
+// the console did by itself, and it fires nothing in either.
+func (s *Service) tested(ctx context.Context, id string) {
+	e, err := s.o.Store.Get(ctx, id)
+	if err != nil || e.Signature.Suggestion == "" || e.Signature.State != StateDraft {
+		return
+	}
+	if _, _, err := s.SetState(ctx, id, StateTest, "backtested as it was suggested", e.Signature.CreatedBy); err != nil {
+		s.o.Logger.Warn("a suggested signature could not go to Test after its backtest", "signature", e.Signature.Check, "err", err)
+	}
+}
+
 // Save keeps a new version of a signature from its form: a draft text,
 // which the watch does not evaluate until the signature goes to pilot or
 // live with it. The signature's state and the version in effect stay.
@@ -368,6 +446,10 @@ func (s *Service) runBacktest(ctx context.Context, b Backtest, v Version, rp Rea
 	defer wcancel()
 	if err := s.o.Store.EndBacktest(wctx, b); err != nil {
 		s.o.Logger.Warn("recording a backtest's end failed", "backtest", b.ID, "err", err)
+		return
+	}
+	if b.Finished() {
+		s.tested(wctx, v.SignatureID)
 	}
 }
 

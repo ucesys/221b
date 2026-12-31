@@ -98,6 +98,21 @@ type Signature struct {
 	StateReason    string
 	CreatedAt      time.Time
 	CreatedBy      string
+
+	// --- Learned from cases (Phase 14 M4, MX-29) ---
+
+	// Suggestion is why its metric would predict the problem, as the agent
+	// that suggested it says, and SuggestionRun the run it did so in; ""
+	// for a signature a person wrote (suggestion_reason,
+	// suggestion_run_key).
+	Suggestion    string
+	SuggestionRun string
+	// ReviewedAt is when a SuperAdmin looked at its poor score and kept
+	// it, nil for never, ReviewedBy who, and ReviewedNotFollowed how many
+	// of its firings were not followed by then (score_reviewed_*).
+	ReviewedAt          *time.Time
+	ReviewedBy          string
+	ReviewedNotFollowed int
 }
 
 // Version is a row of signature_versions with its lists: one text of a

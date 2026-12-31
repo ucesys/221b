@@ -125,6 +125,7 @@ func (g *homeGathered) homeComing(conns []homeConn, view string, things []home.T
 			list = append(list, homeDue{At: j.Next, Text: cmp.Or(j.Name, j.Label), Kind: "job", ID: j.ID, within: comingJobs})
 		}
 	}
+	list = append(list, notRaised(g.limits, things)...)
 	return comingUp(append(list, g.certs...), now)
 }
 
@@ -306,6 +307,10 @@ func runsText(kind string, runs []jobs.RunBrief, judged, dismissed int) string {
 		return "read " + count(max(len(refs), 1), "report", "reports")
 	case jobs.KindDigest:
 		return "wrote the daily digest"
+	case jobs.KindSignature:
+		return "looked for a signature in " + count(max(len(refs), 1), "closed case", "closed cases")
+	case jobs.KindCapacity:
+		return "reviewed the capacity" + and
 	case jobs.KindAnomalyTriage:
 		switch {
 		case dismissed > 0:
@@ -508,6 +513,16 @@ func (s *Server) gatherAside(r *http.Request, g *homeGathered, conns []homeConn,
 				g.keep(func() { g.certs = append(g.certs, list...) })
 			})
 		}
+	}
+	if s.opts.Learning != nil && len(ids) > 0 {
+		run(func() {
+			list, err := within(ctx, func(ctx context.Context) ([]homeDue, error) { return s.homeCapacity(r.WithContext(ctx), conns, now) })
+			if err != nil {
+				g.miss("capacity", "", err)
+				return
+			}
+			g.keep(func() { g.limits = list })
+		})
 	}
 	if s.opts.AlertHistory != nil && !since.IsZero() && len(ids) > 0 {
 		run(func() {

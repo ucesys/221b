@@ -108,14 +108,14 @@ func (workPart) Read(ctx context.Context, q db.Querier, id, _ string) ([]byte, b
 	var r RCA
 	var cases []string
 	err = q.QueryRow(ctx, `SELECT rca_key, case_key, ARRAY(SELECT x.linked_case_key FROM rca_cases x WHERE x.case_id = rcas.case_id ORDER BY x.position),
-			title, cluster_id, resource, priority, cause, fix, prevention, body, written_by, written_at
-		FROM rcas WHERE case_id = $1`, id).Scan(&r.ID, &r.Case, &cases, &r.Title, &r.Cluster, &r.Resource, &r.Priority, &r.Cause, &r.Fix, &r.Prevention, &r.Text, &r.By, &at)
+			title, cluster_id, resource, priority, cause, fix, prevention, body, written_by, written_at, began_at, category
+		FROM rcas WHERE case_id = $1`, id).Scan(&r.ID, &r.Case, &cases, &r.Title, &r.Cluster, &r.Resource, &r.Priority, &r.Cause, &r.Fix, &r.Prevention, &r.Text, &r.By, &at, &r.Began, &r.Category)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
 		return nil, false, err
 	default:
-		r.Cases, r.At = wListOf(cases), at.UTC()
+		r.Cases, r.At, r.Began = wListOf(cases), at.UTC(), utcOf(r.Began)
 		w.RCA = &r
 	}
 	rows, err := q.Query(ctx, "SELECT at, what, by_name, by_kind FROM case_events WHERE case_id = $1 ORDER BY position", id)
@@ -179,7 +179,7 @@ func (workPart) Read(ctx context.Context, q db.Querier, id, _ string) ([]byte, b
 	}); err != nil {
 		return nil, false, err
 	}
-	rows, err = q.Query(ctx, `SELECT is_shared, owner_key, reply, fix, close_outcome, close_explanation, close_original, rca_cause, rca_fix, rca_prevention, rca_body, by_name, updated_at, at
+	rows, err = q.Query(ctx, `SELECT is_shared, owner_key, reply, fix, close_outcome, close_explanation, close_original, rca_cause, rca_fix, rca_prevention, rca_body, by_name, updated_at, at, rca_began_at, rca_category
 		FROM case_drafts WHERE case_id = $1 ORDER BY is_shared, owner_key`, id)
 	if err != nil {
 		return nil, false, err
@@ -190,7 +190,7 @@ func (workPart) Read(ctx context.Context, q db.Querier, id, _ string) ([]byte, b
 	var comp Completion
 	var dUpdated, dAt *time.Time
 	if _, err := pgx.ForEachRow(rows, []any{&o.shared, &o.key, &d.Reply, &d.Fix, &closeOutcome, &cl.Explanation, &cl.Original, &rcaCause, &comp.Fix, &comp.Prevention, &comp.Text,
-		&d.By, &dUpdated, &dAt}, func() error {
+		&d.By, &dUpdated, &dAt, &comp.Began, &comp.Category}, func() error {
 		x := d
 		x.Close, x.RCA, x.Updated, x.At, x.Drafters = nil, nil, wTime(dUpdated), wTime(dAt), drafters[o]
 		if closeOutcome != nil {
@@ -200,7 +200,7 @@ func (workPart) Read(ctx context.Context, q db.Querier, id, _ string) ([]byte, b
 		}
 		if rcaCause != nil {
 			c := comp
-			c.Cause = *rcaCause
+			c.Cause, c.Began = *rcaCause, utcOf(comp.Began)
 			x.RCA = &c
 		}
 		if o.shared {
@@ -256,9 +256,10 @@ func draftStmts(id string, shared bool, owner string, d Draft) []workStmt {
 		rcaCause = &comp.Cause
 	}
 	out := []workStmt{{`INSERT INTO case_drafts (case_id, is_shared, owner_key, reply, fix, close_outcome, close_explanation, close_original, rca_cause, rca_fix, rca_prevention, rca_body, by_name,
-			updated_at, at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-		[]any{id, shared, owner, d.Reply, d.Fix, closeOutcome, cl.Explanation, cl.Original, rcaCause, comp.Fix, comp.Prevention, comp.Text, d.By, wAtOrNone(d.Updated), wAtOrNone(d.At)}}}
+			updated_at, at, rca_began_at, rca_category)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+		[]any{id, shared, owner, d.Reply, d.Fix, closeOutcome, cl.Explanation, cl.Original, rcaCause, comp.Fix, comp.Prevention, comp.Text, d.By, wAtOrNone(d.Updated), wAtOrNone(d.At),
+			utcOf(comp.Began), comp.Category}}}
 	parts := make([]string, 0, len(d.Drafters))
 	for p := range d.Drafters {
 		parts = append(parts, p)
@@ -362,9 +363,9 @@ func rcaRows(id string, w *Work) []workStmt {
 	if r == nil {
 		return nil
 	}
-	out := []workStmt{{`INSERT INTO rcas (case_id, rca_key, case_key, title, cluster_id, resource, priority, cause, fix, prevention, body, written_by, written_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		[]any{id, r.ID, r.Case, r.Title, r.Cluster, r.Resource, r.Priority, r.Cause, r.Fix, r.Prevention, r.Text, r.By, wAt(r.At)}}}
+	out := []workStmt{{`INSERT INTO rcas (case_id, rca_key, case_key, title, cluster_id, resource, priority, cause, fix, prevention, body, written_by, written_at, began_at, category)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		[]any{id, r.ID, r.Case, r.Title, r.Cluster, r.Resource, r.Priority, r.Cause, r.Fix, r.Prevention, r.Text, r.By, wAt(r.At), utcOf(r.Began), r.Category}}}
 	// The other cases it covers: each with its case's key while the case
 	// has a row, and the id people read, which stays when the case goes
 	// (DB-89).

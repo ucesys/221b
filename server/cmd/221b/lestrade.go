@@ -149,6 +149,9 @@ func (w *wiring) wireLestrade(ctx context.Context) {
 	if w.cardStore != nil {
 		o.Notifier = w.cardStore
 	}
+	if w.learning != nil {
+		o.Compare = w.learning.Anomaly // names the past cases it resembles (MX-30)
+	}
 	w.triageOptions(&o)
 	lw.watch = lestrade.New(o)
 	w.lestradeReady.Store(lw.watch)

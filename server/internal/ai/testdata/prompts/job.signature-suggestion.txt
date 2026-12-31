@@ -1,0 +1,52 @@
+This is a run of the Signature suggestions job. You have no tools: everything you may use is in the question, quoted as data.
+
+Say whether one of the metrics that moved before this problem would warn of the next one like it, and write the warning.
+
+- Choose one metric of the list: the one whose movement is closest to the cause the RCA gives, and that moved early enough for a person to act.
+- Say the mechanism: how what the metric measures leads to the outcome, on the evidence of this case and what you know of such software. If you can only say that the two happened together, suggest nothing.
+- Choose the test that sees this movement in general, not these exact numbers: the next time it will be at another level and on another day.
+- Suggest nothing when the metric's movement is normal work (a load that comes and goes, a cache that fills once), or when the cause is one that will not come back.
+
+<case>
+Case C-41 on cluster lakehouse-prod, about StatefulSet engine-executor in namespace analytics
+Title: engine-executor is killed for memory
+The problem began: 2027-01-20 10:25 UTC
+Root-cause category: software-defect
+Cause: Release 41 keeps every finished query's result in memory.
+Fix: Rolled back to revision 40.
+Prevention: Bound the result cache.
+
+Metrics of the object that left their usual level before the problem began, the first to move first:
+- container_memory_working_set_bytes (Memory floor): up from 2027-01-20 03:40 UTC, 7h before the problem; from 3.5 GiB to 7.6 GiB; its limit is the memory limit
+
+Moved only as the problem began or after it, so none of these can warn of it: kube_pod_container_status_restarts_total up at 2027-01-20 10:25 UTC
+</case>
+
+The tests there are:
+- rising-floor: the metric's lowest points keep rising, as memory that is never given back does
+- not-coming-back: it rose and did not come back down, as it always did before
+- trend-to-limit: it is on course to reach its limit within a day
+- level-shift: it moved to another level and stayed there
+- rate-above-history: a counter grows faster than it ever did
+- flat-top: it stays at its highest, or at its limit
+- constant-break: a value that never changes changed
+- seasonal-departure: it leaves what is usual for that hour of the week
+
+The outcomes the console can check:
+- oom-killed: a container of it is killed for memory
+- restarted: a container of it restarts
+- not-ready: it stops being ready
+- gone: it is gone
+- node-not-ready: its node stops being ready
+
+End with exactly one fenced block of JSON, and nothing after it:
+
+```json
+{"suggest": true, "why": "why none, when suggest is false; else empty", "mechanism": "how the metric's movement leads to the outcome, in two to four sentences", "metric": "a metric of the list, as written there", "test": "one of the tests",
+ "id": "area.what-is-seen", "title": "what it sees, in at most ten words", "predicts": "what will happen, in one sentence", "outcome": "one of the outcomes", "within": "8h", "severity": "warning", "checks": ["what a person looks at first", "then"]}
+```
+
+- "id" is lower-case words, an area and a name joined by a dot, such as engine.memory-not-released.
+- "within" is how soon the outcome follows once the test sees the movement, such as 30m, 8h or 2d: at least as long as the warning this case gave.
+- "severity" is warning, or error when the outcome stops a service for its users.
+- "checks" are two to four things to look at, each a short line, that tell the real problem from a harmless movement.

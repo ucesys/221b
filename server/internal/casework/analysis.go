@@ -334,7 +334,11 @@ type RCADraft struct {
 	// timeline, how the problem was detected and what it affected, each
 	// on a line of its own, as far as the record says.
 	Text string `json:"text,omitempty"`
-	Run  string `json:"run,omitempty"`
+	// Began and Category are the two fields a case is learned from
+	// (MX-29); none when the record does not say.
+	Began    *time.Time `json:"began,omitempty"`
+	Category string     `json:"category,omitempty"`
+	Run      string     `json:"run,omitempty"`
 }
 
 // DraftRCA asks the case analysis job for a draft of an open case's RCA,
@@ -399,6 +403,9 @@ type answer struct {
 	Timeline   looseText `json:"timeline"`
 	Detection  looseText `json:"detection"`
 	Impact     looseText `json:"impact"`
+	// When the problem began and its root-cause category (MX-29).
+	Began    looseText `json:"began"`
+	Category looseText `json:"category"`
 	// The open cases with the same cause, and the root among them
 	// (CF-118); read leniently, as camelCase too.
 	SameCauseAs  looseList `json:"same_cause_as"`
@@ -478,10 +485,13 @@ const analysisFormat = "End with exactly one fenced block of JSON, and nothing a
 - "fix.commands" are what a person runs in Watson, as themselves: at most five kubectl or helm commands Watson runs, each with its namespace; empty when no command would fix it.
 - "proposals" are changes that wait as Watson cards for a person to approve, each {"title": "...", "reasoning": "...", "commands": ["kubectl ..."], "impact": "what changes for whom, how to undo it, and the read that shows it worked", "risk": "low|medium|high", "fixes": []}; propose the fix you suggest as one, unless its cause is only likely. Each resolves this case; "fixes" may add other open cases on this cluster (C-12) the same change fixes.`
 
-const draftFormat = "End with exactly one fenced block of JSON, and nothing after it:\n\n```json\n" +
+var draftFormat = "End with exactly one fenced block of JSON, and nothing after it:\n\n```json\n" +
 	`{"cause": "the root cause, in a few lines", "fixApplied": "what was done to fix it, from the record: the changes applied, the commands run", "prevention": "what would keep it from happening again",
- "timeline": "when it started, when it was detected and when it was fixed, from the record", "detection": "how it was found: an alert, a job's run or a person", "impact": "what was affected, and for how long"}` + "\n```\n\n" +
-	`Say only what the record and the cluster support; where the record does not say, write that it does not.`
+ "timeline": "when it started, when it was detected and when it was fixed, from the record", "detection": "how it was found: an alert, a job's run or a person", "impact": "what was affected, and for how long",
+ "began": "2026-01-31T09:20:00Z", "category": "one of the ids below"}` + "\n```\n\n" +
+	`Say only what the record and the cluster support; where the record does not say, write that it does not.
+- "began" is when the problem itself began, in UTC, which may be before anyone or any alert noticed it: the first failure or the change that caused it, as the record or the cluster shows it. Leave it empty when neither does.
+- "category" is the kind of root cause, one of: ` + rcaCategoryList + `.`
 
 // caseText is a case as the agent reads it.
 func caseText(c caseInfo, cluster string) string {
@@ -625,7 +635,8 @@ func (s *Service) run(ctx context.Context, env *jobs.RunEnv) (jobs.Outcome, erro
 		return out, errors.New("the Troubleshooter's answer had no block the console could read")
 	}
 	if req.Draft {
-		out.Data = RCADraft{Cause: clip(a.Cause, MaxRCAField), Fix: clip(a.Fixed, MaxRCAField), Prevention: clip(a.Prevention, MaxRCAField), Text: draftText(a)}
+		out.Data = RCADraft{Cause: clip(a.Cause, MaxRCAField), Fix: clip(a.Fixed, MaxRCAField), Prevention: clip(a.Prevention, MaxRCAField), Text: draftText(a),
+			Began: beganOf(string(a.Began), s.now()), Category: categoryOf(string(a.Category))}
 		return out, nil
 	}
 	an := &Analysis{Summary: clip(a.Summary, MaxDetail), Cause: clip(a.Cause, 500), Fix: Fix{Summary: clip(a.Fix.Summary, 500)}}

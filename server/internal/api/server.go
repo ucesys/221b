@@ -52,6 +52,7 @@ import (
 	"github.com/ucesys/221b/server/internal/knowledge"
 	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/kv"
+	"github.com/ucesys/221b/server/internal/learning"
 	"github.com/ucesys/221b/server/internal/lessons"
 	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/mail"
@@ -401,6 +402,10 @@ type Options struct {
 	// MX-20), served under /api/v1/observability/signatures; nil leaves
 	// them out.
 	Signatures *signatures.Service
+	// Learning is what the console learned from its completed cases (Phase
+	// 14 M4, MX-29 to MX-31); nil names no similar case and no limit that
+	// is reached in more than a day.
+	Learning *learning.Service
 }
 
 // Impersonation says how a person's name and groups are given to the API

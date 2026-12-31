@@ -127,6 +127,7 @@ type Anomalies interface {
 
 func (s *Server) anomaliesRoutes() {
 	s.handle("GET /api/v1/observability/anomalies", "anomalies", s.getAnomalies)
+	s.handle("GET /api/v1/admin/observability/less-sensitive", "observability-less-sensitive", s.getLessSensitive)
 	s.handle("GET /api/v1/observability/early-warnings/{alertHistoryId}", "early-warning", s.getEarlyWarning)
 	s.handle("POST /api/v1/observability/early-warnings/{alertHistoryId}/ack", "early-warning-ack", s.postEarlyWarningAck)
 	s.handle("GET /api/v1/observability/anomalies/{alertHistoryId}", "anomaly", s.getAnomaly)
@@ -1103,6 +1104,14 @@ type anomalyView struct {
 	// they could not be read.
 	EventOthers []eventAnomaly `json:"eventOthers,omitempty"`
 	EventUnread string         `json:"eventUnread,omitempty"`
+	// SimilarCases are the completed cases it resembles, the most alike
+	// first, for those who read the cases; SimilarUnread says why they
+	// could not be read (MX-30).
+	SimilarCases  []similarCase `json:"similarCases,omitempty"`
+	SimilarUnread string        `json:"similarUnread,omitempty"`
+	// LessSensitive says its check is less sensitive on its workload,
+	// since people dismissed most of what it raised there (Phase 14 M4).
+	LessSensitive *lessSensitive `json:"lessSensitive,omitempty"`
 }
 
 // eventReader is a store that reads a cluster event's anomalies
@@ -1188,6 +1197,10 @@ func (s *Server) observed(w http.ResponseWriter, r *http.Request) (lestrade.Anom
 	if view.EventOthers, err = s.eventOthers(r, a, s.opts.Now().UTC()); err != nil {
 		view.EventUnread = "The other anomalies of its event cannot be read: " + err.Error()
 	}
+	if view.SimilarCases, err = s.similarCases(r, a); err != nil {
+		view.SimilarUnread = "The past cases it resembles cannot be read: " + err.Error()
+	}
+	view.LessSensitive = s.lessSensitiveOf(r, a)
 	view.MayAck = row.Ended == nil && s.mayAcknowledge(r)
 	// Whoever works the cases may act on an anomaly.
 	if act := s.opts.Observations.Actions; act != nil && a.Kind == lestrade.AlertKindAnomaly {

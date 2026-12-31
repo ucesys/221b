@@ -152,6 +152,8 @@ func TestHomeWhatTheAgentsDid(t *testing.T) {
 		"triage":  view("Anomaly triage", jobs.KindAnomalyTriage, "Wiggins"),
 		"backup":  view("Backup", jobs.KindBackup, ""),
 		"reports": view("Report triage", jobs.KindTriage, "Clerk"),
+		"learn":   view("Signature suggestions", jobs.KindSignature, "Learner"),
+		"room":    view("Capacity review", jobs.KindCapacity, "Surveyor"),
 	}
 	run := func(job, status, ref string, h int, on ...string) jobs.RunBrief {
 		return jobs.RunBrief{ID: job + "-" + ref, Job: job, Label: of[job].Label, Status: status, Ref: ref, Ended: ago(h), Clusters: on}
@@ -194,6 +196,9 @@ func TestHomeWhatTheAgentsDid(t *testing.T) {
 	if !got[0].Failed || got[0].Kind != "run" || got[0].ID != digest.ID {
 		t.Errorf("the failed run %+v", got[0])
 	}
+	learned := []jobs.RunBrief{run("learn", jobs.StatusOK, "case:C-41", 1), run("room", jobs.StatusOK, "", 2)}
+	sameLines(t, "what was learned", didLines(homeAgents(learned, of, nil, []anomalyRow{}, ago(12), false)),
+		[]string{"Learner looked for a signature in 1 closed case", "Surveyor reviewed the capacity"})
 	// On a quiet day the one that raised nothing says so.
 	sameLines(t, "a quiet day", didLines(homeAgents(nil, of, nil, []anomalyRow{}, ago(12), true)), []string{"Lestrade raised nothing"})
 	sameLines(t, "nothing done", didLines(homeAgents(nil, of, nil, []anomalyRow{}, ago(12), false)), []string{})

@@ -117,9 +117,12 @@ type Service struct {
 	ev evidence
 	// closedHook hears the cases people close (anomalycase.go, after M3).
 	closedHook atomic.Pointer[closedRef]
-	wg         sync.WaitGroup
-	base       context.Context
-	cancel     context.CancelFunc
+	// completedHook hears the cases that ended with a fix or as a known
+	// issue (anomalycase.go, MX-29 and MX-30).
+	completedHook atomic.Pointer[completedRef]
+	wg            sync.WaitGroup
+	base          context.Context
+	cancel        context.CancelFunc
 }
 
 // New builds the service.

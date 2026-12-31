@@ -75,6 +75,28 @@ type RuleUse struct {
 	Severity string
 }
 
+// The Capacity review's validation rules (Phase 14 M4, MX-31).
+const (
+	CheckCapacityTrend   = "capacity.reaches-limit"
+	CheckCapacityRequest = "capacity.request-far-from-use"
+	CheckCapacityNode    = "capacity.node-full-or-empty"
+)
+
+// CapacityChecks are the Capacity review's, and CapacityUses what a
+// finding of each names.
+var CapacityChecks = []Check{
+	{CheckCapacityTrend, "a volume, a disk, memory or something else with a limit reaches it in days or weeks at the pace of the last week", "capacity"},
+	{CheckCapacityRequest, "a workload asks for far more, or far less, vCPU or memory than it uses", "capacity"},
+	{CheckCapacityNode, "a node is always nearly full, or always nearly empty", "capacity"},
+}
+
+// CapacityUses are the Capacity review's rules by id (PT-13).
+var CapacityUses = map[string]RuleUse{
+	CheckCapacityTrend:   {"the claim, the node or the workload", "warning; critical within three days when nothing stops it"},
+	CheckCapacityRequest: {"the workload", "info; warning when it uses far more than it asks for"},
+	CheckCapacityNode:    {"Node", "warning when full, info when empty"},
+}
+
 // AuditUses are the nightly audit's rules by id (PT-13). What concerns
 // many workloads of a namespace is one finding on the namespace. A rule
 // that a SuperAdmin added has no line here.
@@ -184,7 +206,7 @@ type KindRules struct {
 
 // BuiltinRules are the kinds with a catalogue and the rules they ship
 // with (ADR-138): what the merged list of validation rules starts from.
-var BuiltinRules = []KindRules{{KindAudit, "Nightly audit", AuditChecks}, {KindAlert, "Alert diagnosis", AlertChecks}, {KindDigest, "Daily digest", DigestChecks}, {KindDrift, "Drift check", InventoryChecks}}
+var BuiltinRules = []KindRules{{KindAudit, "Nightly audit", AuditChecks}, {KindAlert, "Alert diagnosis", AlertChecks}, {KindDigest, "Daily digest", DigestChecks}, {KindDrift, "Drift check", InventoryChecks}, {KindCapacity, "Capacity review", CapacityChecks}}
 
 // Rules is the list of validation rules (check ids) as it stands
 // (ADR-138): the built-in catalogues, with what a SuperAdmin added,
@@ -241,7 +263,7 @@ func (s *Service) rules(ctx context.Context) Rules {
 // CheckType is the type of the case a finding of a check opens (CF-37):
 // the catalogues', other for other.<slug> and any check they do not hold.
 func CheckType(check string) string {
-	for _, list := range [][]Check{AuditChecks, AlertChecks, DigestChecks, InventoryChecks} {
+	for _, list := range [][]Check{AuditChecks, AlertChecks, DigestChecks, InventoryChecks, CapacityChecks} {
 		for _, c := range list {
 			if c.ID == check && c.Type != "" {
 				return c.Type

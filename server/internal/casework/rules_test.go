@@ -90,7 +90,7 @@ func TestTheMergedListOfValidationRules(t *testing.T) {
 		total += len(k.Checks)
 	}
 	pvc, ok := ruleOf(v, "pvc.nearly-full")
-	if !ok || !pvc.BuiltIn || pvc.State != RuleActive || fmt.Sprint(pvc.Jobs) != "["+jobs.KindAudit+" "+jobs.KindAlert+"]" || len(v.Rules) >= total || !v.MayChange || len(v.Jobs) != 4 {
+	if !ok || !pvc.BuiltIn || pvc.State != RuleActive || fmt.Sprint(pvc.Jobs) != "["+jobs.KindAudit+" "+jobs.KindAlert+"]" || len(v.Rules) >= total || !v.MayChange || len(v.Jobs) != 5 {
 		t.Fatalf("the built-ins: %+v of %d", pvc, len(v.Rules))
 	}
 	if v.ClusterNames["prod"] != "Production" || v.ClusterNames["local"] != "local" {

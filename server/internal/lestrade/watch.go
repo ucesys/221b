@@ -134,6 +134,10 @@ type Options struct {
 	Thresholds func(ctx context.Context) (stats.Thresholds, error)
 	// Anomalies keeps the anomalies and trends; nil raises none.
 	Anomalies AnomalyKeeper
+	// Compare hears each anomaly and trend as it is confirmed, to name the
+	// past cases it resembles (MX-30); it returns at once. Nil compares
+	// none.
+	Compare func(a Anomaly)
 	// ObservationCases opens or joins an anomaly's or a trend's case and
 	// says which cases are open on objects; Evidence takes a case's
 	// snapshot; Verdicts is the judge's (part E). Nil opens, keeps and

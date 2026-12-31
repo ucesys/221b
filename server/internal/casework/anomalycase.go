@@ -118,3 +118,94 @@ func (s *Service) tellClosed(ctx context.Context, caseKey string, outcome issues
 		r.f(context.WithoutCancel(ctx), caseKey, outcome, by, s.now())
 	}
 }
+
+// --- A completed case teaches (Phase 14 M4, MX-29 and MX-30) ---
+
+// Completed is a case that ended with a fix or as a known issue: what it
+// was about and its RCA, which the console learns from.
+type Completed struct {
+	Number              int
+	Key, Title, Cluster string
+	// Object is what the case is about; nil when it names none.
+	Object *Object
+	// Outcome is how it closed, By who closed it.
+	Outcome         issues.Outcome
+	By              string
+	Created, Closed time.Time
+	// RCA is its root-cause analysis; nil when nobody wrote one.
+	RCA *RCA
+}
+
+// ProblemBegan is when its problem began: as its RCA says, else when the
+// case was opened.
+func (c Completed) ProblemBegan() time.Time {
+	if c.RCA != nil && c.RCA.Began != nil {
+		return *c.RCA.Began
+	}
+	return c.Created
+}
+
+// CompletedHook hears a completed case, in the background.
+type CompletedHook func(ctx context.Context, c Completed)
+
+type completedRef struct{ f CompletedHook }
+
+// SetCompletedHook sets who hears the completed cases; nil hears none.
+func (s *Service) SetCompletedHook(f CompletedHook) {
+	if f == nil {
+		s.completedHook.Store(nil)
+		return
+	}
+	s.completedHook.Store(&completedRef{f: f})
+}
+
+// completedTook is how long what follows a completed case may take.
+const completedTook = 5 * time.Minute
+
+// tellCompletedLater tells the hook, in the background, of a case that
+// ended with a fix or as a known issue: the others (a duplicate, no action
+// needed, an exception) say of no problem what came before it.
+func (s *Service) tellCompletedLater(n int) {
+	r := s.completedHook.Load()
+	if r == nil {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(s.base), completedTook)
+		defer cancel()
+		c, ok, err := s.Completed(ctx, n)
+		if err != nil {
+			s.o.Logger.Warn("a completed case could not be read to learn from it", "case", caseID(n), "err", err)
+			return
+		}
+		if ok {
+			r.f(ctx, c)
+		}
+	}()
+}
+
+// Completed is a case as it completed; false for one that is open, or
+// that ended another way.
+func (s *Service) Completed(ctx context.Context, n int) (Completed, bool, error) {
+	lines, err := s.o.Issues.Index(ctx)
+	if err != nil {
+		return Completed{}, false, err
+	}
+	for _, l := range lines {
+		if l.Number != n {
+			continue
+		}
+		if o := l.Outcome.Canonical(); l.Open() || l.ClosedAt == nil || o != issues.OutcomeFix && o != issues.OutcomeKnownIssue {
+			return Completed{}, false, nil
+		}
+		w, _, err := s.loadWork(ctx, n)
+		if err != nil {
+			return Completed{}, false, err
+		}
+		return Completed{Number: n, Key: caseID(n), Title: l.Title, Cluster: l.Cluster, Object: ParseObject(l.Object), Outcome: l.Outcome.Canonical(),
+			By: l.ClosedBy, Created: l.Created, Closed: *l.ClosedAt, RCA: w.RCA}, true, nil
+	}
+	return Completed{}, false, nil
+}

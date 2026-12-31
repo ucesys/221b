@@ -712,8 +712,12 @@ func (s *Service) Fix(ctx context.Context, id string, in FixInput, c Caller) (Vi
 	now := s.now()
 	var rca *RCA
 	if hasRCA {
+		if err := checkRCA(*in.RCA, now); err != nil {
+			return View{}, err
+		}
 		rca = &RCA{Case: caseID(n), Title: firstOf(v.Case.Title, caseID(n)), Cluster: v.Cluster, Resource: v.Object, Priority: v.Priority,
-			Cause: clip(in.RCA.Cause, MaxRCAField), Fix: clip(text, MaxRCAField), Prevention: clip(in.RCA.Prevention, MaxRCAField), Text: clip(in.RCA.Text, MaxRCAField), By: c.Label(), At: now}
+			Cause: clip(in.RCA.Cause, MaxRCAField), Fix: clip(text, MaxRCAField), Prevention: clip(in.RCA.Prevention, MaxRCAField), Text: clip(in.RCA.Text, MaxRCAField),
+			Began: utcOf(in.RCA.Began), Category: in.RCA.Category, By: c.Label(), At: now}
 		if rca.Cause == "" {
 			return View{}, fmt.Errorf("%w: an RCA says what the cause was", ErrInvalid)
 		}

@@ -1247,6 +1247,42 @@ func jobBlock(prose string, v any) reply {
 func jobReply(question string, round int, last string) (reply, bool) {
 	q := strings.ToLower(question)
 	switch {
+	// --- What a completed case teaches (Phase 14 M4): a signature on the
+	// first metric that moved before the problem, by its rising floor when
+	// it is the memory; none when nothing moved. Before the cases' own
+	// tasks, which quote a case too. The job's name is in the system prompt
+	// alone: the question is known by the tests it offers.
+	case strings.Contains(q, "<case>") && strings.Contains(q, "the tests there are:"):
+		metric := ""
+		for _, line := range strings.Split(between(question, "case"), "\n") {
+			if v, ok := strings.CutPrefix(line, "- "); ok && metric == "" {
+				metric, _, _ = strings.Cut(v, " ")
+			}
+		}
+		if metric == "" {
+			return jobBlock("Nothing moved early enough.", map[string]any{"suggest": false, "why": "No metric moved before the problem began."}), true
+		}
+		test := "level-shift"
+		if strings.Contains(metric, "memory") {
+			test = "rising-floor"
+		}
+		id := "learned." + strings.ReplaceAll(strings.ToLower(between(question, "case")[strings.Index(between(question, "case"), "C-"):][:4]), " ", "")
+		return jobBlock("The metric that moved first explains the failure.", map[string]any{"suggest": true, "why": "", "metric": metric, "test": test, "id": strings.TrimRight(id, "-."),
+			"mechanism": "What it measures is never given back, so its lowest point rises until the next peak passes the limit and the container is killed.",
+			"title":     "Its lowest points keep rising", "predicts": "a container of it is killed for memory", "outcome": "oom-killed", "within": "8h", "severity": "warning",
+			"checks": []string{"What was released before it began to rise", "Whether every pod rises, which is the load"}}), true
+	// The Capacity review's words on what the console measured: a finding
+	// for each claim on its way to its limit.
+	case strings.Contains(q, "capacity review job"):
+		findings := []any{}
+		for _, line := range strings.Split(between(question, "measured"), "\n") {
+			if v, ok := strings.CutPrefix(line, "- [capacity.reaches-limit] PersistentVolumeClaim "); ok {
+				name, rest, _ := strings.Cut(v, " in ")
+				ns, _, _ := strings.Cut(rest, ":")
+				findings = append(findings, map[string]any{"severity": "warning", "check": "capacity.reaches-limit", "title": name + " fills up in days", "detail": "Grow it or clean it up before then.", "resource": ns + "/PersistentVolumeClaim/" + name})
+			}
+		}
+		return jobBlock("Grow the claims that fill up; ask the owners of what asks for far more than it uses.", map[string]any{"findings": findings, "proposals": []any{}}), true
 	// --- Case work (Phase 12): a case's RCA drafted, and a case analysed:
 	// a Deployment named is restarted.
 	case strings.Contains(q, "<case-history>"):

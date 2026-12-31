@@ -55,7 +55,8 @@ func (s *Service) Keep(ctx context.Context, id string, in DraftInput, c Caller) 
 		d.Close = &Closing{Outcome: issues.Outcome(clip(string(x.Outcome), 40)).Canonical(), Explanation: clip(x.Explanation, MaxDetail), Original: clip(x.Original, 20)}
 	}
 	if x := in.RCA; x != nil {
-		d.RCA = &Completion{Cause: clip(x.Cause, MaxRCAField), Fix: clip(x.Fix, MaxRCAField), Prevention: clip(x.Prevention, MaxRCAField), Text: clip(x.Text, MaxRCAField)}
+		d.RCA = &Completion{Cause: clip(x.Cause, MaxRCAField), Fix: clip(x.Fix, MaxRCAField), Prevention: clip(x.Prevention, MaxRCAField), Text: clip(x.Text, MaxRCAField),
+			Began: utcOf(x.Began), Category: clip(x.Category, 40)}
 	}
 	name := c.actor().Name
 	now := s.now()
