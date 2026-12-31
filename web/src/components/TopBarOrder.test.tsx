@@ -321,15 +321,15 @@ describe('the last area, kept for the next page (web-lib#5)', () => {
   })
 })
 
-// MX-33: the fourth area, before AIOps, for everyone; its tabs in the bar.
+// MX-33: the fourth area, for everyone; its tabs in the bar.
 describe('the Observability area (MX-33, MX-34)', () => {
   const areas = () => [...screen.getByTestId('area').querySelectorAll('button')].map((b) => b.textContent)
   const tabs = () => [...document.querySelectorAll('[data-observability-tab]')].map((t) => t.textContent)
   const viewer: Me = { ...admin, admin: false, roles: ['viewer'] }
 
-  it('reads Kubernetes, Automation, Observability, AIOps for a SuperAdmin, and Kubernetes, Observability for whoever has neither of the others', () => {
+  it('reads AIOps, Kubernetes, Automation, Observability for a SuperAdmin, and Kubernetes, Observability for whoever has neither of the others', () => {
     bar(admin, '#/nodes')
-    expect(areas()).toEqual(['Kubernetes', 'Automation', 'Observability', 'AIOps'])
+    expect(areas()).toEqual(['AIOps', 'Kubernetes', 'Automation', 'Observability'])
     cleanup()
     bar(nobody, '#/nodes')
     expect(areas()).toEqual(['Kubernetes', 'Observability'])

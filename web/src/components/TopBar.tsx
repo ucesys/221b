@@ -540,8 +540,13 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
           <Logo />
         </a>
         <ClusterMenu cluster={cluster} stream={stream} route={route} me={me} onEdit={onEditCluster} />
-        {/* Kubernetes, Automation, Observability, AIOps (MX-33): everyone has Observability, so the switch is always there. */}
+        {/* AIOps, Kubernetes, Automation, Observability (MX-33; AIOps first: the owner, December 30, 2026): everyone has Observability, so the switch is always there. */}
         <div className="rk-seg" role="group" aria-label="Area" data-testid="area">
+          {cases.show && (
+            <button type="button" aria-pressed={area === 'aiops'} onClick={() => navigate(aiopsHref(cases.tabs[0]))} title="AIOps" data-testid="area-cases">
+              AIOps
+            </button>
+          )}
           <button
             type="button"
             aria-pressed={area === 'kubernetes'}
@@ -568,11 +573,6 @@ export function TopBar({ cluster, counts, tones, labelTones, tab, stream, update
           >
             Observability
           </button>
-          {cases.show && (
-            <button type="button" aria-pressed={area === 'aiops'} onClick={() => navigate(aiopsHref(cases.tabs[0]))} title="AIOps" data-testid="area-cases">
-              AIOps
-            </button>
-          )}
         </div>
       </div>
       {area === 'observability' ? (
