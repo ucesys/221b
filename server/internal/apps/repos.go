@@ -261,6 +261,11 @@ func NewRepos(o RepoOptions) *Repos {
 	if o.Client == nil {
 		o.Client = &http.Client{Transport: repoTransport, Timeout: fetchTimeout}
 	}
+	if o.Client.CheckRedirect == nil {
+		c := *o.Client
+		c.CheckRedirect = signedRedirect
+		o.Client = &c
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -1026,11 +1031,14 @@ func (r *Repos) helmGet(ctx context.Context, repo Repository, secret, target str
 	if refusedName(u.Hostname()) && !AllowLocalRepos {
 		return nil, errHostRefused
 	}
+	base, _ := url.Parse(repo.URL)
+	ctx = signing(ctx, func(to *url.URL) bool {
+		return base != nil && sameOrigin(base, to) && (repo.use == nil || repo.use.Covers(to.String()))
+	})
 	req, err := http.NewRequestWithContext(certpin.With(ctx, repo.trust), http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
 	}
-	base, _ := url.Parse(repo.URL)
 	if base != nil && strings.EqualFold(base.Host, u.Host) && (repo.use == nil || repo.use.Covers(target)) {
 		authorize(req, repo, secret)
 	}
@@ -1043,6 +1051,41 @@ func (r *Repos) helmGet(ctx context.Context, repo Repository, secret, target str
 		return nil, err
 	}
 	return readCapped(res.Body, limit)
+}
+
+// signsKey holds, in a request's context, the addresses its credential may
+// go to.
+type signsKey struct{}
+
+// signing puts in a context the addresses a request made with it may be
+// redirected to with its credential.
+func signing(ctx context.Context, may func(*url.URL) bool) context.Context {
+	return context.WithValue(ctx, signsKey{}, may)
+}
+
+// signedRedirect follows a redirect with the credential only where the
+// request itself would have been signed (CR-04). Go keeps the
+// Authorization for the same host name, whatever the port, the scheme or
+// the path, and for the names under it.
+func signedRedirect(r *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if may, ok := r.Context().Value(signsKey{}).(func(*url.URL) bool); !ok || !may(r.URL) {
+		r.Header.Del("Authorization")
+	}
+	return nil
+}
+
+// sameOrigin says whether two addresses are of one scheme, host and port.
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		return map[string]string{"https": "443", "http": "80"}[strings.ToLower(u.Scheme)]
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
 }
 
 func authorize(req *http.Request, repo Repository, secret string) {
@@ -1283,8 +1326,19 @@ func (r *Repos) ociGet(ctx context.Context, host, p, accept, scope string, repo 
 	// Registries are reached over HTTPS only: a registry's credentials
 	// never travel in the clear.
 	target := "https://" + host + p
+	first, err := url.Parse(target)
+	if err != nil {
+		return nil, err
+	}
+	// The endpoint of a registry's credential is the repositories' path,
+	// which the registry's API has under /v2.
+	signed := signing(ctx, func(to *url.URL) bool {
+		at := *to
+		at.Path, at.RawPath = strings.TrimPrefix(to.Path, "/v2"), ""
+		return sameOrigin(first, to) && (repo.use == nil || repo.use.Covers(at.String()))
+	})
 	do := func(auth string) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(certpin.With(ctx, repo.trust), http.MethodGet, target, nil)
+		req, err := http.NewRequestWithContext(certpin.With(signed, repo.trust), http.MethodGet, target, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1300,11 +1354,11 @@ func (r *Repos) ociGet(ctx context.Context, host, p, accept, scope string, repo 
 		}
 		return res, nil
 	}
-	first := ""
+	auth := ""
 	if repo.Auth == AuthToken && secret != "" {
-		first = "Bearer " + secret
+		auth = "Bearer " + secret
 	}
-	res, err := do(first)
+	res, err := do(auth)
 	if err != nil {
 		return nil, err
 	}
@@ -1358,6 +1412,8 @@ func (r *Repos) signIn(ctx context.Context, challenge, scope string, repo Reposi
 			q.Set("scope", scope)
 		}
 		u.RawQuery = q.Encode()
+		// A token service has no endpoint of its own: its login stays with it.
+		ctx := signing(ctx, func(to *url.URL) bool { return sameOrigin(u, to) })
 		req, err := http.NewRequestWithContext(certpin.With(ctx, repo.trust), http.MethodGet, u.String(), nil)
 		if err != nil {
 			return "", err

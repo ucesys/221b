@@ -62,6 +62,9 @@ type Registry struct {
 	Requests map[string]int
 	// Auth are the Authorization headers seen, by path.
 	Auth map[string]string
+	// Redirects answers a path with a redirect to an address. Set before
+	// the first request.
+	Redirects map[string]string
 }
 
 // New starts a fake; close it when done.
@@ -97,6 +100,10 @@ func (f *Registry) serve(w http.ResponseWriter, r *http.Request) {
 	f.Auth[r.URL.Path] = r.Header.Get("Authorization")
 	f.mu.Unlock()
 	p := r.URL.Path
+	if to, ok := f.Redirects[p]; ok {
+		http.Redirect(w, r, to, http.StatusTemporaryRedirect)
+		return
+	}
 	switch {
 	case p == "/token":
 		u, pw, ok := r.BasicAuth()
