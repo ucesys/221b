@@ -75,6 +75,17 @@ func TestCostAndCaps(t *testing.T) {
 	if got := h.Cost(Usage{InputTokens: 200_000, OutputTokens: 1000}); got != 0.1+0.0025 {
 		t.Fatalf("long-prompt price %v", got)
 	}
+	// The models of December 2026: 1M in, 1M read from the cache, 1M out.
+	for id, want := range map[string]float64{"claude-opus-5-6": 4 + 0.20 + 20, "claude-sonnet-5-6": 2 + 0.10 + 10, "claude-fable-5-2": 8 + 0.20 + 40} {
+		n, ok := ListedModel("global.anthropic." + id)
+		if got := n.Cost(Usage{InputTokens: 1_000_000, CacheReadInputTokens: 1_000_000, OutputTokens: 1_000_000}); !ok || got != want {
+			t.Errorf("%s: listed %v, cost %v, want %v", id, ok, got, want)
+		}
+	}
+	// At a price of the administrator's, a cache read is a tenth again.
+	if got := (Settings{Model: "claude-opus-5-6", PriceIn: 1, PriceOut: 2}).Price().Cost(Usage{CacheReadInputTokens: 1_000_000}); got != 0.1 {
+		t.Errorf("a cache read at a set price: %v", got)
+	}
 	other, ok := ModelOf("claude-someday-9")
 	if ok || other.Out < m.Out {
 		t.Fatalf("an unknown model is priced at the dearest: %+v", other)

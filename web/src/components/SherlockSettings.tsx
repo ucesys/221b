@@ -28,7 +28,7 @@ export const PRESETS: Preset[] = [
     id: 'bedrock',
     label: 'Amazon Bedrock',
     p: { kind: 'bedrock', region: 'us-east-1' },
-    models: ['us.anthropic.claude-opus-5-5-v1:0', 'us.anthropic.claude-sonnet-5-5-v1:0', 'amazon.nova-pro-v1:0', 'meta.llama4-maverick-17b-instruct-v1:0'],
+    models: ['us.anthropic.claude-opus-5-5-v1:0', 'us.anthropic.claude-sonnet-5-5-v1:0', 'global.anthropic.claude-opus-5-6', 'global.anthropic.claude-sonnet-5-6', 'amazon.nova-pro-v1:0', 'meta.llama4-maverick-17b-instruct-v1:0'],
   },
   { id: 'vertex', label: 'Google Vertex AI', p: { kind: 'vertex', region: 'us-east5', project: '' }, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'google/gemini-2.5-pro', 'google/gemini-2.5-flash'] },
   { id: 'compatible', label: 'Another OpenAI-compatible API or gateway (vLLM, Ollama, LiteLLM, Portkey, Kong, …)', p: { kind: 'openai', endpoint: '' }, models: [] },

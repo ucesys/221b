@@ -464,7 +464,7 @@ func autoPrice(model string, p Provider) sherlock.Model {
 		return m
 	}
 	own, _ := sherlock.ListedModel(model)
-	own.In, own.Out = max(own.In, m.In), max(own.Out, m.Out)
+	own.In, own.Out, own.CacheShare = max(own.In, m.In), max(own.Out, m.Out), 0
 	if own.LongAbove > 0 {
 		own.LongIn, own.LongOut = max(own.LongIn, m.In), max(own.LongOut, m.Out)
 	}

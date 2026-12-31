@@ -220,7 +220,9 @@ func (s Settings) Price() Model {
 	m, _ := ModelOf(s.Model)
 	if s.PriceIn > 0 || s.PriceOut > 0 {
 		dear := dearest()
-		m.In, m.Out, m.LongAbove = s.PriceIn, s.PriceOut, 0
+		// What reading from the cache costs at a price of the
+		// administrator's is not known: a tenth, as on most models.
+		m.In, m.Out, m.LongAbove, m.CacheShare = s.PriceIn, s.PriceOut, 0, 0
 		if m.In <= 0 {
 			m.In = dear.In
 		}

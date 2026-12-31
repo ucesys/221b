@@ -59,8 +59,10 @@ var effortModels = []effortModel{
 	{"claude-mythos-5-2", effortLevels, true, ""},
 	{"claude-fable-5", effortLevels, false, ""},
 	{"claude-mythos-5", effortLevels, false, ""},
+	{"claude-opus-5-6", effortLevels, true, "medium"},
 	{"claude-opus-5-5", effortLevels, true, "medium"},
 	{"claude-opus-5", effortLevels, true, ""},
+	{"claude-sonnet-5-6", effortLevels, true, "medium"},
 	{"claude-sonnet-5-5", effortLevels, true, ""},
 	{"claude-haiku-5-5", effortLevels, true, "medium"},
 	{"claude-sonnet-5", effortLevels, false, ""},
@@ -72,8 +74,8 @@ var effortModels = []effortModel{
 }
 
 // DefaultEffortOf is the level a model runs at when it is sent no effort:
-// a Claude model's own default (medium for Claude Opus 5.5 and Haiku
-// 5.5, high for the others); for a model of another kind, medium, which
+// a Claude model's own default (medium for Claude Opus 5.6 and
+// 5.5, Sonnet 5.6 and Haiku 5.5, high for the others); for a model of another kind, medium, which
 // an OpenAI-compatible server reads as its chat template's thinking on,
 // its default. An effort message of that level is what undoes an earlier
 // one in a conversation.
