@@ -40,6 +40,7 @@ import { ConfirmDialog } from '../ConfirmDialog'
 import { Select } from '../Select'
 import { CLOSE_HINT } from './CaseDrawer'
 import { errText, PRIORITIES, PRIORITY } from './parts'
+import { RCAWhen } from './RCAWhen'
 
 /** The dialogs of the bar's actions. */
 export type BulkDialog = 'assign' | 'priority' | 'type' | 'incident' | 'analyze' | 'close'
@@ -353,7 +354,9 @@ function CloseDialog({ cases, busy, err, onCancel, onRun }: { cases: CaseBrief[]
       case 'fix':
         return onRun('fix', {
           text: text.trim(),
-          ...(rca.cause.trim() ? { rca: { cause: rca.cause.trim(), prevention: rca.prevention.trim(), ...(rca.text?.trim() ? { text: rca.text.trim() } : {}) } } : {}),
+          ...(rca.cause.trim()
+            ? { rca: { cause: rca.cause.trim(), prevention: rca.prevention.trim(), ...(rca.text?.trim() ? { text: rca.text.trim() } : {}), ...(rca.began ? { began: rca.began } : {}), ...(rca.category ? { category: rca.category } : {}) } }
+            : {}),
           saveFix,
           ...(waits && noValidation ? { noValidation: true } : {}),
         })
@@ -423,6 +426,7 @@ function CloseDialog({ cases, busy, err, onCancel, onRun }: { cases: CaseBrief[]
             Cause
             <textarea className="cs-ta" value={rca.cause} maxLength={4000} onChange={(e) => setRCA({ ...rca, cause: e.target.value })} data-testid="inbox-bulk-rca-cause" />
           </label>
+          <RCAWhen rca={rca} onRCA={setRCA} testId="inbox-bulk-rca" />
           <label className="cs-lbl">
             Prevention
             <textarea className="cs-ta" style={{ minHeight: 56 }} value={rca.prevention} maxLength={4000} onChange={(e) => setRCA({ ...rca, prevention: e.target.value })} data-testid="inbox-bulk-rca-prevention" />

@@ -7,6 +7,7 @@ import * as casework from '../../api/casework'
 import * as issues from '../../api/issues'
 import * as knowledge from '../../api/knowledge'
 import * as rules from '../../api/rules'
+import * as signatures from '../../lib/signatures'
 import type { Me } from '../../api/types'
 import { casesAccess, forgetSharedForTests, reloadShared, setIssueMeForTests, type CasesAccess } from '../../lib/cases'
 import { DATABASE } from '../../lib/database'
@@ -38,6 +39,7 @@ vi.mock('../../api/knowledge', async (original) => ({
   dismissFailedPage: vi.fn(),
 }))
 vi.mock('../../api/rules', async (original) => ({ ...(await original<typeof import('../../api/rules')>()), fetchSuggestions: vi.fn(), fetchRules: vi.fn(), promoteRule: vi.fn() }))
+vi.mock('../../lib/signatures', async (original) => ({ ...(await original<typeof import('../../lib/signatures')>()), fetchSignatures: vi.fn(), fetchSignature: vi.fn(), setSignatureState: vi.fn(), keepScore: vi.fn() }))
 
 const admin: Me = { mode: 'oidc', user: { subject: 's', username: 'ann', name: 'Ann' }, admin: true, roles: ['superAdmin'], method: 'oidc', sessionIdleSeconds: 0 }
 const viewer: Me = { ...admin, admin: false, roles: ['viewer'] }
@@ -146,6 +148,7 @@ beforeEach(() => {
   vi.mocked(knowledge.fetchPageRequests).mockResolvedValue({ requests: [] })
   vi.mocked(knowledge.fetchFailedPages).mockResolvedValue({ failed: [] })
   vi.mocked(rules.fetchSuggestions).mockResolvedValue({ suggestions: [] })
+  vi.mocked(signatures.fetchSignatures).mockResolvedValue({ signatures: [], mayChange: true })
   setIssueMeForTests(op)
 })
 
@@ -165,7 +168,7 @@ const page = (hash: string, me: Me = admin) => {
 
 describe('the Inbox as one table (IN-01 to IN-04)', () => {
   it('offers the kinds by role; findings are not a kind (wave 6)', () => {
-    expect(kindsFor(casesAccess(admin, op))).toEqual(['case', 'proposal', 'approval', 'known', 'knowledge', 'rule'])
+    expect(kindsFor(casesAccess(admin, op))).toEqual(['case', 'proposal', 'approval', 'known', 'knowledge', 'rule', 'signature'])
     expect(kindsFor(casesAccess({ ...viewer, roles: ['admin'] }, { ...op, admin: false }))).toEqual(['case', 'proposal', 'known'])
     expect(kindsFor(casesAccess({ ...viewer, roles: ['superViewer'] }, null))).toEqual(['case', 'proposal', 'knowledge'])
     expect(kindsFor(casesAccess(viewer, { ...op, operator: false, admin: false }))).toEqual(['case'])
@@ -1177,5 +1180,139 @@ describe('the Inbox while the database is away (DB-15)', () => {
     allRefused()
     render(<Count access={access} />)
     await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('unknown'))
+  })
+})
+
+// --- signatures that wait for a SuperAdmin (Phase 14 M4, MX-29) ---
+
+describe('signatures in the Inbox (MX-29)', () => {
+  const version: signatures.SignatureVersion = {
+    versionId: 'v1',
+    number: 1,
+    title: 'The engine’s memory floor keeps rising',
+    appliesKind: 'StatefulSet',
+    appliesNamespace: 'analytics',
+    detector: 'rising-floor',
+    metric: 'container_memory_working_set_bytes',
+    fires: 'at once',
+    duringChange: 'record',
+    holdSeconds: 0,
+    predicts: 'an executor is killed for memory',
+    outcomes: [{ kind: 'oom-killed' }],
+    withinSeconds: 8 * 3600,
+    likelihood: null,
+    leadTime: '6h',
+    severity: 'warning',
+    channels: [],
+    checks: ['The release rolled out before the floor began to rise'],
+    counts: { followed: 0, prevented: 0, notFollowed: 0, duringChange: 0 },
+    createdAt: '2026-11-05T09:00:00Z',
+  }
+  const suggested: signatures.SignatureRow = {
+    signatureId: 's-1',
+    check: 'engine.memory-not-released',
+    state: 'test',
+    origin: 'suggested',
+    originCase: 'C-41',
+    stateChangedAt: '2026-11-05T09:01:00Z',
+    createdAt: '2026-11-05T09:00:00Z',
+    createdBy: 'Troubleshooter (AI)',
+    suggestion: 'Memory that is never given back raises the floor.',
+    waits: true,
+    newest: 1,
+    version,
+    estimate: null,
+    medianLeadSeconds: null,
+    leads: 0,
+    lastFiredAt: null,
+    notEvaluated: [],
+    tells: { named: false, told: [], nobody: true },
+  }
+  const poor: signatures.SignatureRow = {
+    ...suggested,
+    signatureId: 's-2',
+    check: 'engine.queue-grows',
+    state: 'live',
+    suggestion: undefined,
+    originCase: undefined,
+    waits: false,
+    scoresPoorly: true,
+    version: { ...version, title: 'The engine’s queue grows', counts: { followed: 1, prevented: 0, notFollowed: 6, duringChange: 0 } },
+    estimate: 20,
+  }
+  const detail = (r: signatures.SignatureRow): signatures.SignatureDetail => ({
+    ...r,
+    text: r.version,
+    versions: [],
+    backtests: [
+      {
+        backtestId: 'b',
+        version: 1,
+        cluster: 'prod',
+        clusterName: 'Production',
+        state: 'done',
+        from: '2026-10-21T00:00:00Z',
+        to: '2026-11-05T00:00:00Z',
+        fired: 3,
+        duringChange: 0,
+        followed: 2,
+        medianLeadSeconds: 14400,
+        startedAt: '2026-11-05T09:00:30Z',
+      },
+    ],
+    mayChange: true,
+    canBacktest: true,
+  })
+  beforeEach(() => {
+    vi.mocked(signatures.fetchSignatures).mockResolvedValue({ signatures: [suggested, poor, { ...suggested, signatureId: 's-3', check: 'engine.promoted', waits: false }], mayChange: true })
+    vi.mocked(signatures.fetchSignature).mockImplementation(async (id) => detail(id === 's-2' ? poor : suggested))
+    vi.mocked(signatures.setSignatureState).mockImplementation(async (id, to) => ({ ...detail(suggested), signatureId: id, state: to, waits: false }))
+    vi.mocked(signatures.keepScore).mockImplementation(async () => ({ ...detail(poor), scoresPoorly: false }))
+  })
+
+  it('lists the suggested one and the one that scores poorly, and no other', async () => {
+    page('#/aiops/inbox')
+    const row = (await screen.findByText('engine.memory-not-released')).closest('[data-testid="inbox-row"], [role="row"], tr')!
+    expect(row.textContent).toContain('Suggested signature')
+    expect(row.textContent).toContain('Troubleshooter')
+    expect(screen.getByText('engine.queue-grows').closest('[data-testid="inbox-row"], [role="row"], tr')!.textContent).toContain('Signature to review')
+    expect(screen.queryByText('engine.promoted')).toBeNull()
+  })
+
+  it('shows why it would warn and its backtest, and promotes it to Pilot', async () => {
+    page('#/aiops/inbox/signature/s-1')
+    expect((await screen.findByTestId('inbox-signature-why')).textContent).toContain('never given back')
+    expect(screen.getByTestId('inbox-signature-backtest').textContent).toContain('Would have fired3Followed2During a change0Median warning4 hours')
+    expect(screen.getByTestId('inbox-signature-case').textContent).toBe('C-41')
+    fireEvent.click(screen.getByTestId('inbox-signature-promote'))
+    await waitFor(() => expect(signatures.setSignatureState).toHaveBeenCalledWith('s-1', 'pilot', ''))
+  })
+
+  it('dismisses one only with a reason', async () => {
+    page('#/aiops/inbox/signature/s-1')
+    fireEvent.click(await screen.findByTestId('inbox-signature-dismiss'))
+    const dialog = screen.getByRole('alertdialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Dismiss' })
+    expect(confirm.hasAttribute('disabled')).toBe(true)
+    fireEvent.change(screen.getByTestId('inbox-signature-reason'), { target: { value: 'We see this already' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(signatures.setSignatureState).toHaveBeenCalledWith('s-1', 'retired', 'We see this already'))
+  })
+
+  it('keeps one that scores poorly as it is, or offers to retire it', async () => {
+    page('#/aiops/inbox/signature/s-2')
+    expect((await screen.findByTestId('inbox-signature-score')).textContent).toContain('followed 1, did not follow 6')
+    expect(screen.queryByTestId('inbox-signature-promote')).toBeNull()
+    expect(screen.getByTestId('inbox-signature-dismiss').textContent).toBe('Retire…')
+    fireEvent.click(screen.getByTestId('inbox-signature-keep'))
+    await waitFor(() => expect(signatures.keepScore).toHaveBeenCalledWith('s-2'))
+  })
+
+  it('offers nothing to who may not change it', async () => {
+    vi.mocked(signatures.fetchSignature).mockResolvedValue({ ...detail(suggested), mayChange: false })
+    page('#/aiops/inbox/signature/s-1')
+    await screen.findByTestId('inbox-signature-why')
+    expect(screen.queryByTestId('inbox-signature-promote')).toBeNull()
+    expect(screen.queryByTestId('inbox-signature-dismiss')).toBeNull()
   })
 })

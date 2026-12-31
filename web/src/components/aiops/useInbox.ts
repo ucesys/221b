@@ -14,8 +14,9 @@ import { fetchDrafts, fetchFailedPages, fetchPageRequests, type DraftRun, type F
 import { fetchSuggestions, type Suggestion } from '../../api/rules'
 import { INBOX_KINDS, knownPending, useIssueMe, useShared, type CasesAccess, type InboxKind } from '../../lib/cases'
 import { isAway, useDatabase } from '../../lib/database'
+import { fetchSignatures, type SignatureRow } from '../../lib/signatures'
 import { useAllKnown } from './count'
-import { approvalRow, caseRow, draftRunRow, failedPageRow, knownRow, pageRequestRow, pendingByKind, proposalRow, suggestionRow, type InboxCase, type InboxRow, type RowContext } from './inboxRows'
+import { approvalRow, caseRow, draftRunRow, failedPageRow, knownRow, pageRequestRow, pendingByKind, proposalRow, signatureRow, suggestionRow, type InboxCase, type InboxRow, type RowContext } from './inboxRows'
 
 /**
  * Who sees which kind (IN-02): cases to anyone with a case to work or
@@ -26,7 +27,8 @@ import { approvalRow, caseRow, draftRunRow, failedPageRow, knownRow, pageRequest
  * approvers, known issues pending (drafts, and those back for their
  * owner) to operators, knowledge drafts to the console-wide roles,
  * suggested validation rules to a SuperAdmin, who may promote them
- * (CF-87). The server decides again.
+ * (CF-87), and to the same person the signatures suggested from a case and
+ * those that score poorly (MX-29). The server decides again.
  */
 export function kindsFor(a: CasesAccess): InboxKind[] {
   return INBOX_KINDS.map((k) => k.id).filter((k) => {
@@ -43,6 +45,8 @@ export function kindsFor(a: CasesAccess): InboxKind[] {
         return a.console
       case 'rule':
         return a.approver
+      case 'signature':
+        return a.superAdmin
     }
   })
 }
@@ -87,6 +91,8 @@ export const INBOX_FAILED_PAGES = 'cases.inbox.failedPages'
 const loadFailedPages = () => fetchFailedPages().then((r) => r.failed ?? [], quiet<FailedPage[]>([]))
 export const INBOX_RULES = 'cases.inbox.rules'
 const loadSuggestions = (background: boolean) => fetchSuggestions(background).catch(quiet<{ suggestions: Suggestion[] }>({ suggestions: [] }))
+export const INBOX_SIGNATURES = 'cases.inbox.signatures'
+const loadSignatures = (background: boolean) => fetchSignatures(background).then((r) => r.signatures.filter((s) => s.waits || s.scoresPoorly), quiet<SignatureRow[]>([]))
 export const INBOX_KNOWLEDGE_OPEN = 'cases.inbox.knowledge.open'
 const loadOpenKnowledge = loadKnowledge(false)
 export const INBOX_KNOWLEDGE_ALL = 'cases.inbox.knowledge.all'
@@ -114,6 +120,8 @@ export interface Inbox {
   failedPages: FailedPage[] | null
   /** The suggested validation rules, for a SuperAdmin (CF-87). */
   suggestions: Suggestion[] | null
+  /** The signatures that wait for a SuperAdmin: suggested, or scoring poorly (MX-29). */
+  signatures: SignatureRow[] | null
   /** Reads a kind again at once, after a change; every kind without one. */
   reload: (kind?: InboxKind) => void
 }
@@ -132,6 +140,7 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
   const approvals = useShared<Approvals>(on('approval') ? INBOX_APPROVALS : null, loadApprovals)
   const known = useAllKnown(on('known'))
   const rules = useShared<{ suggestions: Suggestion[] }>(on('rule') ? INBOX_RULES : null, loadSuggestions)
+  const signatures = useShared<SignatureRow[]>(on('signature') ? INBOX_SIGNATURES : null, loadSignatures)
   const knowledgeOpen = useShared<Knowledge>(on('knowledge') && !all ? INBOX_KNOWLEDGE_OPEN : null, loadOpenKnowledge)
   const knowledgeAll = useShared<Knowledge>(on('knowledge') && all ? INBOX_KNOWLEDGE_ALL : null, loadAllKnowledge)
   const knowledge = all ? knowledgeAll : knowledgeOpen
@@ -151,10 +160,11 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
     for (const r of knowledge.value?.requests ?? []) out.push(pageRequestRow(r))
     for (const r of failedPages.value ?? []) out.push(failedPageRow(r))
     for (const s of rules.value?.suggestions ?? []) out.push(suggestionRow(s))
+    for (const s of signatures.value ?? []) out.push(signatureRow(s))
     // Each row once: a source read again may overlap another's last answer.
     const seen = new Set<string>()
     return out.filter((r) => !seen.has(r.key) && !!seen.add(r.key))
-  }, [cv, proposals.value, approvals.value, known.value, knowledge.value, failedPages.value, rules.value, im])
+  }, [cv, proposals.value, approvals.value, known.value, knowledge.value, failedPages.value, rules.value, signatures.value, im])
 
   const parts: [InboxKind, boolean, { value: unknown; error: string; away: boolean }][] = [
     ['case', on('case'), cases],
@@ -164,6 +174,7 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
     ['knowledge', on('knowledge'), knowledge],
     ['knowledge', !!access.asksPages, failedPages],
     ['rule', on('rule'), rules],
+    ['signature', on('signature'), signatures],
   ]
   const live = parts.filter((p) => p[1])
   const loaded = live.every((p) => p[2].value !== null || p[2].error !== '')
@@ -181,6 +192,7 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
       failedPages.reload()
     }
     if (!kind || kind === 'rule') rules.reload()
+    if (!kind || kind === 'signature') signatures.reload()
   }
   // The lists the top bar keeps are read every half minute: the page reads
   // them again as it opens, so what was just done elsewhere is there.
@@ -210,6 +222,7 @@ export function useInbox(access: CasesAccess, all = false, fresh = false): Inbox
     knowledge: knowledge.value,
     failedPages: failedPages.value,
     suggestions: rules.value?.suggestions ?? null,
+    signatures: signatures.value,
     reload,
   }
 }

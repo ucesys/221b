@@ -129,8 +129,8 @@ export function casesAccess(me: Me | null, im: IssueMe | null): CasesAccess {
 
 // --- Inbox as one table (Phase 12, wave 5, IN-01 to IN-04) ---
 
-/** The kinds of the Inbox's rows (IN-02): what waits for a person, or did. Findings are not a kind since wave 6: each becomes a case or joins one. Since CF-87 a suggested validation rule is one, a SuperAdmin's. */
-export type InboxKind = 'case' | 'proposal' | 'approval' | 'known' | 'knowledge' | 'rule'
+/** The kinds of the Inbox's rows (IN-02): what waits for a person, or did. Findings are not a kind since wave 6: each becomes a case or joins one. Since CF-87 a suggested validation rule is one, a SuperAdmin's; since MX-29 a signature suggested from a case, or one that scores poorly, too. */
+export type InboxKind = 'case' | 'proposal' | 'approval' | 'known' | 'knowledge' | 'rule' | 'signature'
 
 /** The kinds, with a row's word and the plural the Inbox's errors use; "Proposed change" is what the agents' proposals are called. Since wave 6c no filter offers them (CF-38). */
 export const INBOX_KINDS: { id: InboxKind; label: string; plural: string }[] = [
@@ -140,6 +140,7 @@ export const INBOX_KINDS: { id: InboxKind; label: string; plural: string }[] = [
   { id: 'known', label: 'Known issue', plural: 'Known issues' },
   { id: 'knowledge', label: 'Knowledge draft', plural: 'Knowledge drafts' },
   { id: 'rule', label: 'Suggested rule', plural: 'Suggested rules' },
+  { id: 'signature', label: 'Signature', plural: 'Signatures' },
 ]
 
 // The groups' names before the Inbox was one table, which old links and

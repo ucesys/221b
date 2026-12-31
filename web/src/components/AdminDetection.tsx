@@ -5,6 +5,7 @@
 // look: a save is in effect within half a minute, with no restart.
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { fetchOptions, saveOptions, type Option, type OptionSet } from '../api/options'
+import { fetchLessSensitive, lessSensitiveWords, type LessSensitive } from '../lib/anomalies'
 import { adminHref } from '../lib/router'
 import { Loading } from './Loading'
 import { SaveBar } from './SaveBar'
@@ -141,6 +142,7 @@ export function AdminDetection({ onToast }: { onToast: (msg: string) => void }) 
           </div>
         </section>
       ))}
+      <LessSensitiveChecks />
       <p className="rk-fhint" style={{ margin: 0 }}>
         Also in{' '}
         <a className="rk-link" href={adminHref('settings', ['options'])} data-testid="detection-all-options">
@@ -202,5 +204,42 @@ function Field({ label, hint, o, value, busy, onChange }: { label: string; hint:
         </span>
       )}
     </label>
+  )
+}
+
+/** The checks made less sensitive on a workload from what people dismissed there: nothing to set, only shown (Phase 14 M4). */
+function LessSensitiveChecks() {
+  const [checks, setChecks] = useState<LessSensitive[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    fetchLessSensitive().then(
+      (v) => setChecks(v.checks),
+      (e: unknown) => setError(textOf(e)),
+    )
+  }, [])
+  return (
+    <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }} aria-label="Less sensitive" data-testid="detection-less-sensitive">
+      <h3 style={h3}>Less sensitive, from what people dismissed</h3>
+      <p className="rk-fhint" style={{ margin: 0 }}>
+        Where people dismissed three or more of a check’s anomalies on a workload in 30 days, and three quarters of all it raised there, only a move half as large again is raised. Leaks, signatures and what is near its limit are raised as
+        before. It wears off as the dismissals pass 30 days; Restore on a dismissed anomaly undoes its part.
+      </p>
+      {error && (
+        <p className="rk-t" data-tone="err" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+      {checks?.length === 0 && <p style={{ margin: 0, color: 'var(--fg3)' }}>None now.</p>}
+      {!!checks?.length && (
+        <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {checks.map((x) => (
+            <li key={`${x.cluster}/${x.check}/${x.kind}/${x.namespace ?? ''}/${x.name}`} data-testid="less-sensitive-row">
+              <b>{x.title}</b> of {x.kind} {x.namespace ? `${x.namespace} / ` : ''}
+              {x.name} on {x.clusterName}. {lessSensitiveWords(x)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

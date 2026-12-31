@@ -775,6 +775,50 @@ export interface AnomalyDetail extends Anomaly {
   eventOthers?: EventAnomaly[]
   /** Why they could not be read. */
   eventUnread?: string
+  /** The completed cases it resembles, the most alike first, to those who read the cases (MX-30). */
+  similarCases?: SimilarCase[]
+  /** Why they could not be read. */
+  similarUnread?: string
+  /** Its check is less sensitive on its workload, since people dismissed most of what it raised there (Phase 14 M4). */
+  lessSensitive?: LessSensitive
+}
+
+/** A check less sensitive on a workload, from what people dismissed in the last 30 days. */
+export type LessSensitive = {
+  cluster: string
+  clusterName: string
+  check: string
+  title: string
+  kind: string
+  namespace?: string
+  name: string
+  dismissed: number
+  of: number
+  last: string
+  /** The least move that is raised now, in words. */
+  least: string
+  /** One is open there: it holds once that one ends. */
+  waits: boolean
+}
+
+export function fetchLessSensitive(): Promise<{ checks: LessSensitive[] }> {
+  return call('/api/v1/admin/observability/less-sensitive')
+}
+
+/** "People dismissed 3 of 4 in 30 days: only a move of 1.2 GiB or more is raised." */
+export function lessSensitiveWords(x: LessSensitive): string {
+  return `People dismissed ${x.dismissed} of ${x.of} in 30 days: only a move of ${x.least} or more is raised${x.waits ? ', once the open one ends' : ''}.`
+}
+
+/** A completed case whose metrics moved the same way before its problem. */
+export interface SimilarCase {
+  case: string
+  title: string
+  cause?: string
+  fix?: string
+  closedAt: string
+  score: number
+  shared: { check: string; title: string }[]
 }
 
 /** Another anomaly of a cluster event, as the drawer lists it: a link that opens it over the page. */

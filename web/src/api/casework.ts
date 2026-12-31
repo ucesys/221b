@@ -195,6 +195,9 @@ export interface CaseRCA {
   fix: string
   prevention: string
   text?: string
+  /** When the problem really began, and its root-cause category (MX-29). */
+  began?: string
+  category?: string
   by: string
   at: string
   /** The other cases closed as fixed together with this one, with the same RCA: ["C-3", "C-4"]. */
@@ -369,6 +372,9 @@ export interface Completion {
   cause: string
   prevention: string
   text?: string
+  /** When the problem really began, and its root-cause category (MX-29). */
+  began?: string
+  category?: string
 }
 
 /**
@@ -650,6 +656,9 @@ export interface RCADraft {
   prevention: string
   /** The timeline, how the problem was detected and what it affected, a line each, for the RCA's free text (PM-J6). */
   text?: string
+  /** When the problem began, as the record shows it, and its category (MX-29). */
+  began?: string
+  category?: string
   run?: string
 }
 

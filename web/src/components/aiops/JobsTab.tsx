@@ -52,6 +52,7 @@ const EVENT_LABEL: Record<JobEvent, string> = {
   source: 'When its source changes',
   case: 'When a case is opened',
   anomaly: 'When an anomaly is confirmed with no open case',
+  completed: 'When a case is completed',
 }
 
 /** A source's Wiki sync job (KN-28): it reads its source, on no cluster. */

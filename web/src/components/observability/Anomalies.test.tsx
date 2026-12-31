@@ -797,6 +797,47 @@ describe('an anomaly’s triage and a person’s actions', () => {
     expect(links[0]!.getAttribute('href')).toBe('#/observability/anomalies/anomaly/an-6')
   })
 
+  it('names the past cases it resembles, with their cause and fix (MX-30)', async () => {
+    vi.mocked(lib.readAnomalies).mockResolvedValue({ ...answer, anomalies: [an] })
+    vi.mocked(lib.readAnomaly).mockResolvedValue(
+      detailOf(an, {
+        lessSensitive: {
+          cluster: 'local',
+          clusterName: '',
+          check: 'workload.memory-floor',
+          title: 'Memory floor',
+          kind: 'StatefulSet',
+          namespace: 'analytics',
+          name: 'engine',
+          dismissed: 3,
+          of: 3,
+          last: '2026-12-01T00:00:00Z',
+          least: '1.2 GiB',
+          waits: false,
+        },
+        similarCases: [
+          {
+            case: 'C-41',
+            title: 'The engine is killed for memory',
+            cause: 'Release 41 keeps every result.',
+            fix: 'Rolled back.',
+            closedAt: '2026-11-20T12:00:00Z',
+            score: 0.83,
+            shared: [{ check: 'workload.memory-floor', title: 'Memory floor' }],
+          },
+        ],
+      }),
+    )
+    go('#/observability/anomalies/anomaly/an-1')
+    render(<Page />)
+    const c = await screen.findByTestId('anomaly-similar-case')
+    expect(c.textContent).toContain('Cause: Release 41 keeps every result.')
+    expect(c.textContent).toContain('Fix: Rolled back.')
+    expect(c.textContent).toContain('Moved the same way before it: Memory floor')
+    expect(screen.getByTestId('anomaly-less-sensitive').textContent).toBe('People dismissed 3 of 3 in 30 days: only a move of 1.2 GiB or more is raised.')
+    expect(screen.getByTestId('anomaly-similar').textContent).toContain('That does not say the cause is the same.')
+  })
+
   it('opens the others of a cluster event over any other page (MX-64)', async () => {
     const { AnomalyDrawer } = await import('./AnomalyDrawer')
     vi.mocked(lib.readAnomaly).mockResolvedValue(

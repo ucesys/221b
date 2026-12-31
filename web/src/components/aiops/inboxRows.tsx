@@ -21,6 +21,7 @@ import type { Suggestion } from '../../api/rules'
 import { INBOX_KINDS, inboxOrderKey, type InboxKind, type Who } from '../../lib/cases'
 import { fmtMinutes, fmtTs, minutesSince } from '../../lib/format'
 import { aiHref } from '../../lib/router'
+import type { SignatureRow } from '../../lib/signatures'
 import type { ColumnDef, Term } from '../../lib/table'
 import { HeadPickBox, RowPickBox, RowPickSpace } from './InboxPicks'
 import { ObjectLink } from './ObjectLink'
@@ -405,6 +406,33 @@ export function suggestionRow(s: Suggestion): InboxRow {
     lastBy: 'Housekeeping',
     lastAt: s.created,
     from: { name: 'Housekeeping', kind: 'system' },
+  }
+}
+
+/**
+ * A signature that waits for a SuperAdmin (MX-29): one suggested from a
+ * completed case, until it is promoted or dismissed, or one most of whose
+ * firings nothing followed, until it is changed, retired or kept.
+ */
+export function signatureRow(s: SignatureRow): InboxRow {
+  const since = s.waits ? s.createdAt : (s.lastFiredAt ?? s.stateChangedAt)
+  return {
+    key: `signature:${s.signatureId}`,
+    kind: 'signature',
+    open: ['signature', s.signatureId],
+    ref: s.check,
+    title: s.version.title,
+    status: s.waits ? 'Suggested signature' : 'Signature to review',
+    tone: s.waits ? 'info' : 'warn',
+    pending: true,
+    since,
+    assignable: false,
+    mine: false,
+    words: ['signature', s.waits ? 'suggested' : 'review', s.check, s.originCase ?? '', s.version.metric ?? '', s.version.predicts],
+    origin: 'agents',
+    lastBy: s.waits ? s.createdBy : 'Lestrade',
+    lastAt: since,
+    from: s.waits ? { name: 'Troubleshooter', kind: 'agent', via: 'Signature suggestions' } : { name: 'Lestrade', kind: 'system' },
   }
 }
 

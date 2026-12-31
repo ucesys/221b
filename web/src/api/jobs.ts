@@ -22,7 +22,7 @@ export interface ScheduleSpec {
   timeZone?: string
 }
 
-export type JobEvent = 'alert' | 'report' | 'source' | 'case' | 'anomaly'
+export type JobEvent = 'alert' | 'report' | 'source' | 'case' | 'anomaly' | 'completed'
 
 export interface JobWhen {
   schedule?: ScheduleSpec

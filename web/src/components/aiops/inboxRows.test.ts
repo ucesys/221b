@@ -249,7 +249,7 @@ describe('the Inbox’s filters and order (IN-03, IN-04)', () => {
   })
 
   it('counts what is pending of each kind', () => {
-    expect(pendingByKind(rows)).toEqual({ case: 5, proposal: 1, approval: 0, known: 0, knowledge: 0, rule: 0 })
+    expect(pendingByKind(rows)).toEqual({ case: 5, proposal: 1, approval: 0, known: 0, knowledge: 0, rule: 0, signature: 0 })
     expect(pendingByKind(rows, 'mine')).toMatchObject({ case: 2, proposal: 0 })
   })
 

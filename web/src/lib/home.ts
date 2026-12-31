@@ -527,6 +527,7 @@ const UNREAD: Record<string, string> = {
   changes: 'Its changes could not be read',
   cases: 'The cases could not be read',
   approvals: 'What waits for your approval could not be read',
+  capacity: 'What the Capacity review found could not be read, so Coming up is without it',
   history: 'The history of alerts could not be read, so when each began is not known',
 }
 

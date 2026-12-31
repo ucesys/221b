@@ -417,6 +417,16 @@ function Body({ d, firings, now }: { d: SignatureDetail; firings: SignatureFirin
           Its warnings are told to nobody: {d.tells.named ? 'none of the channels it names is switched on for early warnings' : 'no notification channel is switched on for early warnings'}. They are listed under Anomalies.
         </p>
       )}
+      {d.suggestion && (
+        <div data-testid="signature-suggestion">
+          <h2 style={h2}>Why it would warn</h2>
+          <p style={{ margin: 0, fontSize: 13, whiteSpace: 'pre-wrap' }}>{d.suggestion}</p>
+          <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--fg3)' }}>
+            Suggested by {d.createdBy || 'the Troubleshooter'}
+            {d.originCase ? ` from ${d.originCase}` : ''}.
+          </p>
+        </div>
+      )}
       <div data-testid="signature-backtest-section">
         {!newestBacktest ? (
           <>

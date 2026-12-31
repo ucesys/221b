@@ -64,6 +64,7 @@ export function Signatures({ route, me, now, onToast, clusters }: SignaturesProp
   const open = route.params.get('open') ?? ''
   const set = (changes: Record<string, string | undefined>) => navigate(withParams(route, changes), true)
   const superAdmin = isSuperAdmin(me)
+  const waiting = (list ?? []).filter((s) => s.waits).length
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: 0, draft: 0, test: 0, pilot: 0, live: 0, retired: 0 }
@@ -120,6 +121,15 @@ export function Signatures({ route, me, now, onToast, clusters }: SignaturesProp
           </button>
         )}
       </div>
+      {superAdmin && waiting > 0 && (
+        <p className="rk-callout" data-tone="info" style={{ margin: 0, fontSize: 12.5 }} data-testid="signatures-waiting">
+          {waiting} suggested {waiting === 1 ? 'signature waits' : 'signatures wait'} in{' '}
+          <a className="rk-link" href="#/aiops/inbox">
+            AIOps › Inbox
+          </a>
+          , each with its backtest.
+        </p>
+      )}
       {error && (
         <p className="rk-callout" data-tone="warn" role="alert" style={{ margin: 0, fontSize: 12.5 }} data-testid="signatures-error">
           {error}

@@ -138,6 +138,35 @@ describe('Administration › Observability › Detection', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('not among the options')
   })
 
+  it('lists the checks less sensitive from what people dismissed, with why', async () => {
+    serve((c) =>
+      c.url.endsWith('/less-sensitive')
+        ? {
+            body: {
+              checks: [
+                {
+                  cluster: 'local',
+                  clusterName: 'lakehouse-prod',
+                  check: 'workload.cpu',
+                  title: 'vCPU',
+                  kind: 'Deployment',
+                  namespace: 'orders',
+                  name: 'search',
+                  dismissed: 3,
+                  of: 4,
+                  last: '2026-12-20T10:00:00Z',
+                  least: '0.6 vCPU',
+                  waits: true,
+                },
+              ],
+            },
+          }
+        : undefined,
+    )
+    render(<AdminDetection onToast={vi.fn()} />)
+    expect((await screen.findByTestId('less-sensitive-row')).textContent).toBe('vCPU of Deployment orders / search on lakehouse-prod. People dismissed 3 of 4 in 30 days: only a move of 0.6 vCPU or more is raised, once the open one ends.')
+  })
+
   it('takes a fraction only where the option does', () => {
     const o = detection().options
     expect(detectionProblem(0.25, o[4]!)).toBe('')

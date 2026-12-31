@@ -31,7 +31,8 @@ export interface SignatureVersion {
   appliesKind?: string
   appliesNamespace?: string
   appliesSelector?: string
-  detector: 'invariant-break' | 'query' | 'target-not-scraped'
+  /** invariant-break, query, target-not-scraped, or one of the profile tests (rising-floor, level-shift…). */
+  detector: string
   metric?: string
   condition?: string
   fires: string
@@ -82,6 +83,13 @@ export interface SignatureRow {
   stateReason?: string
   createdAt: string
   createdBy?: string
+  /** Why its metric would predict the problem, as the agent that suggested it from a case says, and that agent's run (MX-29): to those who read the cases. */
+  suggestion?: string
+  suggestionRun?: string
+  /** Suggested, and no SuperAdmin has promoted or dismissed it. */
+  waits?: boolean
+  /** Most of its firings were not followed, and nobody has kept it so since. */
+  scoresPoorly?: boolean
   newest: number
   inEffect?: number
   /** The version in effect, else the newest: its counts are the score. */
@@ -187,6 +195,11 @@ export function setSignatureState(id: string, to: SignatureState, reason: string
   return call(`${BASE}/${encodeURIComponent(id)}/state`, { method: 'POST', body: JSON.stringify({ to, reason }) })
 }
 
+/** Keeps a signature that scores poorly as it is: it is offered for review again after five more firings that nothing followed. */
+export function keepScore(id: string): Promise<SignatureDetail> {
+  return call(`${BASE}/${encodeURIComponent(id)}/score`, { method: 'POST', body: '{}' })
+}
+
 export function startBacktest(id: string, cluster: string): Promise<SignatureBacktest> {
   return call(`${BASE}/${encodeURIComponent(id)}/backtests`, { method: 'POST', body: JSON.stringify({ cluster }) })
 }
@@ -220,6 +233,18 @@ export function appliesWords(v: Pick<SignatureVersion, 'appliesKind' | 'appliesN
   return s
 }
 
+/** What each of the profile tests sees, in words. */
+const TEST_WORDS: Record<string, string> = {
+  'constant-break': 'A change from a constant',
+  'rate-above-history': 'A rate above its history',
+  'seasonal-departure': 'A departure from its usual hours',
+  'level-shift': 'A move to another level',
+  'rising-floor': 'Its lowest points keep rising',
+  'not-coming-back': 'A rise that does not come back',
+  'flat-top': 'Staying at its highest',
+  'trend-to-limit': 'A course to its limit',
+}
+
 /** What fires it, in words. */
 export function firesOnWords(v: Pick<SignatureVersion, 'detector' | 'condition'>): string {
   switch (v.detector) {
@@ -228,6 +253,7 @@ export function firesOnWords(v: Pick<SignatureVersion, 'detector' | 'condition'>
     case 'target-not-scraped':
       return 'No data'
     default:
+      if (TEST_WORDS[v.detector]) return TEST_WORDS[v.detector]!
       return 'A condition of its own'
   }
 }

@@ -103,6 +103,7 @@ import { useAIOpsItem } from '../../lib/aiopsItem'
 import { caseLink } from '../../lib/peek'
 import { dateInputValue, fmtAge, fmtClock, fmtTs } from '../../lib/format'
 import { alertsHref, useRoute, aiHref } from '../../lib/router'
+import { categoryWords } from '../../lib/rca'
 import { openWatson } from '../../lib/watsonFill'
 import { Drawer } from '../Drawer'
 import { Select } from '../Select'
@@ -116,6 +117,7 @@ import { RunInWatson } from '../Sherlock'
 import { ConflictDialog, InPlace, useConflict, type ConflictChoice } from './InPlace'
 import { NewCaseDrawer, prefillOf } from './NewCase'
 import { ObjectLink } from './ObjectLink'
+import { RCAWhen } from './RCAWhen'
 import { errText, KNOWN_STATUS, knownTone, PRIORITIES, PRIORITY, priorityTone, Tag, who } from './parts'
 
 /** How often a case being analysed is read again. */
@@ -192,13 +194,13 @@ const fromDraft = (d?: CaseDraft): Writing => ({
   reply: d?.reply ?? '',
   fix: d?.fix ?? '',
   close: { outcome: isOutcome(d?.close?.outcome) ? d.close.outcome : '', explanation: d?.close?.explanation ?? '', original: d?.close?.original ?? '' },
-  rca: { cause: d?.rca?.cause ?? '', prevention: d?.rca?.prevention ?? '', text: d?.rca?.text ?? '' },
+  rca: { cause: d?.rca?.cause ?? '', prevention: d?.rca?.prevention ?? '', text: d?.rca?.text ?? '', began: d?.rca?.began, category: d?.rca?.category },
 })
 
 const blank = (c?: Case): Writing => fromDraft(c?.draft)
 
 /** Whether a draft holds anything. */
-const drafted = (d?: CaseDraft) => !!d && !!(d.reply || d.fix || d.close?.explanation || d.close?.outcome || d.rca?.cause || d.rca?.prevention || d.rca?.text)
+const drafted = (d?: CaseDraft) => !!d && !!(d.reply || d.fix || d.close?.explanation || d.close?.outcome || d.rca?.cause || d.rca?.prevention || d.rca?.text || d.rca?.began || d.rca?.category)
 
 /** A draft's parts as they read, for a conflict and for those who only read the case. */
 function DraftParts({ d, testId }: { d: CaseDraft; testId?: string }) {
@@ -207,6 +209,8 @@ function DraftParts({ d, testId }: { d: CaseDraft; testId?: string }) {
     ['What was done', d.fix],
     [d.close?.outcome && isOutcome(d.close.outcome) ? `Close as ${OUTCOMES[d.close.outcome].toLowerCase()}` : 'Close', d.close?.explanation],
     ['Cause', d.rca?.cause],
+    ['When it began', d.rca?.began ? fmtTs(d.rca.began) : undefined],
+    ['Root-cause category', categoryWords(d.rca?.category)],
     ['Prevention', d.rca?.prevention],
     ['Notes', d.rca?.text],
   ]
@@ -230,13 +234,13 @@ const changedBy = (by: string | undefined, what: string, at: string | undefined)
 /** How a field edited in place is named in a conflict. */
 const FIELD_NAME: Record<CaseField, string> = { title: 'the title', detail: 'the detail', cluster: 'the cluster', resource: 'what it is about', incident: 'the incident number' }
 
-const hasRCA = (r: Completion) => !!(r.cause.trim() || r.prevention.trim() || r.text?.trim())
+const hasRCA = (r: Completion) => !!(r.cause.trim() || r.prevention.trim() || r.text?.trim() || r.began || r.category)
 
 const asDraft = (w: Writing): CaseDraft => ({
   reply: w.reply.trim() || undefined,
   fix: w.fix.trim() || undefined,
   close: w.close.outcome || w.close.explanation.trim() ? { outcome: w.close.outcome, explanation: w.close.explanation.trim(), original: caseNumber(w.close.original) ? `C-${caseNumber(w.close.original)}` : undefined } : undefined,
-  rca: hasRCA(w.rca) ? { cause: w.rca.cause, prevention: w.rca.prevention, text: w.rca.text } : undefined,
+  rca: hasRCA(w.rca) ? { cause: w.rca.cause, prevention: w.rca.prevention, text: w.rca.text, began: w.rca.began, category: w.rca.category } : undefined,
 })
 
 type Panel = '' | 'close' | 'reopen' | 'skip' | 'merge'
@@ -1243,6 +1247,18 @@ function CaseBody({
             )}
             <dt>Cause</dt>
             <dd style={{ whiteSpace: 'pre-wrap' }}>{c.rca.cause}</dd>
+            {c.rca.began && (
+              <>
+                <dt>Began</dt>
+                <dd data-testid="case-rca-began">{fmtTs(c.rca.began)}</dd>
+              </>
+            )}
+            {c.rca.category && (
+              <>
+                <dt>Category</dt>
+                <dd data-testid="case-rca-category">{categoryWords(c.rca.category)}</dd>
+              </>
+            )}
             {c.rca.prevention && (
               <>
                 <dt>Prevention</dt>
@@ -1682,7 +1698,13 @@ function CloseForm({ c, busy, writing, onWriting, onCancel, act, err, onDone }: 
             rca={writing.rca}
             onRCA={(rca) => onWriting({ ...writing, rca })}
             // The agent's draft, as it is when it comes: its fix fills What was done only when nothing is written there.
-            onDrafted={(d) => onWriting((w) => ({ ...w, fix: w.fix.trim() ? w.fix : d.fix || w.fix, rca: { ...w.rca, cause: d.cause, prevention: d.prevention, text: w.rca.text?.trim() ? w.rca.text : d.text || w.rca.text } }))}
+            onDrafted={(d) =>
+              onWriting((w) => ({
+                ...w,
+                fix: w.fix.trim() ? w.fix : d.fix || w.fix,
+                rca: { ...w.rca, cause: d.cause, prevention: d.prevention, text: w.rca.text?.trim() ? w.rca.text : d.text || w.rca.text, began: d.began ?? w.rca.began, category: d.category ?? w.rca.category },
+              }))
+            }
           />
         )
       case 'knownIssue':
@@ -1770,7 +1792,7 @@ function FixFields({ c, busy, text, onText, rca, onRCA, onDrafted, onCancel, act
   const ready = !!text.trim() && (!withRCA || !!rca.cause.trim())
   const save = () =>
     void act(
-      () => fixCase(c.id, text.trim(), withRCA ? { cause: rca.cause.trim(), prevention: rca.prevention.trim(), text: (rca.text ?? '').trim() } : undefined, keep, waits && noValidation),
+      () => fixCase(c.id, text.trim(), withRCA ? { cause: rca.cause.trim(), prevention: rca.prevention.trim(), text: (rca.text ?? '').trim(), began: rca.began, category: rca.category } : undefined, keep, waits && noValidation),
       (v) => `${v.id} is fixed.`,
       onDone,
       true,
@@ -1822,6 +1844,7 @@ function FixFields({ c, busy, text, onText, rca, onRCA, onDrafted, onCancel, act
         {withRCA ? 'Cause (required)' : 'Cause'}
         <textarea className="cs-ta" value={rca.cause} maxLength={4000} onChange={(e) => set('cause', e.target.value)} data-testid="case-rca-cause" />
       </label>
+      <RCAWhen rca={rca} onRCA={onRCA} testId="case-rca" />
       <label className="cs-lbl">
         Prevention
         <textarea className="cs-ta" style={{ minHeight: 56 }} value={rca.prevention} maxLength={4000} onChange={(e) => set('prevention', e.target.value)} data-testid="case-rca-prevention" />

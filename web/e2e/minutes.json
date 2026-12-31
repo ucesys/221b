@@ -37,6 +37,7 @@
   "inbox.spec.ts": 0.8,
   "install-monitoring.spec.ts": 0.1,
   "knowledge.spec.ts": 1.4,
+  "learning.spec.ts": 0.8,
   "live.spec.ts": 0.6,
   "loading.spec.ts": 3.1,
   "metrics-off.spec.ts": 0.0,

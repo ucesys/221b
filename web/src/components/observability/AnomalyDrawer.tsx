@@ -38,6 +38,7 @@ import {
   expectedDone,
   findingLine,
   leakText,
+  lessSensitiveWords,
   mayDismiss,
   OUTCOME_WORDS,
   peersSayMore,
@@ -493,6 +494,7 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
             )}
           </section>
         )}
+        <PastCases a={a} />
         <Beside a={a} />
         <section aria-label="What is known">
           <h2 className="rk-h" style={{ margin: '0 0 8px' }}>
@@ -516,6 +518,12 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
                 </>
               )}
             </dd>
+            {a.lessSensitive && (
+              <>
+                <dt style={dt}>Less sensitive here</dt>
+                <dd data-testid="anomaly-less-sensitive">{lessSensitiveWords(a.lessSensitive)}</dd>
+              </>
+            )}
             {podsText(a.finding) && (
               <>
                 <dt style={dt}>Pods</dt>
@@ -599,5 +607,43 @@ export function AnomalyDrawer({ id, clusterName, onClose, onToast, onChanged }: 
         {!a.mayAct && a.type === 'anomaly' && <p style={{ margin: 0, fontSize: 12, color: 'var(--fg3)' }}>The people who work the cases act on it: an Admin or a SuperAdmin, unless the chart says otherwise.</p>}
       </div>
     </Drawer>
+  )
+}
+
+/** The completed cases it resembles (MX-30), as SimilarCases draws them: what caused each and what fixed it. */
+function PastCases({ a }: { a: AnomalyDetail }) {
+  if (!a.similarCases?.length && !a.similarUnread) return null
+  return (
+    <section aria-label="Past cases like it" data-testid="anomaly-similar">
+      <h2 className="rk-h" style={{ margin: '0 0 8px' }}>
+        Past cases like it
+      </h2>
+      {a.similarUnread && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }}>{a.similarUnread}</p>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {(a.similarCases ?? []).map((c) => (
+          <div key={c.case} className="rk-card" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }} data-testid="anomaly-similar-case" data-case={c.case}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 8 }}>
+              <a className="rk-link" {...caseLink(Number(c.case.replace(/^C-/, '')))} style={{ fontWeight: 600 }}>
+                {c.case}
+              </a>
+              <span>{c.title}</span>
+              <span style={{ marginLeft: 'auto', color: 'var(--fg3)' }}>closed {fmtTs(c.closedAt)}</span>
+            </div>
+            {c.cause && (
+              <div style={{ whiteSpace: 'pre-wrap' }}>
+                <b>Cause:</b> {c.cause}
+              </div>
+            )}
+            {c.fix && (
+              <div style={{ whiteSpace: 'pre-wrap' }}>
+                <b>Fix:</b> {c.fix}
+              </div>
+            )}
+            <div style={{ color: 'var(--fg3)' }}>Moved the same way before it: {c.shared.map((x) => x.title).join(', ')}</div>
+          </div>
+        ))}
+      </div>
+      {!!a.similarCases?.length && <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--fg3)' }}>Their metrics moved the same way before the problem. That does not say the cause is the same.</p>}
+    </section>
   )
 }

@@ -351,6 +351,34 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     expect(rca).not.toHaveProperty('fix')
   })
 
+  it('sends when the problem really began and its category with the RCA, and shows them on the case (MX-29)', async () => {
+    vi.mocked(api.fetchCase).mockResolvedValue(kase({ rcaRequired: true }))
+    vi.mocked(api.fixCase).mockResolvedValue(kase({ status: 'closed', outcome: 'fix', pending: false }))
+    const { unmount } = render(<CaseDrawer id="12" onClose={() => undefined} onToast={() => undefined} />)
+    await closeAs('fix')
+    fireEvent.change(screen.getByTestId('case-fix-text'), { target: { value: 'Rolled back.' } })
+    fireEvent.change(screen.getByTestId('case-rca-cause'), { target: { value: 'A leak.' } })
+    const began = new Date(2026, 10, 3, 2, 25)
+    fireEvent.change(screen.getByTestId('case-rca-began'), { target: { value: '2026-11-03T02:25' } })
+    fireEvent.change(screen.getByTestId('case-rca-category'), { target: { value: 'software-defect' } })
+    expect((screen.getByTestId('case-rca-category') as HTMLSelectElement).options).toHaveLength(13)
+    fireEvent.click(screen.getByTestId('case-fix-save'))
+    await waitFor(() => expect(api.fixCase).toHaveBeenCalled())
+    expect(vi.mocked(api.fixCase).mock.calls.at(-1)![2]).toEqual({ cause: 'A leak.', prevention: '', text: '', began: began.toISOString(), category: 'software-defect' })
+    unmount()
+    vi.mocked(api.fetchCase).mockResolvedValue(
+      kase({
+        status: 'closed',
+        outcome: 'fix',
+        pending: false,
+        rca: { case: 'C-12', title: 'x', cause: 'A leak.', fix: 'Rolled back.', prevention: '', by: 'Ann', at: '2026-11-03T04:00:00Z', began: began.toISOString(), category: 'software-defect' },
+      }),
+    )
+    render(<CaseDrawer id="12" onClose={() => undefined} onToast={() => undefined} />)
+    expect((await screen.findByTestId('case-rca-category')).textContent).toBe('Software defect')
+    expect(screen.getByTestId('case-rca-began').textContent).toContain('2:25')
+  })
+
   it('closes an agent-found case as fixed without validation when the person ticks it (CF-109)', async () => {
     // A case a person opened waits for no run: the option is not offered.
     vi.mocked(api.fetchCase).mockResolvedValue(kase({ allowedOutcomes: HUMAN }))

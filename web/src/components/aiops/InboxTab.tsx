@@ -27,6 +27,7 @@ import { CaseDrawer, useNow } from './CaseDrawer'
 import { ApprovalDrawer, KnowledgeDrawer } from './InboxDrawers'
 import { InboxPicks, type InboxPicking } from './InboxPicks'
 import { approvalId, filterRows, INBOX_COLUMNS, pendingByKind, rowLabel, rowTerms, type InboxFilter, type InboxRow, type Origin, type Show } from './inboxRows'
+import { InboxSignatureDrawer } from './InboxSignatureDrawer'
 import { KnownDrawer } from './KnownTab'
 import { NewReport } from './NewReport'
 import { isPriority, PRIORITY_FILTERS } from './parts'
@@ -319,6 +320,7 @@ export function InboxTab({ route, access, onToast, alerts, clusterName }: { rout
       {openKind === 'approval' && openId && <ApprovalDrawer key={openId} id={openId} row={inbox.approvals?.items.find((a) => approvalId(a) === openId)} loaded={inbox.loaded} onClose={close} onDecided={() => reload('approval')} />}
       {openKind === 'known' && openId && <KnownDrawer key={openId} id={openId} from={0} operator={access.operator} onClose={close} onSaved={() => reload('known')} onToast={onToast} />}
       {openKind === 'rule' && openId && <InboxSuggestionDrawer key={openId} id={openId} onClose={close} onDone={() => reload('rule')} onToast={onToast} />}
+      {openKind === 'signature' && openId && <InboxSignatureDrawer key={openId} id={openId} onClose={close} onDone={() => reload('signature')} onToast={onToast} />}
       {openKind === 'knowledge' && openId && (
         <KnowledgeDrawer
           key={openId}

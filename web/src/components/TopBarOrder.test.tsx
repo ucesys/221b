@@ -13,7 +13,7 @@ import type { AlertRow } from '../api/types'
 
 // What the Inbox has pending for the person, as each test sets it.
 let counts: InboxCounts
-const none: InboxCounts = { total: 0, byKind: { case: 0, proposal: 0, approval: 0, known: 0, knowledge: 0, rule: 0 }, p0: 0, p1: 0 }
+const none: InboxCounts = { total: 0, byKind: { case: 0, proposal: 0, approval: 0, known: 0, knowledge: 0, rule: 0, signature: 0 }, p0: 0, p1: 0 }
 
 vi.mock('./aiops/useInbox', async (original) => ({
   ...(await original<typeof import('./aiops/useInbox')>()),
@@ -86,7 +86,7 @@ beforeEach(() => {
       unobserve() {}
     },
   )
-  counts = { total: 3, byKind: { case: 2, proposal: 1, approval: 0, known: 0, knowledge: 0, rule: 0 }, p0: 0, p1: 0 }
+  counts = { total: 3, byKind: { case: 2, proposal: 1, approval: 0, known: 0, knowledge: 0, rule: 0, signature: 0 }, p0: 0, p1: 0 }
   setPref('221b.last-area', 'kubernetes')
   setPref('221b.nodes-area', 'kubernetes')
   setup = null
@@ -218,7 +218,7 @@ describe('the bell is the Inbox’s (CF-80)', () => {
 
   it('shows a mark that the count is not known, on the tab and on the bell, while the Inbox cannot be read (DB-15)', () => {
     // The numbers are of what was last read: nothing shows them.
-    counts = { total: 3, byKind: { case: 2, proposal: 1, approval: 0, known: 0, knowledge: 0, rule: 0 }, p0: 1, p1: 0, unknown: true }
+    counts = { total: 3, byKind: { case: 2, proposal: 1, approval: 0, known: 0, knowledge: 0, rule: 0, signature: 0 }, p0: 1, p1: 0, unknown: true }
     expect(bellOf(counts)).toEqual({ state: 'unknown', text: 'What waits for you is not known: the database is unavailable. Open AIOps › Inbox' })
     // Nothing read at all: still unknown, never "Nothing waiting for you".
     expect(bellOf({ ...none, unknown: true }).state).toBe('unknown')
