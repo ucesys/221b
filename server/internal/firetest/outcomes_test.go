@@ -270,3 +270,39 @@ func TestTheFirstOutcomeOfAnySource(t *testing.T) {
 		t.Fatalf("no source is no error: %v %v", ok, err)
 	}
 }
+
+// A profile test judges a workload, so its warning is about the workload,
+// and what follows is seen on its pods: the kill of one executor is the
+// StatefulSet's, and so is its backtest's count. Such a warning was never
+// followed, and its backtest counted none.
+func TestAWorkloadsOutcomeIsSeenOnItsPods(t *testing.T) {
+	s := newStore(t, []string{"leak-day"})
+	s.c.set(zero)
+	f := StoreOutcomes(s.q, 30*time.Second)
+	from := zero.Add(-6 * time.Hour)
+	engine := Object{Kind: "StatefulSet", Namespace: "analytics", Name: "engine-executor"}
+	for _, kind := range []string{OutcomeOOMKilled, OutcomeRestarted} {
+		pod, ok, err := f.Seen(context.Background(), "", Object{Kind: "Pod", Namespace: "analytics", Name: "engine-executor-2"}, []OutcomeSpec{{Kind: kind}}, from, zero)
+		if err != nil || !ok {
+			t.Fatalf("%s on the pod: %v %v", kind, ok, err)
+		}
+		got, ok, err := f.Seen(context.Background(), "", engine, []OutcomeSpec{{Kind: kind}}, from, zero)
+		if err != nil || !ok || !got.At.Equal(pod.At) || got.Kind != kind {
+			t.Errorf("%s on the workload: %+v %v %v, want the pod's at %s", kind, got, ok, err, pod.At)
+		}
+	}
+	other := engine
+	other.Name = "engine"
+	if got, ok, err := f.Seen(context.Background(), "", other, []OutcomeSpec{{Kind: OutcomeOOMKilled}}, from, zero); err != nil || ok {
+		t.Errorf("a workload with no such pod: %+v %v %v", got, ok, err)
+	}
+	// The backtest of a warning on the workload itself.
+	spec := Spec{Detector: DetectorRisingFloor, Metric: "container_memory_working_set_bytes", AppliesKind: "StatefulSet", AppliesNamespace: "analytics", Outcomes: []OutcomeSpec{{Kind: OutcomeOOMKilled}}}
+	hook := func(context.Context, Querier, Spec, time.Time, time.Time, time.Duration, time.Duration) ([]Hit, error) {
+		return []Hit{{Object: engine, At: from}}, nil
+	}
+	r, err := BacktestOptions{ProfileTest: hook}.Backtest(context.Background(), s.q, spec, f, 5*time.Hour, zero.Add(-20*time.Hour), zero, 30*time.Second)
+	if err != nil || r.Fired != 1 || r.Followed != 1 || r.MedianLead < 4*time.Hour {
+		t.Errorf("the backtest: %+v %v, want one, followed", r, err)
+	}
+}

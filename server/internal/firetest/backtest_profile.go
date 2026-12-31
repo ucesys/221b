@@ -73,7 +73,7 @@ func (o BacktestOptions) Backtest(ctx context.Context, q Querier, spec Spec, out
 		return Result{}, err
 	}
 	began := firstOfRuns(hits, step, start, to, within)
-	began = applying(spec, began)
+	began = judged(spec, began)
 	groups := group(began)
 	changes, err := pastChanges(ctx, q, start.Add(-settle), to, scrapeOr(scrape))
 	if err != nil {
@@ -106,6 +106,20 @@ func (o BacktestOptions) Backtest(ctx context.Context, q Querier, spec Spec, out
 	}
 	r.MedianLead = median(leads)
 	return r, nil
+}
+
+// judged keeps the hits on what the signature applies to. The profile tests
+// judge a workload, its pods' series pooled, and their replay has asked
+// already whether the signature takes it: such a hit is kept, where
+// applying would look for a pod.
+func judged(spec Spec, hits []Hit) []Hit {
+	var out []Hit
+	for _, h := range hits {
+		if slices.Contains(workloadKinds, h.Object.Kind) || len(applying(spec, []Hit{h})) > 0 {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // firstOfRuns are the hits that begin a firing: an object's first hit

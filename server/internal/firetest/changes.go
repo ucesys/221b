@@ -100,6 +100,9 @@ func (ix changeIndex) underWay(g []Hit) bool {
 			ks = append(ks, changeKey("Pod", o.Namespace, o.Name))
 		case "Node":
 			ks = append(ks, changeKey("Node", "", o.Name))
+		default:
+			// A workload itself, as a profile test judges it.
+			ks = append(ks, changeKey(o.Kind, o.Namespace, o.Name))
 		}
 		if o.WorkloadKind != "" {
 			ks = append(ks, changeKey(o.WorkloadKind, o.Namespace, o.WorkloadName))

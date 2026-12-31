@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -69,14 +70,24 @@ func (f *Finder) Seen(ctx context.Context, cluster string, obj Object, specs []O
 		}
 	}
 	var errs []error
+	// A workload's outcome is one of its pods', as they were when the
+	// warning began: a profile test judges the workload, and what is
+	// killed or restarts is a pod.
+	objs := []Object{obj}
 	if f.Store != nil {
 		q, scrape, err := f.Store(ctx, cluster)
+		if err == nil && slices.Contains(workloadKinds, obj.Kind) {
+			var pods []Object
+			if pods, err = podsOf(ctx, q, obj, from); err == nil && len(pods) > 0 {
+				objs = pods
+			}
+		}
 		switch {
 		case errors.Is(err, metrics.ErrNoSource) || errors.Is(err, metrics.ErrDisabled):
 		case err != nil:
 			errs = append(errs, err)
 		default:
-			s, ok, err := storeSeen(ctx, q, scrapeOr(scrape), obj, specs, from, to)
+			s, ok, err := storeSeen(ctx, q, scrapeOr(scrape), objs, specs, from, to)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -88,7 +99,9 @@ func (f *Finder) Seen(ctx context.Context, cluster string, obj Object, specs []O
 		if err != nil {
 			errs = append(errs, err)
 		}
-		keep(historySeen(alerts, obj, specs))
+		for _, o := range objs {
+			keep(historySeen(alerts, o, specs))
+		}
 	}
 	if f.Cache != nil {
 		if c := f.Cache(cluster); c != nil && c.Complete() {
@@ -96,7 +109,9 @@ func (f *Finder) Seen(ctx context.Context, cluster string, obj Object, specs []O
 			if f.Now != nil {
 				now = f.Now
 			}
-			keep(cacheSeen(c, now(), obj, specs, from, to))
+			for _, o := range objs {
+				keep(cacheSeen(c, now(), o, specs, from, to))
+			}
 		}
 	}
 	if found {
@@ -112,13 +127,20 @@ func within(t, from, to time.Time) bool { return t.After(from) && !t.After(to) }
 
 // storeSeen looks for the outcomes in the store, over from to to at the
 // scrape interval.
-func storeSeen(ctx context.Context, q Querier, scrape time.Duration, obj Object, specs []OutcomeSpec, from, to time.Time) (Seen, bool, error) {
+func storeSeen(ctx context.Context, q Querier, scrape time.Duration, objs []Object, specs []OutcomeSpec, from, to time.Time) (Seen, bool, error) {
 	var best Seen
 	found := false
 	for _, sp := range specs {
-		s, ok, err := storeOne(ctx, q, scrape, obj, sp, from, to)
-		if err != nil {
-			return Seen{}, false, err
+		var s Seen
+		ok := false
+		for _, some := range chunked(objs, batch) {
+			x, seen, err := storeOne(ctx, q, scrape, some, sp, from, to)
+			if err != nil {
+				return Seen{}, false, err
+			}
+			if seen && (!ok || x.At.Before(s.At)) {
+				s, ok = x, true
+			}
 		}
 		if ok && (!found || s.At.Before(best.At)) {
 			best, found = s, true
@@ -127,10 +149,60 @@ func storeSeen(ctx context.Context, q Querier, scrape time.Duration, obj Object,
 	return best, found, nil
 }
 
-func storeOne(ctx context.Context, q Querier, scrape time.Duration, obj Object, sp OutcomeSpec, from, to time.Time) (Seen, bool, error) {
+// podsOf are a workload's pods at a moment, from kube-state-metrics, each
+// with its node: a Deployment's through its ReplicaSets, a CronJob's
+// through its Jobs.
+func podsOf(ctx context.Context, q Querier, obj Object, at time.Time) ([]Object, error) {
+	kind, names := obj.Kind, []string{obj.Name}
+	through := func(metric, label, of string) error {
+		res, err := q.Query(ctx, metric+"{"+oneOf("namespace", []string{obj.Namespace})+", "+oneOf("owner_kind", []string{obj.Kind})+", "+oneOf("owner_name", []string{obj.Name})+"}", at)
+		if err != nil {
+			return err
+		}
+		kind, names = of, nil
+		for _, s := range res.Series {
+			names = append(names, s.Labels[label])
+		}
+		return nil
+	}
+	var err error
+	switch obj.Kind {
+	case "Deployment":
+		err = through("kube_replicaset_owner", "replicaset", "ReplicaSet")
+	case "CronJob":
+		err = through("kube_job_owner", "job_name", "Job")
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Object
+	seen := map[string]bool{}
+	for _, some := range chunked(names, batch) {
+		res, err := q.Query(ctx, "kube_pod_info{"+oneOf("namespace", []string{obj.Namespace})+", "+oneOf("created_by_kind", []string{kind})+", "+oneOf("created_by_name", some)+"}", at)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range res.Series {
+			if n := s.Labels["pod"]; n != "" && !seen[n] {
+				seen[n] = true
+				out = append(out, Object{Cluster: obj.Cluster, Kind: "Pod", Namespace: obj.Namespace, Name: n, Node: s.Labels["node"], WorkloadKind: obj.Kind, WorkloadName: obj.Name})
+			}
+		}
+	}
+	return out, nil
+}
+
+// storeOne looks for one outcome on an object, or on a workload's pods,
+// which are all of its namespace.
+func storeOne(ctx context.Context, q Querier, scrape time.Duration, objs []Object, sp OutcomeSpec, from, to time.Time) (Seen, bool, error) {
+	obj := objs[0]
 	pod := obj.Kind == "Pod" && obj.Namespace != "" && obj.Name != ""
+	names := make([]string, len(objs))
+	for i, o := range objs {
+		names[i] = o.Name
+	}
 	podSel := func(metric, extra string) string {
-		s := metric + "{" + oneOf("namespace", []string{obj.Namespace}) + ", " + oneOf("pod", []string{obj.Name})
+		s := metric + "{" + oneOf("namespace", []string{obj.Namespace}) + ", " + oneOf("pod", names)
 		if extra != "" {
 			s += ", " + extra
 		}
@@ -200,7 +272,23 @@ func storeOne(ctx context.Context, q Querier, scrape time.Duration, obj Object, 
 			}
 			node = info[podRef{obj.Namespace, obj.Name}].node
 		}
-		return nodeNotReady(ctx, q, scrape, node, OutcomeNodeNotReady, from, to)
+		best, found := Seen{}, false
+		nodes := []string{node}
+		for _, o := range objs[1:] {
+			if o.Node != "" && !slices.Contains(nodes, o.Node) {
+				nodes = append(nodes, o.Node)
+			}
+		}
+		for _, n := range nodes {
+			s, ok, err := nodeNotReady(ctx, q, scrape, n, OutcomeNodeNotReady, from, to)
+			if err != nil {
+				return Seen{}, false, err
+			}
+			if ok && (!found || s.At.Before(best.At)) {
+				best, found = s, true
+			}
+		}
+		return best, found, nil
 	case OutcomeQuery:
 		if sp.Query == "" {
 			return Seen{}, false, nil
@@ -211,7 +299,7 @@ func storeOne(ctx context.Context, q Querier, scrape time.Duration, obj Object, 
 		}
 		var best time.Time
 		for _, s := range ss {
-			if !about(s.Labels, obj) {
+			if !slices.ContainsFunc(objs, func(o Object) bool { return about(s.Labels, o) }) {
 				continue
 			}
 			for _, p := range s.Points {
@@ -363,7 +451,7 @@ func oomSeen(restarts, last, now []*metrics.Series, from time.Time) (Seen, bool,
 			continue
 		}
 		for _, l := range last {
-			if l.Labels["container"] != r.Labels["container"] || l.Labels["uid"] != r.Labels["uid"] {
+			if l.Labels["pod"] != r.Labels["pod"] || l.Labels["container"] != r.Labels["container"] || l.Labels["uid"] != r.Labels["uid"] {
 				continue
 			}
 			for _, p := range l.Points {
