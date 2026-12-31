@@ -104,7 +104,7 @@ func (w *wiring) wireAPI() error {
 		Standby:                 w.activity.Standby,
 		Proxies:                 proxies,
 		ProxyToken:              cfg.ProxyToken,
-		Ready:                   w.cluster.Ready,
+		Ready:                   func() bool { return w.cluster.Ready() && w.store.Built() },
 		UI:                      ui.Handler(),
 		Logger:                  w.log.With("component", "http"),
 		AllowedHosts:            cfg.AllowedHosts,

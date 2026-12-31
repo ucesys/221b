@@ -1250,6 +1250,11 @@ func encodeRows(ev Rows, usage []keyedUsage) []byte {
 	return b.Bytes()
 }
 
+// Built says whether the first rows have been built from the cluster's
+// first list: until then every view is empty, and a page would say that
+// the cluster has no nodes.
+func (s *Store) Built() bool { return s.isBuilt() }
+
 func (s *Store) isBuilt() bool {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()

@@ -404,7 +404,14 @@ func TestNoRowsBeforeSync(t *testing.T) {
 	src.SetInfo(func(i *kube.Info) { i.Synced = true })
 	src.Put(pod("default", "p", "a"))
 	s.Notify(listed())
+	// Listed, and no row built yet: the console is not ready (/readyz).
+	if s.Built() {
+		t.Fatal("built before the first rows")
+	}
 	s.Process()
+	if _, ok := s.Row(ViewNodes, "a"); !ok || !s.Built() {
+		t.Fatalf("after the first rows: a node %v, built %v", ok, s.Built())
+	}
 	got := take(t, sub)
 	if len(got.rows) != 2 || len(got.rows[0].Upserts) != 1 || len(got.rows[1].Upserts) != 1 {
 		t.Fatalf("got %+v", got)
