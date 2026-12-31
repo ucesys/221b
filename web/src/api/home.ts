@@ -153,6 +153,46 @@ export interface HomeAttention {
   noWatch?: string
   /** The person only reads: every step is Open. */
   reads?: boolean
+  /** How many alerts and anomalies came and went since the person was last here. */
+  cleared?: number
+  /** What is to come, the soonest first. */
+  coming?: HomeDue[]
+  /** What the agents did since the person was last here: for who sees every namespace. */
+  agents?: HomeDid[]
+  /** What was spent today, in dollars; none while costs are hidden. */
+  spentUSD?: number
+  /** What there is to do when no row is left. */
+  quiet?: HomeQuiet
+}
+
+/** A line of Coming up. */
+export interface HomeDue {
+  at: string
+  /** By that time, and maybe sooner. */
+  by?: boolean
+  text: string
+  note?: string
+  cluster?: string
+  clusterName?: string
+  kind: HomeKind | 'job' | 'cluster' | 'object'
+  id?: string
+  ref?: string
+  object?: HomeObject
+}
+
+/** A line of What the agents did; kind and id are the run that failed. */
+export interface HomeDid {
+  agent: string
+  text: string
+  failed?: boolean
+  kind?: 'run' | 'anomalies' | string
+  id?: string
+}
+
+/** What a quiet day has: the oldest cases of P3 and P4, and releases with a newer image published. */
+export interface HomeQuiet {
+  cases: { id: string; number: number; title: string; priority: number; cluster?: string; object?: HomeObject; created: string }[]
+  images: { cluster: string; namespace: string; release: string; image: string; runs: string; newer: string }[]
 }
 
 export interface HomeAnswer {

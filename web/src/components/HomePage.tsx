@@ -1,18 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useHome, useHomeDay, type HomeAttention, type HomeProblem } from '../api/home'
 import type { Me } from '../api/types'
-import { headline, lessLinks, newLine, unreadText } from '../lib/home'
+import { headline, lessLinks, newLine, objectWords, unreadText } from '../lib/home'
 import { adminHref } from '../lib/router'
 import { useLastHere } from '../lib/visit'
+import { HomeAgents, HomeComing, HomeQuietList } from './home/HomeAside'
+import { HomeAsk } from './home/HomeAsk'
 import { HomeClusters, HomeNamespaces, HomeNow } from './home/HomeDay'
 import { HomeRow } from './home/HomeRow'
 import { Loading } from './Loading'
+import { useSherlockApi } from './sherlockContext'
 
 interface Props {
   me: Me | null
   now: number
   /** AI is on: without it no cause is promised. */
   ai?: boolean
+  /** The cluster chosen in the top bar, which a question at the top is about. */
+  clusterName?: string
 }
 
 /** May this person add and edit clusters: a SuperAdmin, as on Administration › Clusters. */
@@ -79,8 +84,22 @@ function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai
   const rows = all ? a.problems : a.problems.slice(0, SHOWN)
   const hidden = a.problems.length - rows.length
   const less = lessLinks(a)
+  const sherlock = useSherlockApi()
+  const ask = (p: HomeProblem) =>
+    sherlock.ask(
+      'What is the likely cause of this problem on Home, and what should be done about it?',
+      false,
+      {
+        problem: p.title,
+        objects: p.objects.slice(0, 10).map(objectWords).join(', '),
+        records: [...(p.cases ?? []).map((c) => c.id), ...(p.holds ?? []), p.ref ?? ''].filter((x, i, all) => x && all.indexOf(x) === i).join(', '),
+      },
+      p.cluster || undefined,
+    )
   // What of a cluster could not be read is said on its line; the rest here.
   const unread = a.unread.filter((u) => !u.cluster)
+  // Nothing left, and everything was read: what there is time for takes the list's place.
+  if (a.total === 0 && a.unread.length === 0 && a.quiet && a.quiet.cases.length + a.quiet.images.length > 0) return <HomeQuietList quiet={a.quiet} now={now} />
   return (
     <section className="rk-card" aria-labelledby="home-needs" data-testid="home-needs">
       <div className="rk-hm-head">
@@ -102,7 +121,7 @@ function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai
       ))}
       <div {...focus}>
         {rows.map((p, i) => (
-          <HomeRow key={p.key} p={p} open={isOpen(p.key)} onToggle={() => toggle(p.key)} first={i === 0} ai={ai} mayAct={!a.reads} now={now} onChanged={reload} />
+          <HomeRow key={p.key} p={p} open={isOpen(p.key)} onToggle={() => toggle(p.key)} first={i === 0} ai={ai} mayAct={!a.reads} now={now} onChanged={reload} onAsk={sherlock.available ? ask : undefined} />
         ))}
       </div>
       {a.problems.length === 0 && (
@@ -147,12 +166,18 @@ function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai
  * see it.
  * Adding and editing clusters is Administration › Clusters'.
  */
-export function HomePage({ me, now, ai = false }: Props) {
+export function HomePage({ me, now, ai = false, clusterName = '' }: Props) {
   const since = useLastHere(me?.user?.username, now)
   const { clusters, attention: a, loaded, error, reload } = useHome(true, since ? new Date(since).toISOString() : '')
   // One cluster has a line for each namespace, and its room beside them.
   const one = clusters.length === 1 ? clusters[0] : undefined
   const day = useHomeDay(!a || clusters.length === 0 ? '' : one ? 'namespaces' : 'clusters', one?.id ?? '')
+  const beside = a && (a.coming?.length || a.agents) && (
+    <>
+      <HomeComing coming={a.coming ?? []} now={now} />
+      {a.agents && <HomeAgents did={a.agents} spentUSD={a.spentUSD} since={since} now={now} limits={mayManage(me)} />}
+    </>
+  )
   return (
     <main className="rk-main rk-hm" data-testid="home">
       <div className="rk-hm-hero">
@@ -160,6 +185,7 @@ export function HomePage({ me, now, ai = false }: Props) {
           <h1 data-testid="home-headline">{!loaded || !a ? 'Home' : clusters.length === 0 ? 'No cluster yet' : headline(a)}</h1>
           {a && clusters.length > 0 && <p data-testid="home-newline">{newLine(a, since, now)}</p>}
         </div>
+        <HomeAsk clusterName={clusterName} />
       </div>
       {error && (
         <div className="rk-card" data-tone="err" style={{ padding: '10px 14px', fontSize: 13, color: 'var(--err)' }} role="alert">
@@ -185,7 +211,12 @@ export function HomePage({ me, now, ai = false }: Props) {
         <>
           {a && !one && (
             <>
-              <Needs a={a} me={me} ai={ai} now={now} reload={reload} />
+              <div className="rk-hm-two">
+                <div className="rk-hm-main">
+                  <Needs a={a} me={me} ai={ai} now={now} reload={reload} />
+                </div>
+                {beside && <div className="rk-hm-side">{beside}</div>}
+              </div>
               <HomeClusters a={a} clusters={clusters} day={day.value} error={day.error} since={since} now={now} manage={mayManage(me)} />
             </>
           )}
@@ -197,6 +228,7 @@ export function HomePage({ me, now, ai = false }: Props) {
               </div>
               <div className="rk-hm-side">
                 <HomeNow a={a} cluster={one} now={now} manage={mayManage(me)} />
+                {beside}
               </div>
             </div>
           )}

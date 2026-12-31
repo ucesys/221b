@@ -404,6 +404,11 @@ export function clusterHref(cluster: string, tab: Tab, path: string[] = [], para
   return prefix(cluster) + [tab, ...path.map(encodeURIComponent)].join('/') + query(params)
 }
 
+/** Home with this cluster chosen in the top bar. */
+export function homeHref(cluster: string): string {
+  return prefix(cluster) + 'home'
+}
+
 /**
  * The tabs of the Administration area, in order (RB-41; CU-18, 0.12.1):
  * Auth (Roles, Permissions, Users, Run profiles), AI (the agents' pages and AIOps'),

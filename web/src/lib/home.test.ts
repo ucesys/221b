@@ -17,6 +17,8 @@ import {
   marksText,
   momentText,
   namespaceNow,
+  dueLink,
+  dueWhen,
   newLine,
   nodeTone,
   peekOfObject,
@@ -170,11 +172,28 @@ describe('the heading (HM-12)', () => {
     expect(newLine(answer({ new: 3 }), Date.parse(at('17:52', 29)), NOW)).toBe('3 new since you were last here, yesterday at 17:52.')
     expect(newLine(answer(), Date.parse(at('05:10')), NOW)).toBe('Nothing new since you were last here, 05:10.')
     expect(newLine(answer({ new: 3 }), 0, NOW)).toBe('3 began in the last 24 hours.')
+    expect(newLine(answer({ new: 3, cleared: 1 }), Date.parse(at('17:52', 29)), NOW)).toBe('3 new since you were last here, yesterday at 17:52. One more came and cleared by itself.')
+    expect(newLine(answer({ cleared: 2 }), Date.parse(at('05:10')), NOW)).toBe('Nothing new since you were last here, 05:10. 2 came and cleared by themselves.')
   })
 
   it('says a moment beside now, and a span, in words', () => {
     expect([at('05:04'), at('16:40', 29), at('09:00', 26), at('09:00', 4)].map((t) => momentText(t, NOW))).toEqual(['05:04', 'yesterday at 16:40', 'Sat 09:00', 'Dec 4, 09:00'])
     expect([20_000, 60_000, 50 * 60_000, 14 * 3_600_000, 47 * 3_600_000, 49 * 3_600_000].map(spanText)).toEqual(['less than a minute', '1 minute', '50 minutes', '14 hours', '47 hours', '2 days'])
+  })
+})
+
+describe('coming up (HM-23)', () => {
+  it('says when in the fewest words', () => {
+    expect(dueWhen({ at: at('07:13'), by: true }, NOW)).toBe('by 07:13')
+    expect(dueWhen({ at: at('02:00', 31) }, NOW)).toBe('Thu 02:00')
+    expect(dueWhen({ at: at('10:00', 39) }, NOW)).toBe('Fri, Jan 8')
+  })
+  it('leads to the record', () => {
+    expect(dueLink({ at: '', text: '', kind: 'job', id: 'nightly-audit' })?.attrs.href).toBe('#/aiops/jobs/nightly-audit')
+    expect(dueLink({ at: '', text: '', kind: 'cluster', id: 'dev' })?.attrs.href).toBe('#/c/dev/cluster')
+    expect(dueLink({ at: '', text: '', kind: 'warning', id: 'anomaly/w1', ref: 'A-122' })).toMatchObject({ text: 'A-122' })
+    expect(dueLink({ at: '', text: '', kind: 'object', cluster: 'dev', object: { kind: 'Ingress', namespace: 'web', name: 'shop' } })?.text).toBe('Ingress web/shop')
+    expect(dueLink({ at: '', text: '', kind: 'object' })).toBeNull()
   })
 })
 

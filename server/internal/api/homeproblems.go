@@ -67,6 +67,17 @@ type homeAnswer struct {
 	NoWatch string       `json:"noWatch,omitempty"`
 	// Reads says the person only reads: every step is Open.
 	Reads bool `json:"reads,omitempty"`
+	// Cleared is how many alerts and anomalies came and went since the
+	// person was last here.
+	Cleared int `json:"cleared,omitempty"`
+	// Coming is what is to come, the soonest first; Agents what the agents
+	// did since the person was last here, for who sees every namespace; and
+	// SpentUSD what was spent today, none while costs are hidden.
+	Coming   []homeDue `json:"coming"`
+	Agents   []homeDid `json:"agents,omitempty"`
+	SpentUSD *float64  `json:"spentUSD,omitempty"`
+	// Quiet is what there is to do when no row is left.
+	Quiet *homeQuiet `json:"quiet,omitempty"`
 }
 
 // homeUnread is a source that could not be read, of a cluster or of all.
@@ -111,6 +122,8 @@ type homeConn struct {
 	up, lost bool
 	since    time.Time
 	message  string
+	// expires is when its credential does, where that is known.
+	expires *time.Time
 }
 
 func sinceOr(t, or time.Time) time.Time {
@@ -129,7 +142,7 @@ func (s *Server) homeConns() []homeConn {
 	}
 	var out []homeConn
 	for _, sum := range s.opts.Clusters.List() {
-		c := homeConn{id: sum.ID, name: sum.Name, env: string(sum.Env), since: sum.Since, message: sum.Message}
+		c := homeConn{id: sum.ID, name: sum.Name, env: string(sum.Env), since: sum.Since, message: sum.Message, expires: sum.Cred.Expires}
 		switch sum.State {
 		case kube.StateConnected:
 			c.up = true
@@ -163,6 +176,17 @@ type homeGathered struct {
 	cases     []casework.Brief
 	proposals []proposalView
 	requests  []approvalRow
+	// What stands beside the rows (homeaside.go): the certificates that
+	// expire, the alerts of the time since the person was last here, the
+	// anomalies of the day with those that ended or were dismissed, the
+	// jobs with their runs, and every proposed change.
+	certs     []homeDue
+	past      []alerthistory.Alert
+	day       []anomalyRow
+	jobs      []jobs.View
+	runs      []jobs.RunBrief
+	made      []cards.Card
+	readsJobs bool
 }
 
 func (g *homeGathered) miss(what, cluster string, err error) {
@@ -209,7 +233,7 @@ func (s *Server) homeProblems(r *http.Request, since time.Time) homeAnswer {
 	r = r.WithContext(ctx)
 	now := s.opts.Now().UTC()
 	conns, who := s.homeConns(), s.homeWho(r)
-	g := s.gatherHome(r, conns, who, now)
+	g := s.gatherHome(r, conns, who, since, now)
 
 	view := homeOfClusters
 	wide := map[string]bool{}
@@ -246,11 +270,53 @@ func (s *Server) homeProblems(r *http.Request, since time.Time) homeAnswer {
 	if out.Total > homeRows {
 		out.More, out.Problems = out.Total-homeRows, out.Problems[:homeRows]
 	}
+	s.homeBeside(r, &out, g, conns, things, since, now)
 	out.Unread = foldUnread(g.unread)
 	if !slices.ContainsFunc(out.Unread, func(u homeUnread) bool { return u.What == "anomalies" }) {
 		out.NoWatch = s.homeNoWatch(ctx, conns)
 	}
 	return out
+}
+
+// homeBeside fills in what stands beside the rows.
+func (s *Server) homeBeside(r *http.Request, out *homeAnswer, g *homeGathered, conns []homeConn, things []home.Thing, since, now time.Time) {
+	out.Coming = g.homeComing(conns, out.View, things, now)
+	on := map[string]bool{}
+	for _, t := range things {
+		on[t.ID] = true
+	}
+	if !since.IsZero() {
+		var past []alerthistory.Alert
+		for _, a := range g.past {
+			if sc, ok := g.scopes[a.Cluster]; ok && sc.shown && len(sc.seen([]alerthistory.Alert{a})) > 0 {
+				past = append(past, a)
+			}
+		}
+		out.Cleared = clearedSince(past, on, g.day, since)
+	}
+	if out.Total == 0 {
+		out.Quiet = &homeQuiet{Cases: quietCases(things)}
+		out.Quiet.Images, _ = within(r.Context(), func(ctx context.Context) ([]homeQuietImage, error) {
+			return s.quietImages(r.WithContext(ctx), conns), nil
+		})
+		if out.Quiet.Images == nil {
+			out.Quiet.Images = []homeQuietImage{}
+		}
+	}
+	if out.View == homeOfApps {
+		return
+	}
+	if since.IsZero() {
+		since = now.Add(-24 * time.Hour)
+	}
+	if g.readsJobs {
+		of := map[string]jobs.View{}
+		for _, j := range g.jobs {
+			of[j.ID] = j
+		}
+		out.Agents = homeAgents(g.runs, of, g.made, g.day, since, out.Total == 0)
+	}
+	out.SpentUSD = s.homeSpent(r)
 }
 
 // homeNoWatch says why nothing watches for anomalies, "" when something
@@ -292,7 +358,7 @@ func foldUnread(list []homeUnread) []homeUnread {
 }
 
 // gatherHome reads every source at once, each as its own page reads it.
-func (s *Server) gatherHome(r *http.Request, conns []homeConn, who homeWho, now time.Time) *homeGathered {
+func (s *Server) gatherHome(r *http.Request, conns []homeConn, who homeWho, since, now time.Time) *homeGathered {
 	ctx := r.Context()
 	g := &homeGathered{me: who.caller.Key(), scopes: map[string]alertsScope{}, wide: map[string]bool{}, alerts: map[string][]alertEntry{}, own: map[string][]alertEntry{}, began: map[string][]alerthistory.Alert{},
 		anomalies: map[string][]anomalyRow{}, covers: map[string]casework.AlertCovers{}, opens: map[string]map[string]time.Time{}, changes: map[string][]home.Change{}}
@@ -370,6 +436,7 @@ func (s *Server) gatherHome(r *http.Request, conns []homeConn, who homeWho, now 
 			g.keep(func() { g.requests = list })
 		})
 	}
+	s.gatherAside(r, g, conns, since, now, run)
 	wg.Wait()
 	return g
 }

@@ -4432,6 +4432,70 @@ button.rk-gr:hover .rk-pname {
   flex-direction: column;
   gap: 16px;
 }
+/* Coming up, and what the agents did. */
+.rk-hm-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 4px;
+}
+.rk-hm-lines li {
+  display: flex;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.rk-hm-lines time {
+  flex: 0 0 76px;
+  font-weight: 600;
+  overflow-wrap: normal;
+}
+.rk-hm-lines li[data-failed] b {
+  color: var(--err);
+}
+/* The field at the top. */
+.rk-hm-ask {
+  flex: 0 1 380px;
+  min-width: 0;
+}
+.rk-hm-ask label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.rk-hm-ask label:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.rk-hm-ask input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  color: inherit;
+  font: inherit;
+}
+.rk-hm-ask input::placeholder {
+  color: var(--fg3);
+  opacity: 1;
+}
+.rk-hm-askmk {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
 .rk-hm-legend {
   margin-left: auto;
   display: flex;

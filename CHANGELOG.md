@@ -20,6 +20,9 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Home says what could not be read**, and never that all is quiet then. No source holds the page up for longer than 3 seconds, and a cluster whose connection was lost no longer shows the nodes and pods it last had.
 - **What began since you were last here is marked new**: the browser keeps the end of your last visit.
 - **The last 24 hours of each cluster**, on Home: a bar for each half hour, from the history of alerts, with the changes under them and a line where you were last here. A half hour in which the console was stopped or the connection was lost is hollow, not healthy. With one cluster there is a line for each namespace that had an alert or a change, and the cluster's room beside them.
+- **Beside the rows, Home says what is coming up** (a predicted failure, a reply or a fix that is due, the next run of a job, a credential or a certificate that expires) and, for who sees every namespace, **what the agents did** since they were last here, a failed run first, and what was spent today.
+- **On a quiet day Home offers what there is time for**: the oldest cases of P3 and P4, and Helm releases with a newer image published.
+- **A field on Home asks Sherlock** about the cluster chosen in the top bar, and *Ask Sherlock* in a row asks about the row's own cluster.
 
 ### Changed
 

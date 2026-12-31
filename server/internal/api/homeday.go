@@ -14,6 +14,7 @@ import (
 
 	"github.com/ucesys/221b/server/internal/home"
 	"github.com/ucesys/221b/server/internal/kube"
+	"github.com/ucesys/221b/server/internal/live"
 	"github.com/ucesys/221b/server/internal/timeline"
 	"github.com/ucesys/221b/server/internal/watson"
 )
@@ -38,6 +39,9 @@ const (
 	homeDayRead = time.Minute
 	homeDayMax  = 5000
 )
+
+// homeViews are the views that a part of Home reads.
+var homeViews = []string{live.ViewNodes, live.ViewPods, live.ViewNamespaces, live.ViewAlerts, live.ViewStorage, live.ViewNetworks, live.ViewHelm}
 
 // homeDays keeps the windows read, by person, cluster and window.
 type homeDays struct {
@@ -77,7 +81,13 @@ func (s *Server) homeDayChanges(r *http.Request, cluster string, now time.Time) 
 	if !ok {
 		return nil, nil
 	}
-	// The version of the person's rights counts, so they are asked first.
+	// The version of the person's rights counts, so they are asked first:
+	// those of everything Home reads, since each new answer is a version.
+	if cl, p := s.clusterOf(cluster), s.person(r); cl != nil && !p.Nobody() {
+		if _, err := s.prepare(r.Context(), s.opts.Access.For(cluster, cl, p), cl, homeViews); err != nil {
+			return nil, err
+		}
+	}
 	if _, _, _, err := s.timelineViewer(r, cluster); err != nil {
 		return nil, err
 	}

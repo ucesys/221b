@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HomeAttention, HomeCluster, HomeDay, HomeProblem } from '../api/home'
 import type { Me } from '../api/types'
 import { onShowToast, type ToastMessage } from '../lib/toast'
+import { setShowCosts } from '../lib/costs'
 import { HomePage } from './HomePage'
+import { SherlockContext } from './sherlockContext'
 
 const at = (hm: string, day = 30) => new Date(2026, 11, day, Number(hm.slice(0, 2)), Number(hm.slice(3))).toISOString()
 const NOW = Date.parse(at('07:00'))
@@ -401,5 +403,89 @@ describe('Home: the last 24 hours (HM-18 to HM-21)', () => {
     show()
     expect((await screen.findByTestId('home-cut')).textContent).toBe('The last 24 hours could not be read: The console answered 500.')
     expect(rows()).toHaveLength(1)
+  })
+})
+
+describe('Home: what comes, what was done, and a quiet day (HM-23 to HM-26)', () => {
+  afterEach(() => setShowCosts(true))
+  const beside: Partial<HomeAttention> = {
+    coming: [
+      { at: at('07:13'), by: true, text: 'The engine slows', cluster: 'prod', clusterName: 'lakehouse-prod', kind: 'warning', id: 'anomaly/w1', ref: 'A-122' },
+      { at: at('02:00', 31), text: 'Nightly audit', kind: 'job', id: 'nightly-audit' },
+      { at: at('10:00', 43), text: 'The credential for edge-dev expires', note: '221B loses that cluster then', kind: 'cluster', id: 'dev' },
+    ],
+    agents: [
+      { agent: 'Watson', text: 'did not finish "Daily digest": the provider answered 529', failed: true, kind: 'run', id: 'r9' },
+      { agent: 'Troubleshooter', text: 'analyzed C-40 and C-41' },
+    ],
+    spentUSD: 3.42,
+  }
+
+  it('lists what comes with a link each, and a line for each agent, a failed run first', async () => {
+    answer = { clusters: [cluster(), cluster({ id: 'dev', name: 'edge-dev' })], attention: attention([crash], beside) }
+    show()
+    expect((await screen.findAllByTestId('home-due')).map((d) => d.textContent)).toEqual([
+      'by 07:13The engine slowslakehouse-prod, A-122',
+      'Thu 02:00Nightly auditJob',
+      'Tue, Jan 12The credential for edge-dev expires221B loses that cluster then, Its connection',
+    ])
+    const did = screen.getAllByTestId('home-did')
+    expect(did.map((d) => d.textContent)).toEqual(['Watson did not finish "Daily digest": the provider answered 529', 'Troubleshooter analyzed C-40 and C-41'])
+    expect(within(did[0]!).getByRole('link').getAttribute('href')).toBe('#/aiops/jobs/runs/r9')
+    expect(screen.getByTestId('home-spent').textContent).toBe('$3.42 spent todayLimits')
+  })
+
+  it('says no amount while costs are hidden, and gives the Limits link to a SuperAdmin alone', async () => {
+    answer = { clusters: [cluster()], attention: attention([crash], beside) }
+    show(viewer)
+    expect((await screen.findByTestId('home-spent')).textContent).toBe('$3.42 spent today')
+    act(() => setShowCosts(false))
+    expect(screen.queryByTestId('home-spent')).toBeNull()
+  })
+
+  const quiet = {
+    cases: [{ id: 'C-6', number: 6, title: 'analytics has no network policy', priority: 3, cluster: 'prod', object: { kind: 'Namespace', name: 'analytics' }, created: at('07:00', 26) }],
+    images: [{ cluster: 'prod', namespace: 'cert-manager', release: 'cert-manager', image: 'jetstack/cert-manager', runs: '1.18.2', newer: '1.19.1' }],
+  }
+  it('a quiet day has what there is time for in the place of the rows', async () => {
+    answer = { clusters: [cluster()], attention: attention([], { quiet }) }
+    show()
+    expect((await screen.findByTestId('home-quiet-case')).textContent).toBe('analytics has no network policyC-6P3Namespace analyticsopened 4 days agoOpen C-6')
+    expect(screen.getByTestId('home-quiet-image').textContent).toBe('cert-manager 1.19.1 is out, and 1.18.2 runs herecert-manager / cert-managerHelm release, its registry has the newer imageSee upgrade')
+    expect(screen.getByTestId('home-headline').textContent).toBe('All quiet')
+    expect(screen.queryByTestId('home-needs')).toBeNull()
+  })
+  it('is no quiet day while something could not be read', async () => {
+    answer = { clusters: [cluster()], attention: attention([], { quiet, unread: [{ what: 'cases', why: 'the database does not answer' }] }) }
+    show()
+    expect(await screen.findByTestId('home-unread')).toBeTruthy()
+    expect(screen.queryByTestId('home-quiet')).toBeNull()
+  })
+
+  it('asks Sherlock at the top about the cluster of the top bar, and in a row about its own', async () => {
+    answer = { clusters: [cluster()], attention: attention([crash]) }
+    const ask = vi.fn()
+    render(
+      <SherlockContext.Provider value={{ available: true, ask }}>
+        <HomePage me={me()} now={NOW} ai clusterName="edge-dev" />
+      </SherlockContext.Provider>,
+    )
+    const field = screen.getByRole('textbox', { name: 'Ask Sherlock about edge-dev' })
+    fireEvent.submit(field.closest('form')!)
+    expect(ask).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: ' Which pods restart? ' } })
+    fireEvent.submit(field.closest('form')!)
+    expect(ask).toHaveBeenCalledWith('Which pods restart?')
+    expect((field as HTMLInputElement).value).toBe('')
+    fireEvent.click(await screen.findByTestId('home-row-ask'))
+    // What the cluster wrote goes as data, not in the person's words.
+    expect(ask).toHaveBeenLastCalledWith(expect.not.stringContaining('shop-1'), false, expect.objectContaining({ problem: 'shop-1 crash-loops', objects: 'Pod web/shop-1' }), 'prod')
+  })
+  it('has neither without Sherlock', async () => {
+    answer = { clusters: [cluster()], attention: attention([crash]) }
+    show()
+    await screen.findAllByTestId('home-row')
+    expect(screen.queryByTestId('home-ask')).toBeNull()
+    expect(screen.queryByTestId('home-row-ask')).toBeNull()
   })
 })

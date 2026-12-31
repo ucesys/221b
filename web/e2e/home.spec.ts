@@ -256,6 +256,94 @@ test('one cluster has a line for each namespace with an alert, drawn from the hi
   expect(Math.abs(Date.now() - mid - 12 * 3_600_000)).toBeLessThan(45 * 60_000)
 })
 
+test('a quiet day has what there is time for, and is not called quiet while something is not read (HM-25)', async ({ page, request, browserName }) => {
+  const title = `Quiet day, ${browserName}`
+  const made = await request.post('/api/v1/aiops/cases', { headers: SAME, data: { title, priority: 3, cluster: 'local' } })
+  expect(made.status(), await made.text()).toBe(201)
+  const c = (await made.json()) as { id: string; number: number }
+  // The simulator has a pod that crash-loops, so the quiet is made here, of an answer of the console's.
+  let unread: { what: string; why: string }[] = []
+  await page.route(HOME, async (route) => {
+    const res = await route.fetch()
+    const body = (await res.json()) as { attention: Record<string, unknown> }
+    const quiet = { cases: [{ id: c.id, number: c.number, title, priority: 3, cluster: 'local', created: new Date(Date.now() - 4 * 86_400_000).toISOString() }], images: [] }
+    body.attention = { ...body.attention, problems: [], total: 0, more: 0, urgent: 0, production: 0, unread, quiet }
+    await route.fulfill({ response: res, json: body })
+  })
+  try {
+    await page.goto('/')
+    await expect(page.getByTestId('home-headline')).toHaveText('All quiet')
+    await expect(page.getByTestId('home-needs')).toHaveCount(0)
+    const kase = page.getByTestId('home-quiet-case')
+    await expect(kase).toContainText('opened 4 days ago')
+    expect(await violations(page)).toEqual([])
+    await kase.getByRole('link', { name: `Open ${c.id}` }).click()
+    await expect(page).toHaveURL(/peek=case/)
+    await expect(page.getByTestId('home')).toBeVisible()
+
+    unread = [{ what: 'cases', why: 'the database does not answer' }]
+    await page.goto('/#/pods')
+    await page.goto('/')
+    await expect(page.getByTestId('home-headline')).toHaveText('Nothing found, but not everything could be read')
+    await expect(page.getByTestId('home-quiet')).toHaveCount(0)
+    await expect(page.getByTestId('home-unread')).toContainText('the database does not answer')
+  } finally {
+    await request.post(`/api/v1/aiops/cases/${c.id}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })
+  }
+})
+
+test('the field at the top asks about the top bar’s cluster, a row about its own, and neither shows without Sherlock (HM-26)', async ({ page, request, browserName }) => {
+  test.setTimeout(90_000)
+  await page.goto('/')
+  await expect(page.getByTestId('home-row').first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('home-ask')).toHaveCount(0)
+  await expect(page.getByTestId('home-row-ask')).toHaveCount(0)
+
+  const other = await cluster.other()
+  const id = `home-ask-${browserName}`
+  const title = `Asked about on ${id}`
+  await request.delete(`/api/v1/clusters/${id}`, { headers: SAME })
+  const added = await request.post('/api/v1/clusters', {
+    data: { name: id, env: 'production', description: 'Ask Sherlock on Home', server: other.server, ca: other.ca, caPem: other.caPem, auth: 'token', token: other.token, mode: 'read' },
+    headers: SAME,
+  })
+  expect(added.status(), await added.text()).toBe(201)
+  const config = { clusters: { local: true, [id]: true }, model: 'claude-opus-5-5', dailyUSD: 20, monthlyUSD: 200 }
+  let kase = ''
+  try {
+    expect((await request.put('/api/v1/sherlock/key', { headers: SAME, data: { key: 'sk-ant-e2e-fake-key-0123456789' } })).status()).toBe(200)
+    expect((await request.put('/api/v1/sherlock/config', { headers: SAME, data: config })).status()).toBe(200)
+    const made = await request.post('/api/v1/aiops/cases', { headers: SAME, data: { title, priority: 1, cluster: id } })
+    expect(made.status(), await made.text()).toBe(201)
+    kase = ((await made.json()) as { id: string }).id
+
+    await page.reload()
+    const field = page.getByTestId('home-ask')
+    await expect(field).toBeVisible({ timeout: 20_000 })
+    await field.fill('Which pods restart?')
+    await field.press('Enter')
+    await expect(page.getByTestId('sherlock-question').last()).toHaveText('Which pods restart?', { timeout: 15_000 })
+    await expect(page.getByTestId('sherlock-answer').last()).toHaveAttribute('data-status', /done|failed/, { timeout: 30_000 })
+    await expect(page).not.toHaveURL(new RegExp(`/c/${id}/`))
+
+    const row = rows(page).filter({ hasText: title })
+    // The first row is open when the page opens.
+    if ((await row.getByTestId('home-row-title').getAttribute('aria-expanded')) !== 'true') await row.getByTestId('home-row-title').click()
+    await row.getByTestId('home-row-ask').click()
+    // The top bar goes to the row's cluster, where the conversation is, and Home stays.
+    await expect(page).toHaveURL(new RegExp(`#/c/${id}/home`))
+    await expect(page.getByTestId('home')).toBeVisible()
+    await expect(page.getByTestId('sherlock-question')).toHaveCount(1, { timeout: 15_000 })
+    await expect(page.getByTestId('sherlock-question')).toContainText('likely cause of this problem')
+    await expect(field).toHaveAccessibleName(`Ask Sherlock about ${id}`)
+  } finally {
+    if (kase) await request.post(`/api/v1/aiops/cases/${kase}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })
+    await request.put('/api/v1/sherlock/config', { headers: SAME, data: { ...config, clusters: {} } })
+    await request.delete('/api/v1/sherlock/key', { headers: SAME })
+    await request.delete(`/api/v1/clusters/${id}`, { headers: SAME })
+  }
+})
+
 test('Home at 390 pixels has no sideways scroll, and works by keyboard (HM-16)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')

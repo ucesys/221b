@@ -39,7 +39,7 @@ import { usePref } from './lib/prefs'
 import { useZone } from './lib/zone'
 import { accessBadge } from './lib/rbac'
 import { findings as policyFindings, flagOf as policyFlag, modelOf as policyModel } from './lib/policies'
-import { alertsHref, apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, LOCAL, navigate, OBSERVABILITY_TABS, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
+import { alertsHref, apiPath, clusterHref, clusterPageHref, currentRoute, FIRST_TAB, HOME, homeHref, LOCAL, navigate, OBSERVABILITY_TABS, TABS, isAutomationTab, useRoute, withParams, aiHref, AIOPS_TABS, type Area } from './lib/router'
 import { askSherlock, useSherlock } from './api/sherlock'
 import { askedText, sendToWatson, useWatson, WatsonError, watsonShows, type Send, type WatsonItem } from './api/watson'
 import { canPopOut, clusterTroubleshootQuestion, focusPopup, onPop, opensHere, popOut, post, reviewQuestion, usePopped, WINDOW_VIEWS, type Pane } from './lib/sherlock'
@@ -360,12 +360,13 @@ function Shell() {
   const sherlockApi = {
     // Sherlock in Cases (IB-10): its pages may ask too.
     available: !!sherlock.status?.available && (view === 'tabs' || view === 'aiops' || view === 'observability' || view === 'home'),
-    ask: (q: string, over?: boolean, about?: Record<string, string>) => {
+    ask: (q: string, over?: boolean, about?: Record<string, string>, on: string = route.cluster) => {
+      if (on !== route.cluster) navigate(homeHref(on))
       const away = popped
       if (!away && (over || dock.mode === 'min')) setDock({ ...dock, mode: over ? 'max' : 'open', pane: 'sherlock' })
       else if (!away) setDock({ ...dock, pane: 'sherlock' })
       askContext()
-        .then((ctx) => askSherlock(route.cluster, q, { ...ctx, view: withAbout(ctx.view, about) }))
+        .then((ctx) => askSherlock(on, q, { ...ctx, view: withAbout(ctx.view, about) }))
         .then(() => {
           if (away) focusPopup()
         })
@@ -634,7 +635,7 @@ function Shell() {
               />
             )}
             {view === 'home' ? (
-              <HomePage me={me} now={now} ai={sherlockOn} />
+              <HomePage me={me} now={now} ai={sherlockOn} clusterName={clusterName} />
             ) : view === 'admin' ? (
               <AdminPageView route={route} me={me} now={now} cluster={live.cluster} onToast={setToast} settings={live.settings} refreshedAt={live.refreshedAt} onEditCluster={setEditing} />
             ) : view === 'observability' ? (

@@ -2,7 +2,7 @@
 // how much of its vCPU, memory and pod room is taken; and how Home words
 // and links what needs attention (docs/home.md).
 
-import type { HomeAttention, HomeCluster, HomeDay, HomeLine, HomeMark, HomeObject, HomeProblem, HomeStep, HomeUse } from '../api/home'
+import type { HomeAttention, HomeCluster, HomeDay, HomeDue, HomeLine, HomeMark, HomeObject, HomeProblem, HomeStep, HomeUse } from '../api/home'
 import type { Tone } from '../api/types'
 import { stateOf } from '../api/clusters'
 import { rowHref } from './anomalies'
@@ -319,11 +319,36 @@ export function headline(a: HomeAttention): string {
   return a.unread.length > 0 ? 'Nothing found, but not everything could be read' : 'All quiet'
 }
 
-/** The line under it: what is new since the person was last here; since is 0 on a first visit. */
+/** The line under it: what is new since the person was last here, and what came and went; since is 0 on a first visit. */
 export function newLine(a: HomeAttention, since: number, now: number): string {
   if (!since) return a.new > 0 ? `${a.new} began in the last 24 hours.` : 'Nothing began in the last 24 hours.'
   const here = `since you were last here, ${momentText(since, now)}.`
-  return a.new > 0 ? `${a.new} new ${here}` : `Nothing new ${here}`
+  const one = a.cleared === 1
+  const gone = a.cleared ? ` ${one ? 'One' : a.cleared}${a.new > 0 ? ' more' : ''} came and cleared by ${one ? 'itself' : 'themselves'}.` : ''
+  return (a.new > 0 ? `${a.new} new ${here}` : `Nothing new ${here}`) + gone
+}
+
+// ---- Coming up, and a quiet day ----
+
+/** When a line of Coming up is: "by 07:13", "Thu 02:00", "Fri, Jan 8". */
+export function dueWhen(d: Pick<HomeDue, 'at' | 'by'>, now: number): string {
+  const t = Date.parse(d.at)
+  const at = sameDay(t, now) ? fmtHM(t) : t - now < 6 * DAY ? `${fmtWeekday(t)} ${fmtHM(t)}` : `${fmtWeekday(t)}, ${fmtShortDay(t)}`
+  return d.by ? `by ${at}` : at
+}
+
+/** The record a line of Coming up is of, and what the link says; null when it has none. */
+export function dueLink(d: HomeDue): { text: string; attrs: PeekAttrs } | null {
+  const id = d.id ?? ''
+  switch (d.kind) {
+    case 'job':
+      return { text: 'Job', attrs: { href: aiopsHref('jobs', [id]) } }
+    case 'cluster':
+      return { text: 'Its connection', attrs: { href: clusterPageHref(id) } }
+    case 'object':
+      return d.object ? { text: objectWords(d.object), attrs: itemObjectLink(d.cluster ?? '', d.object) } : null
+  }
+  return { text: d.ref || 'Open', attrs: thingLink({ kind: d.kind, id, ref: d.ref }) }
 }
 
 // ---- A row ----
