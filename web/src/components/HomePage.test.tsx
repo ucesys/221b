@@ -142,7 +142,8 @@ beforeEach(() => {
       const method = init?.method ?? 'GET'
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
       const key = url.startsWith('/api/v1/home/day') ? 'day' : url.startsWith('/api/v1/home') ? '' : `${method === 'GET' ? '' : method + ' '}${url.split('?')[0]}`
-      const body = key === 'day' ? day : key ? other[key] : answer
+      // An answer may be a promise, for a test that says when it comes.
+      const body = await (key === 'day' ? day : key ? other[key] : answer)
       if (body instanceof Error || body === undefined) return new Response(JSON.stringify({ error: body instanceof Error ? body.message : `no ${key}` }), { status: 500, headers: { 'Content-Type': 'application/json' } })
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }),
@@ -521,7 +522,8 @@ describe('Home for who sees some namespaces only (HM-27)', () => {
         { key: 'Deployment//cart', kind: 'Deployment', name: 'cart', cells: [cell('staging', '3.8.1')], bars, changes: [] },
       ],
     } as HomeDay
-    other['/api/v1/clusters/production/apps/web/reports/drift'] = { checked: at('06:30'), same: 9, changed: 1, missing: 0, unknown: 0, objects: [] }
+    let compared: (d: unknown) => void = () => {}
+    other['/api/v1/clusters/production/apps/web/reports/drift'] = new Promise((done) => (compared = done))
     show(adam)
     const table = await screen.findByTestId('home-apps')
     expect(asked('/home/day')[0]!.url).toContain('by=apps')
@@ -536,6 +538,7 @@ describe('Home for who sees some namespaces only (HM-27)', () => {
         .getAllByTestId('home-cell')
         .map((c) => c.textContent),
     ).toEqual(['4.3.01 pod is pending', '4.2.1'])
+    compared({ checked: at('06:30'), same: 9, changed: 1, missing: 0, unknown: 0, objects: [] })
     await waitFor(() => expect(within(lines[0]!).getAllByTestId('home-cell')[1]!.textContent).toBe('4.2.11 object differs from its chart'))
     // Only the one that 221B deployed is compared.
     expect(asked('/drift').map((c) => c.url)).toEqual(['/api/v1/clusters/production/apps/web/reports/drift?within=1h'])
