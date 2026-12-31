@@ -12,6 +12,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **More may be found after the upgrade.** A constant metric that a signature watches in one namespace is watched for a change everywhere else again, and a jump of a metric that is nearly always 0 is an anomaly now. The profiles' own changes (a pod's limit, how long a metric has been constant) take effect with the first nightly pass.
 - **A signature whose detector is a profile test no longer takes `applies_to` Job, CronJob or PersistentVolumeClaim**: those have no profile, so it never fired. One saved so says on its row that it is not evaluated, and why; its form is refused when it is next saved.
 - **A schema step adds the table `cluster_watches`**, when the console was watching each cluster; it changes no data. Home shows the half hours before the upgrade as not watched.
+- **An Automation run that waits for approval during the upgrade**, asked for by someone who signed in through LDAP, is to be rejected and asked for again. A schema step adds the column that the check below needs.
 
 ### Added
 
@@ -30,6 +31,8 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Acting on an anomaly takes the role that works the cases**: opening a case for it, diagnosing, dismissing and restoring it are for those named by `cases.approverRoles` or `issues.operatorRoles`, an Admin and a SuperAdmin as built in. The drawer offers them to nobody else.
 - **Applying a metrics source's Role adds to what is there**: where a Role and RoleBinding `221b-metrics` exist already, their other rules and accounts stay, and the card says so.
 - **More of a command is hidden where it is recorded**: every form of a label selector, and a line that was refused or cannot be read, when it labels or annotates a Secret.
+- **Approving an Automation run reads a directory person again**: whoever asked for the run must still be a SuperAdmin in the directory, as a local account had to be, and the run starts with the groups they have now. While the directory does not answer, the request keeps waiting.
+- **What is read from the prompt cache is counted at each model's own price** for Claude Opus 5.5, Sonnet 5.5 and Fable 5.1 too: a twentieth of the input's price, and a fortieth for Fable 5.1, where it was a tenth. What 221B says was spent is lower for the same work, and a spending limit is reached later.
 - **A request for approval pops up** within a few seconds for the people who may approve it, over whatever page they are on: who asks, for what and where, with *Review*, which opens it in AIOps › Inbox. It stays until it is opened or closed, or someone else decided. *Browser notification of approvals*, in the account menu, tells of one while the console is in a tab behind; it is off until a person turns it on, for one browser.
 - **An Admin's Inbox lists the agents' proposed changes**, which an Admin may approve as built in (`cases.approverRoles`) and until now found only by a link.
 - **AIOps is first in the top bar**: AIOps, Kubernetes, Automation, Observability.
@@ -52,6 +55,16 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- **A save of an application's values stops checking after 20 seconds**: the values are checked again with each saved command, which could take minutes for a very large file with thousands of credentials. The save is then refused, with what to do.
+- **Administration › AI › Issues saves only what was changed there**, so it no longer puts back a setting that someone else changed meanwhile.
+- **With *Hide application metrics from AI* on, an anomaly on open files goes to Wiggins, to a diagnosis and to Sherlock's list of anomalies without its figures**: they may be read from the application's own `process_open_fds`.
+- **Sherlock's *describe_metric* finds the open files of an application that publishes its own count**, and says which metric it read.
+- **How long a leak has climbed reads the same in an anomaly's risk and in its detail**, rounded down: one said 9 hours where the other said 10.
+- **The watch reads the workloads' restarts once a look**, not once for each of memory, threads, sockets and open files.
+- **A chart repository's credential goes only where it is meant to on a redirect too**: to addresses under the credential's endpoint, on the same host and port. A chart kept elsewhere is still fetched, without it.
+- **A wiki page drafted from an item that was excluded or removed while Mycroft was writing no longer waits for review**: the change is held, the run says so, and the page's other items are read again at the next sync.
+- **The console is ready once its first rows are there**, not a moment before, when a page could open on a cluster with no nodes.
+- **A new Google Vertex AI provider starts with the location `global`**, and the locations `us` and `eu` are asked at their own addresses. `us-east5`, the start until now, serves no Claude model after Sonnet 4.6. A saved provider keeps its location.
 - **An anomaly rated high no longer leaves Anomalies 30 days after it began**, nor does one still active: the first waits until a person dismisses it, and neither is pushed out of the list by newer ones that ended.
 - **An anomaly or a trend no longer ends as returned when the look could not judge it**: while a change is under way on its object, for the 45 minutes after it has settled, and when the store's answer was cut before the object or failed. Ended so, it was held off for six hours while the metric was still off.
 - **A metric that is nearly always 0 can have a level shift**: its move is measured by the furthest it went.
