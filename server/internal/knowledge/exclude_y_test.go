@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,7 +58,8 @@ func TestAnExclusionDuringASyncHolds(t *testing.T) {
 	}
 	f.model.mu.Unlock()
 	f.s.Wait()
-	if _, err := f.s.SyncWith(ctx, SyncRequest{Source: "site", Rebuild: true, By: "test"}); err != nil {
+	res, err := f.s.SyncWith(ctx, SyncRequest{Source: "site", Rebuild: true, By: "test"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if !excluded {
@@ -77,6 +79,43 @@ func TestAnExclusionDuringASyncHolds(t *testing.T) {
 	}
 	if len(f.s.Search("db-1", "excerpt", 5)) == 0 {
 		t.Fatal("the other pages are gone too")
+	}
+	// What was drafted from it is held, not for review, and the run says
+	// so; a draft from the other pages alone still waits.
+	runs, err := f.s.Runs(ctx, true)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("no run: %v", err)
+	}
+	gone, held := map[string]bool{itemKey("site", "/docs/runbook.html"): true}, 0
+	for _, p := range runs[0].Pages {
+		switch {
+		case p.drewOn(gone):
+			held++
+			if p.State != StateHeld || !strings.Contains(p.Reason, "excluded or removed") {
+				t.Errorf("%s, drafted from the excluded page: %s %q", p.Path, p.State, p.Reason)
+			}
+		case p.State != StateWaiting:
+			t.Errorf("%s, not drafted from it: %s %q", p.Path, p.State, p.Reason)
+		}
+	}
+	if held == 0 {
+		t.Fatalf("nothing was drafted from it: %+v", runs[0].Pages)
+	}
+	if !strings.Contains(res.Text, "held") || res.Pages != len(runs[0].Pages)-held {
+		t.Errorf("the report: %d pages, %s", res.Pages, res.Text)
+	}
+	if runs[0].open() != (res.Pages > 0) {
+		t.Errorf("the run is %s with %d pages to review", runs[0].State, res.Pages)
+	}
+	// The items drafted into a held page with it are read again.
+	f.s.mu.RLock()
+	defer f.s.mu.RUnlock()
+	for _, p := range runs[0].Pages {
+		for _, r := range p.Sources {
+			if st := f.s.manifest.Items[r.Key]; p.State == StateHeld && !gone[r.Key] && st != nil && st.Hash != "" {
+				t.Errorf("%s, of the held %s, is not read again", r.Key, p.Path)
+			}
+		}
 	}
 }
 

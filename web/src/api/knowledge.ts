@@ -392,7 +392,7 @@ export interface DraftPage {
   removed: number
   clipped?: boolean
   sources?: SourceRef[]
-  /** held: a change to a retired page, never published (KN-24). */
+  /** held: a change to a retired page (KN-24), or one drafted from what was excluded meanwhile (KN-45); never published. */
   state: 'waiting' | 'published' | 'conflict' | 'rejected' | 'held'
   approvals?: { by: string; name: string; at: string }[]
   reason?: string

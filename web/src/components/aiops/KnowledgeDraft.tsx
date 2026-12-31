@@ -68,7 +68,7 @@ const stateWords: Record<DraftPage['state'], [string, string]> = {
   published: ['Published', 'ok'],
   conflict: ['Changed meanwhile: waits for a person', 'warn'],
   rejected: ['Rejected', 'muted'],
-  held: ['Retired page: held', 'muted'],
+  held: ['Held', 'muted'],
 }
 
 /** How many approvals a page has of those it needs. */

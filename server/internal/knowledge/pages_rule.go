@@ -353,6 +353,12 @@ func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Sourc
 	cur := s.manifest.clone()
 	s.mu.RUnlock()
 	drafted(before, m, cur)
+	gone := map[string]bool{}
+	for _, ri := range items {
+		if st := cur.Items[ri.key]; st == nil || st.Gone {
+			gone[ri.key] = true
+		}
+	}
 	cur.Updated = now
 	if err := store.Write(ctx, []Change{{Path: ManifestPath, Body: cur.encode()}}, req.By); err != nil {
 		manifest = false
@@ -361,6 +367,7 @@ func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Sourc
 		s.o.Logger.Warn("reading the wiki after a page request failed", "err", err)
 	}
 	s.manifestMu.Unlock()
+	s.holdDrafts(ctx, run, gone, &res)
 	res.Finished = s.o.Now().UTC()
 	res.Text = syncReport(res)
 	s.saveStatus(ctx, res, nil)
@@ -376,6 +383,8 @@ func (s *Service) writePage(ctx context.Context, c Caller, set Settings, x Sourc
 		r.State, r.Text = PageFailed, "The page changes Mycroft wrote could not be kept for review: "+strings.Join(res.Errors, "; ")
 	case len(res.Errors) > 0 && res.Pages == 0:
 		r.State, r.Text = PageFailed, "Mycroft wrote no page: "+strings.Join(res.Errors, "; ")
+	case res.Pages == 0 && res.held > 0:
+		r.Text = "It was excluded or removed while Mycroft wrote, so what was written from it is held and not for review."
 	case res.Pages == 0:
 		r.Text = "Mycroft found nothing to add to the wiki from it."
 	default:

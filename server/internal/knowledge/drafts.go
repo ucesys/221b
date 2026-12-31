@@ -75,6 +75,10 @@ type DraftPage struct {
 	Contradicts []Contradiction `json:"contradicts,omitempty"`
 }
 
+// goneReason says why a change drawn from an excluded or removed item is
+// not for review.
+const goneReason = "An item it was written from was excluded or removed while Mycroft wrote it. Its other items are read again at the next sync."
+
 // Approval is one person's approval.
 type Approval struct {
 	By   string    `json:"by"`
@@ -114,6 +118,60 @@ const keptRuns = 30
 
 // maxDiff bounds one page's diff.
 const maxDiff = 16 << 10
+
+// drewOn says whether a page was drafted from one of the items, by key.
+func (p DraftPage) drewOn(keys map[string]bool) bool {
+	return slices.ContainsFunc(p.Sources, func(r SourceRef) bool { return keys[r.Key] })
+}
+
+// holdDrafts holds the waiting pages of a run that were drafted from an
+// item excluded or removed while Mycroft wrote them (KN-45, MY-12): they
+// say what the item said, and nobody is asked to publish that. A run with
+// nothing left to review is closed. res counts them.
+func (s *Service) holdDrafts(ctx context.Context, run *Run, gone map[string]bool, res *SyncResult) {
+	if run == nil || len(gone) == 0 || !slices.ContainsFunc(run.Pages, func(p DraftPage) bool { return p.drewOn(gone) }) {
+		return
+	}
+	held, closed := 0, false
+	_, err := s.editDrafts(ctx, func(d *draftsDoc) error {
+		held, closed = 0, false
+		i := slices.IndexFunc(d.Runs, func(r Run) bool { return r.ID == run.ID })
+		if i < 0 || !d.Runs[i].open() {
+			return nil
+		}
+		r := &d.Runs[i]
+		waiting := false
+		for j := range r.Pages {
+			p := &r.Pages[j]
+			if p.State != StateWaiting {
+				continue
+			}
+			if !p.drewOn(gone) {
+				waiting = true
+				continue
+			}
+			p.State, p.Reason = StateHeld, goneReason
+			held++
+		}
+		if held > 0 && !waiting {
+			r.State, r.Decided, closed = StateDone, s.o.Now().UTC(), true
+		}
+		return nil
+	})
+	if err != nil {
+		res.Errors = append(res.Errors, "the drafts from an item excluded or removed meanwhile could not be held, reject them in run "+run.ID+": "+err.Error())
+		return
+	}
+	res.held = held
+	res.Pages -= held
+	if closed {
+		if store, _, err := s.currentStore(ctx); err == nil {
+			if err := store.Discard(ctx, run.ID); err != nil {
+				s.o.Logger.Warn("a held run's staged pages stay in the store", "run", run.ID, "err", err)
+			}
+		}
+	}
+}
 
 // diff is a unified diff of a page, its lines added and removed, and
 // whether it was cut.

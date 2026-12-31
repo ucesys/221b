@@ -101,6 +101,9 @@ type SyncResult struct {
 	// indexed counts the items read for the search alone: Mycroft writes
 	// no page from them (KN-59). Said in the report.
 	indexed int
+	// held counts the page changes held, as they drew on an item excluded
+	// or removed while Mycroft wrote. Said in the report.
+	held int
 	// writeErr is why the manifest and excerpts could not all be
 	// written, which fails the run (knowledge#12).
 	writeErr error
@@ -509,6 +512,23 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 		}
 	}
 	res.indexed = len(indexed)
+	// again has an item read again at the next sync: its version and hash
+	// are let go, and an upload's text is held.
+	again := func(key string) {
+		if st := m.Items[key]; st != nil {
+			st.Version, st.Hash = "", ""
+			// A section's document is read again, and the section with
+			// it (KN-52).
+			if st.Of != "" {
+				doc := itemKey(st.Source, st.Of)
+				if d := m.Items[doc]; d != nil {
+					d.Version, d.Hash = "", ""
+				}
+				delete(uploads, doc)
+			}
+		}
+		delete(uploads, key)
+	}
 	var run *Run
 	if len(toDraft) > 0 {
 		var unsent map[string]bool
@@ -516,22 +536,9 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 		if err != nil {
 			res.Errors = append(res.Errors, err.Error())
 		}
-		// What Mycroft never had is read again at the next sync (KN-27):
-		// its version and hash are let go, and an upload's text is held.
+		// What Mycroft never had is read again at the next sync (KN-27).
 		for key := range unsent {
-			if st := m.Items[key]; st != nil {
-				st.Version, st.Hash = "", ""
-				// A section's document is read again, and the section
-				// with it (KN-52).
-				if st.Of != "" {
-					doc := itemKey(st.Source, st.Of)
-					if d := m.Items[doc]; d != nil {
-						d.Version, d.Hash = "", ""
-					}
-					delete(uploads, doc)
-				}
-			}
-			delete(uploads, key)
+			again(key)
 		}
 		docs := map[string]bool{}
 		for key := range unsent {
@@ -566,11 +573,26 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 	// So are the documents removed while it ran (MY-12).
 	writes = keepRemoved(s.manifest, goneAtStart, m, writes, func(p string) bool { _, ok := files[p]; return ok })
 	s.mu.RUnlock()
+	given := slices.Clone(toDraft)
 	// So are the items excluded while it ran (KN-45).
 	if cur, err := s.rawSettings(ctx); err == nil {
 		writes = keepExcluded(cur, m, writes, func(p string) bool { _, ok := files[p]; return ok })
 		changed = slices.DeleteFunc(changed, func(ri readItem) bool { return m.Items[ri.key] != nil && m.Items[ri.key].Gone })
 		toDraft = slices.DeleteFunc(toDraft, func(ri readItem) bool { return m.Items[ri.key] != nil && m.Items[ri.key].Gone })
+	}
+	// A page drafted from an item excluded or removed while it ran is not
+	// for review: it is held, once the manifest is written, and the other
+	// items it was drafted from are read again.
+	goneNow := map[string]bool{}
+	for _, ri := range given {
+		if st := m.Items[ri.key]; st == nil || st.Gone {
+			goneNow[ri.key] = true
+		}
+	}
+	for _, ri := range given {
+		if run != nil && !goneNow[ri.key] && slices.ContainsFunc(run.Pages, func(p DraftPage) bool { return p.drewOn(goneNow) && p.drewOn(map[string]bool{ri.key: true}) }) {
+			again(ri.key)
+		}
 	}
 	m.Updated = now
 	msg := fmt.Sprintf("Mycroft read %d changed items (%s)", len(changed), req.By)
@@ -596,6 +618,7 @@ func (s *Service) SyncWith(ctx context.Context, req SyncRequest) (SyncResult, er
 		s.handedOver(ctx, handedOver)
 	}
 	s.manifestMu.Unlock()
+	s.holdDrafts(ctx, run, goneNow, &res)
 	// What the documents list and the console lacks.
 	// From the items Mycroft was given alone: the others list no hosts
 	// it read (knowledge#15).
@@ -806,6 +829,9 @@ func syncReport(r SyncResult) string {
 		fmt.Fprintf(&b, " %d page changes wait for review in [AIOps › Inbox](%s) (run %s).", r.Pages, DraftHref(r.Run), r.Run)
 	} else {
 		b.WriteString(" No page changes.")
+	}
+	if r.held > 0 {
+		fmt.Fprintf(&b, " %d page %s held: %s drawn from an item excluded or removed while Mycroft wrote.", r.held, plural(r.held, "change is", "changes are"), plural(r.held, "it was", "they were"))
 	}
 	if r.Proposals > 0 {
 		fmt.Fprintf(&b, " %d inventory changes wait for approval in [AIOps › Inbox](#/aiops/inbox).", r.Proposals)
