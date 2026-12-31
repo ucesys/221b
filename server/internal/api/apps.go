@@ -92,6 +92,10 @@ type appView struct {
 	// MaskedAt are the places of those values (kube.MaskedPlaces), by which
 	// people may ask to see one (owner-53); only for people.
 	MaskedAt []string `json:"maskedAt,omitempty"`
+	// ParamsMaskedAt are the same of the parameters, and CommandsMaskedAt
+	// of each saved command's, by its name (apps.MaskParamsAt).
+	ParamsMaskedAt   []string            `json:"paramsMaskedAt,omitempty"`
+	CommandsMaskedAt map[string][]string `json:"commandsMaskedAt,omitempty"`
 	// Self says this is the release that runs this console.
 	Self bool `json:"self,omitempty"`
 }

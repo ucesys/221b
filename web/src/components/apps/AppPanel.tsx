@@ -541,6 +541,7 @@ function ValuesEditor({ clusterId, row, app, canChange, onResult }: { clusterId:
           data-testid="app-params"
         />
       </div>
+      <MaskedValues cluster={clusterId} of="parameters" namespace={row.namespace} name={row.name} seen={app.updated} places={app.paramsMaskedAt} />
       <p className="rk-hint" style={{ margin: 0 }}>
         {canChange
           ? "What you type here is kept with the application; Redeploy at the top deploys it, as you, after your approval in Watson. The chart's defaults apply underneath."

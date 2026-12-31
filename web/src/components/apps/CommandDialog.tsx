@@ -5,6 +5,7 @@ import type { WatsonItem } from '../../api/watson'
 import type { AppRow } from '../../columns/apps'
 import { trapTab } from '../../lib/focus'
 import { layer } from '../../lib/layer'
+import { MaskedValues } from './MaskedValues'
 
 interface Props {
   cluster: string
@@ -155,6 +156,7 @@ export function CommandDialog({ cluster, row, command, onClose, onSaved, onRun }
             </Field>
           </div>
         )}
+        {existing && row.app && <MaskedValues cluster={cluster} of="command" command={existing.name} namespace={row.namespace} name={row.name} seen={row.app.updated} places={row.app.commandsMaskedAt?.[existing.name]} />}
         {error && (
           <p className="rk-callout" data-tone="warn" role="alert" style={{ margin: 0, fontSize: 12.5 }} data-testid="command-error">
             {error}

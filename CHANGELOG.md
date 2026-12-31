@@ -31,6 +31,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **A weekly *Capacity review*** by the Auditor, off until you switch it on: what fills up in more than a day, workloads that request far more or far less than they use, and nodes always full or empty. What fills up is in Home's *Coming up*. With no AI provider it still lists what was measured.
 - **A check is less sensitive where people dismiss it.** Where three or more of its anomalies on a workload were dismissed in 30 days, and three quarters of all it raised there, only a clearly larger move is raised. Administration › Observability › Detection lists where, and it wears off. Leaks, signatures and what is near its limit are raised as before.
 - **A signature that is mostly not followed by what it predicts** is offered to a SuperAdmin for review in the Inbox: retire it or keep it.
+- **A masked parameter of an application, or of a saved command, can be shown** (SE-07), one at a time, by a SuperAdmin or an Admin of the namespace, as a masked Helm value can: only where the chart has `secrets.reveal` on, and each click is in the audit log.
 
 ### Changed
 

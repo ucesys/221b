@@ -60,16 +60,96 @@ func Saved(values string, params, command []string) Settings {
 // MaskParams are an application's parameters, and those of a command of
 // it, with the hidden values masked, as people see them or as agents do.
 func MaskParams(values string, params, command []string, people bool) (shown, shownCommand []string) {
+	shown, shownCommand, _ = MaskParamsAt(values, params, command, people)
+	return shown, shownCommand
+}
+
+// MaskParamsAt is MaskParams with the places of what it masked, by which
+// people may ask to see one (RevealParam): the command's where there are
+// command's parameters, the application's own otherwise. A place is a JSON
+// pointer, as a masked value's is (kube.MaskedPlaces): which key=value of
+// the parameters it is, from 0, and its key.
+func MaskParamsAt(values string, params, command []string, people bool) (shown, shownCommand, places []string) {
+	s := paramsOver(values, params, command)
+	n := 0
+	for i, hidden := range s.hidden(people) {
+		if s.params[i].command != (command != nil) {
+			if hidden {
+				s.params[i].mask()
+			}
+			continue
+		}
+		if hidden {
+			if at := paramPlace(n, keyOf(s.params[i].text)); len(at) <= kube.MaxPlace {
+				places = append(places, at)
+			}
+			s.params[i].mask()
+		}
+		n++
+	}
+	return join(s.params, false), join(s.params, true), places
+}
+
+// RevealParam is what people see masked at a place MaskParamsAt gave, of
+// an application's parameters, or of a command's when command is not nil:
+// the text it sets, or what is written after its key when it sets more
+// than one, or no text. Anywhere else it is kube.ErrNotMasked.
+func RevealParam(values string, params, command []string, place string) (string, error) {
+	s := paramsOver(values, params, command)
+	n := 0
+	for i, hidden := range s.hidden(true) {
+		p := s.params[i]
+		if p.command != (command != nil) {
+			continue
+		}
+		if paramPlace(n, keyOf(p.text)) != place {
+			n++
+			continue
+		}
+		text := p.value()
+		switch {
+		case !hidden || text == kube.MaskedValue:
+			return "", kube.ErrNotMasked
+		case len(text) > kube.MaxRevealed:
+			return "", kube.ErrTooLong
+		}
+		return text, nil
+	}
+	return "", kube.ErrNotMasked
+}
+
+// paramsOver are parameters, and a command's, over a values file, to be
+// masked.
+func paramsOver(values string, params, command []string) Settings {
 	s := Settings{params: append(split(params, false), split(command, true)...)}
 	if len(s.params) > 0 {
 		s.values = readable(values)
 	}
-	for i, hidden := range s.hidden(people) {
-		if hidden {
-			s.params[i].text = keyOf(s.params[i].text) + "=" + kube.MaskedValue
+	return s
+}
+
+// paramPlace is the place of the n-th key=value of some parameters.
+func paramPlace(n int, key string) string {
+	return "/" + strconv.Itoa(n) + "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(key)
+}
+
+// mask puts the placeholder in the place of what a parameter sets.
+func (p *setting) mask() { p.text = keyOf(p.text) + "=" + kube.MaskedValue }
+
+// value is what a parameter sets: the text itself when it is one text, as
+// the chart gets it, else what is written after its key.
+func (p setting) value() string {
+	var leaves []any
+	kube.Leaves(p.alone, func(_ []string, v any) { leaves = append(leaves, v) })
+	if len(leaves) == 1 {
+		if text, ok := leaves[0].(string); ok {
+			return text
 		}
 	}
-	return join(s.params, false), join(s.params, true)
+	if _, after, ok := strings.Cut(p.text, "="); ok {
+		return after
+	}
+	return p.text
 }
 
 // readable is what a values file says, and nothing when it cannot be read.

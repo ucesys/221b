@@ -117,6 +117,9 @@ export interface AppView extends AppRecord {
   valuesMasked?: string[]
   /** The places of those values, for showing one (owner-53). */
   maskedAt?: string[]
+  /** The same of the parameters, and of each saved command's by its name. */
+  paramsMaskedAt?: string[]
+  commandsMaskedAt?: Record<string, string[]>
   /** This is the release that runs this console. */
   self?: boolean
 }

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchSecretsConfig, revealHelmValue, SecretsError } from '../../api/secrets'
-import { MaskedValues, placeName, SHOWN_FOR, type MaskedValuesProps } from './MaskedValues'
+import { MaskedValues, paramNames, placeName, SHOWN_FOR, type MaskedValuesProps } from './MaskedValues'
 
 vi.mock('../../api/secrets', async (original) => ({
   ...(await original<typeof import('../../api/secrets')>()),
@@ -55,7 +55,7 @@ describe('MaskedValues', () => {
     expect(first.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(first)
     expect((await screen.findByTestId('masked-value')).textContent).toBe(`${PLANTED} of /db/password`)
-    expect(revealHelmValue).toHaveBeenCalledWith('local', 'release', 'web', 'shop', '/db/password', '3')
+    expect(revealHelmValue).toHaveBeenCalledWith('local', 'release', 'web', 'shop', '/db/password', '3', undefined)
     // The button says what it does now, and which value it is for.
     const hide = await button('Hide db.password')
     expect(hide.getAttribute('aria-expanded')).toBe('true')
@@ -68,6 +68,23 @@ describe('MaskedValues', () => {
     expect(revealHelmValue).toHaveBeenCalledTimes(2)
     // Nothing of it is kept in the browser, nor in the address.
     expect(JSON.stringify({ ...localStorage, ...sessionStorage }) + location.href).not.toContain('PLANTED')
+  })
+
+  it('names a parameter by its key, and says which where it is set twice', () => {
+    expect(paramNames(['/1/smtp.apiToken', '/2/db.password', '/5/db.password', '/6/a~1b~0c.token'])).toEqual(['smtp.apiToken', 'db.password (1)', 'db.password (2)', 'a/b~c.token'])
+  })
+
+  it('shows a masked parameter, of the application or of a saved command', async () => {
+    const { rerender } = render(<MaskedValues {...props} of="parameters" places={['/1/smtp.apiToken']} />)
+    expect(await screen.findByRole('region', { name: 'Masked parameters' })).toBeTruthy()
+    fireEvent.click(await button('Reveal smtp.apiToken'))
+    expect((await screen.findByTestId('masked-value')).textContent).toBe(`${PLANTED} of /1/smtp.apiToken`)
+    expect(revealHelmValue).toHaveBeenLastCalledWith('local', 'parameters', 'web', 'shop', '/1/smtp.apiToken', '3', undefined)
+    rerender(<MaskedValues {...props} of="command" command="Scale up" places={['/0/smtp.apiToken']} />)
+    expect(screen.queryByTestId('masked-value')).toBeNull()
+    fireEvent.click(await button('Reveal smtp.apiToken'))
+    await screen.findByTestId('masked-value')
+    expect(revealHelmValue).toHaveBeenLastCalledWith('local', 'command', 'web', 'shop', '/0/smtp.apiToken', '3', 'Scale up')
   })
 
   it('hides it after a short time', async () => {

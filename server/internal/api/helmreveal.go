@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 )
 
 // One masked Helm value, shown to a person who asks (owner-53): of a
-// release's values, read live as them, or of an application's, from its
-// record. It is a Secret's Reveal (SE-03) for another value, with the same
+// release's values, read live as them, or of an application's values, its
+// parameters or a saved command's, from its record. It is a Secret's Reveal (SE-03) for another value, with the same
 // switch (secrets.reveal), the same people and the same audit. The value
 // is in this one answer and nowhere else, and never for an agent, whatever
 // sherlocktools.HideHelmOption says.
@@ -82,8 +83,10 @@ func (s *Server) helmRevealReady(w http.ResponseWriter, r *http.Request, of, ver
 }
 
 // show answers with the value at the place, and records it.
-func (h *helmReveal) show(values map[string]any) {
-	text, err := kube.Reveal(values, h.place)
+func (h *helmReveal) show(values map[string]any) { h.answer(kube.Reveal(values, h.place)) }
+
+// answer answers with a value uncovered, or why it is not, and records it.
+func (h *helmReveal) answer(text string, err error) {
 	switch {
 	case errors.Is(err, kube.ErrTooLong):
 		h.refuse(http.StatusRequestEntityTooLarge, audit.OutcomeFailed, "too long", "the value, or the values it is in, is too long to show here")
@@ -132,9 +135,21 @@ func (s *Server) getReleaseValue(w http.ResponseWriter, r *http.Request) {
 }
 
 // getAppValue shows one masked value of an application's saved values, as
-// they were when the person read them (?updated=).
+// they were when the person read them (?updated=); with ?in=params of its
+// parameters, and with ?in=command&command=NAME of a saved command's.
 func (s *Server) getAppValue(w http.ResponseWriter, r *http.Request) {
-	h, ok := s.helmRevealReady(w, r, "application", "updated")
+	in, command := r.URL.Query().Get("in"), r.URL.Query().Get("command")
+	of := "application"
+	switch in {
+	case "params":
+		of = "parameter"
+	case "command":
+		of = "command"
+		if len(command) <= 64 {
+			of += " command=" + strconv.Quote(command)
+		}
+	}
+	h, ok := s.helmRevealReady(w, r, of, "updated")
 	if !ok {
 		return
 	}
@@ -165,6 +180,23 @@ func (s *Server) getAppValue(w http.ResponseWriter, r *http.Request) {
 	seen, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("updated"))
 	if err != nil || !seen.Truncate(time.Microsecond).Equal(rec.Updated.Truncate(time.Microsecond)) {
 		h.refuse(http.StatusConflict, audit.OutcomeFailed, "the application changed", "the application's values changed since you opened them: look at them as they are now, and ask again")
+		return
+	}
+	switch in {
+	case "":
+	case "params":
+		h.answer(apps.RevealParam(rec.Values, rec.Params, nil, h.place))
+		return
+	case "command":
+		i := slices.IndexFunc(rec.Commands, func(c apps.Command) bool { return c.Name == command })
+		if i < 0 {
+			h.refuse(http.StatusNotFound, audit.OutcomeFailed, "no command", "the application has no such command")
+			return
+		}
+		h.answer(apps.RevealParam(rec.Values, rec.Params, ofCommand(rec.Commands[i]), h.place))
+		return
+	default:
+		h.refuse(http.StatusBadRequest, audit.OutcomeFailed, "not a part of an application", "in is params or command, or left out for the values")
 		return
 	}
 	values, err := apps.Values(rec.Values, nil)

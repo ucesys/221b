@@ -352,3 +352,109 @@ func TestAValueIsShownRightAfterASave(t *testing.T) {
 		t.Errorf("by the second save: %d %s", code, b)
 	}
 }
+
+// paramReveals gives web/conf parameters and a saved command, and the
+// addresses of a masked one of each.
+func paramReveals(t *testing.T, s *Server) (paths []string, updated string) {
+	t.Helper()
+	ctx := context.Background()
+	rec, v, err := s.opts.Apps.Get(ctx, clusters.LocalID, "web", "conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Params = []string{"replicaCount=3", "smtp.apiToken=PLANTED-param-1"}
+	rec.Commands = []apps.Command{{Name: "Scale up", Params: []string{"smtp.apiToken=PLANTED-param-2"}}, {Name: "Plain", Params: []string{"replicaCount=5"}}}
+	if err := s.opts.Apps.Save(ctx, rec, &v); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _, err = s.opts.Apps.Get(ctx, clusters.LocalID, "web", "conf"); err != nil {
+		t.Fatal(err)
+	}
+	updated = url.QueryEscape(rec.Updated.Format(time.RFC3339Nano))
+	base := "/api/v1/apps/web/conf/value?updated=" + updated
+	return []string{base + "&in=params&path=" + url.QueryEscape("/1/smtp.apiToken"), base + "&in=command&command=Scale+up&path=" + url.QueryEscape("/0/smtp.apiToken")}, updated
+}
+
+// A masked parameter, an application's or a saved command's, is shown to
+// the same people as a masked value, and to nobody else; each attempt is
+// recorded without the value.
+func TestAMaskedParameterIsShownToAdminsOnly(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		sess auth.Session
+		deny string
+		ai   bool
+		off  bool
+		code int
+	}{
+		{name: "a SuperAdmin", sess: superAdmin, code: 200},
+		{name: "an Admin of the namespace", sess: nsAdmin, code: 200},
+		{name: "an Admin of another namespace", sess: nsAdmin, deny: "update secrets/web", code: 403},
+		{name: "an Admin who may not list Secrets there", sess: nsAdmin, deny: "list secrets/web", code: 403},
+		{name: "a Viewer", sess: viewer, code: 403},
+		{name: "an agent of a SuperAdmin", sess: superAdmin, ai: true, code: 403},
+		{name: "a SuperAdmin where secrets.reveal is off", sess: superAdmin, off: true, code: 403},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			hide := hiding()
+			hide.Store(0)
+			_, _, s, local, aud, _ := helmSetup(t, hide, func(o *Options) { o.SecretsReveal = !c.off })
+			paths, _ := paramReveals(t, s)
+			if c.deny != "" {
+				local.accessMu.Lock()
+				local.deny = map[string]bool{c.deny: true}
+				local.accessMu.Unlock()
+			}
+			for i, path := range paths {
+				rec := helmAsk(s, c.sess, c.ai, path)
+				value := []string{"PLANTED-param-1", "PLANTED-param-2"}[i]
+				if rec.Code != c.code || strings.Contains(rec.Body.String(), value) != (c.code == 200) || c.code == 200 && rec.Header().Get("Cache-Control") != "no-store" {
+					t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+				}
+				e := lastReveal(t, aud)
+				of := []string{"of=parameter", `of=command command="Scale up"`}[i]
+				if e.Target != "web/conf" || e.Who.Email != c.sess.User.Email || (e.Outcome == audit.OutcomeOK) != (c.code == 200) || !strings.Contains(e.Detail, of) || !strings.Contains(e.Detail, "smtp.apiToken") {
+					t.Errorf("%s: the record %+v", path, e)
+				}
+			}
+			if strings.Contains(aud.String(), "PLANTED") {
+				t.Error("the audit log holds a value")
+			}
+		})
+	}
+}
+
+// Only what is masked is shown, as it was when the page was read; the
+// application says the places to people and never to an agent.
+func TestAParametersPlacesAreForPeopleAndForWhatIsMasked(t *testing.T) {
+	hide := hiding()
+	hide.Store(0)
+	_, _, s, _, _, _ := helmSetup(t, hide, withReveal)
+	paths, updated := paramReveals(t, s)
+	var a struct {
+		Params           []string
+		ParamsMaskedAt   []string
+		CommandsMaskedAt map[string][]string
+	}
+	rec := helmAsk(s, superAdmin, false, "/api/v1/apps/web/conf")
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || strings.Join(a.ParamsMaskedAt, " ") != "/1/smtp.apiToken" || len(a.CommandsMaskedAt) != 1 || strings.Join(a.CommandsMaskedAt["Scale up"], " ") != "/0/smtp.apiToken" || strings.Contains(rec.Body.String(), "PLANTED") {
+		t.Fatalf("%s (%v)", rec.Body, err)
+	}
+	if rec := helmAsk(s, superAdmin, true, "/api/v1/apps/web/conf"); rec.Code != 200 || strings.Contains(rec.Body.String(), "MaskedAt") || strings.Contains(rec.Body.String(), "PLANTED") {
+		t.Errorf("an agent is given %d %s", rec.Code, rec.Body)
+	}
+	base := "/api/v1/apps/web/conf/value?updated=" + updated
+	for path, code := range map[string]int{
+		base + "&in=params&path=/0/replicaCount":                      404,
+		base + "&in=params&path=/0/smtp.apiToken":                     404,
+		base + "&in=command&command=Plain&path=/0/replicaCount":       404,
+		base + "&in=command&command=Gone&path=/0/smtp.apiToken":       404,
+		base + "&in=else&path=/1/smtp.apiToken":                       400,
+		strings.Replace(paths[0], updated, "2020-01-01T00:00:00Z", 1): 409,
+		strings.Replace(paths[1], updated, "2020-01-01T00:00:00Z", 1): 409,
+	} {
+		if rec := helmAsk(s, superAdmin, false, path); rec.Code != code || strings.Contains(rec.Body.String(), "PLANTED") {
+			t.Errorf("%s: %d %s, want %d", path, rec.Code, rec.Body, code)
+		}
+	}
+}

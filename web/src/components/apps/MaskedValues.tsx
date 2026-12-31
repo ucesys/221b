@@ -3,7 +3,7 @@
 // as a Secret's Reveal is (SE-03).
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { fetchSecretsConfig, revealHelmValue } from '../../api/secrets'
+import { fetchSecretsConfig, revealHelmValue, type MaskedOf } from '../../api/secrets'
 
 /** How long an uncovered value shows before it is masked again. */
 export const SHOWN_FOR = 30_000
@@ -17,11 +17,28 @@ export function placeName(place: string): string {
     .reduce((path, p) => (path !== '' && /^\d+$/.test(p) ? `${path}[${p}]` : path === '' ? p : `${path}.${p}`), '')
 }
 
+/**
+ * The names of masked parameters, whose place is which one it is and its
+ * key (/2/db.password): the key, with which of them it is where one is
+ * set more than once.
+ */
+export function paramNames(places: string[]): string[] {
+  const keys = places.map((p) =>
+    p
+      .slice(p.indexOf('/', 1) + 1)
+      .replace(/~1/g, '/')
+      .replace(/~0/g, '~'),
+  )
+  return keys.map((k, i) => (keys.indexOf(k) === keys.lastIndexOf(k) ? k : `${k} (${keys.slice(0, i + 1).filter((x) => x === k).length})`))
+}
+
 export interface MaskedValuesProps {
   cluster: string
   /** What the values are of, and which of them the person sees: the release's revision, or when the application was saved. */
-  of: 'release' | 'application'
+  of: MaskedOf
   seen: string
+  /** The saved command whose parameters they are. */
+  command?: string
   namespace: string
   name: string
   /** The places of the masked values. */
@@ -37,10 +54,10 @@ export interface MaskedValuesProps {
  */
 export function MaskedValues(p: MaskedValuesProps) {
   // Other values start anew, with nothing shown.
-  return <Places key={JSON.stringify([p.cluster, p.of, p.namespace, p.name, p.seen])} {...p} />
+  return <Places key={JSON.stringify([p.cluster, p.of, p.command, p.namespace, p.name, p.seen])} {...p} />
 }
 
-function Places({ cluster, of, seen, namespace, name, places }: MaskedValuesProps) {
+function Places({ cluster, of, seen, command, namespace, name, places }: MaskedValuesProps) {
   const [may, setMay] = useState(false)
   const [shown, setShown] = useState<{ place: string; value: string } | null>(null)
   const [busy, setBusy] = useState('')
@@ -82,6 +99,10 @@ function Places({ cluster, of, seen, namespace, name, places }: MaskedValuesProp
 
   if (!any || !may) return null
 
+  const isParams = of === 'parameters' || of === 'command'
+  const title = isParams ? 'Masked parameters' : 'Masked values'
+  const names = isParams ? paramNames(places!) : places!.map(placeName)
+
   const click = (place: string) => {
     const again = shown?.place === place
     hide()
@@ -89,7 +110,7 @@ function Places({ cluster, of, seen, namespace, name, places }: MaskedValuesProp
     if (again) return
     const mine = asked.current
     setBusy(place)
-    revealHelmValue(cluster, of, namespace, name, place, seen).then(
+    revealHelmValue(cluster, of, namespace, name, place, seen, command).then(
       (v) => {
         if (asked.current !== mine) return
         setBusy('')
@@ -104,13 +125,13 @@ function Places({ cluster, of, seen, namespace, name, places }: MaskedValuesProp
   }
 
   return (
-    <section aria-label="Masked values" data-testid={`masked-${of}`}>
+    <section aria-label={title} data-testid={`masked-${of}`}>
       <h4 className="rk-h" style={{ margin: '0 0 6px', fontSize: 12 }}>
-        Masked values
+        {title}
       </h4>
-      <ul tabIndex={0} aria-label="Masked values" style={{ margin: 0, padding: 0, listStyle: 'none', maxHeight: 260, overflow: 'auto' }}>
+      <ul tabIndex={0} aria-label={title} style={{ margin: 0, padding: 0, listStyle: 'none', maxHeight: 260, overflow: 'auto' }}>
         {places!.map((place, i) => {
-          const label = placeName(place)
+          const label = names[i]
           const value = shown?.place === place ? shown.value : null
           const id = `${uid}-${i}`
           return (

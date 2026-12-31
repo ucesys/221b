@@ -25,10 +25,21 @@ import (
 func (s *Server) viewOf(ctx context.Context, rec apps.Record) appView {
 	v := appView{Record: rec, Self: s.opts.SelfRelease.Is(rec.Cluster, rec.Namespace, rec.Name)}
 	v.Values, v.ValuesMasked = maskRecordValues(rec.Values, s.maskHelm(ctx))
-	v.Params, _ = apps.MaskParams(rec.Values, rec.Params, nil, s.showsHelm(ctx))
+	v.Params, _, v.ParamsMaskedAt = apps.MaskParamsAt(rec.Values, rec.Params, nil, s.showsHelm(ctx))
 	v.Commands = slices.Clone(rec.Commands)
 	for i, c := range rec.Commands {
-		_, v.Commands[i].Params = apps.MaskParams(rec.Values, rec.Params, c.Params, s.showsHelm(ctx))
+		var at []string
+		// A command with no parameters is one still, not the application's.
+		_, v.Commands[i].Params, at = apps.MaskParamsAt(rec.Values, rec.Params, ofCommand(c), s.showsHelm(ctx))
+		if len(at) > 0 && !forAI(ctx) {
+			if v.CommandsMaskedAt == nil {
+				v.CommandsMaskedAt = map[string][]string{}
+			}
+			v.CommandsMaskedAt[c.Name] = at
+		}
+	}
+	if forAI(ctx) {
+		v.ParamsMaskedAt = nil
 	}
 	if len(v.ValuesMasked) > 0 && !forAI(ctx) {
 		if masked, err := apps.Values(v.Values, nil); err == nil {
@@ -36,6 +47,15 @@ func (s *Server) viewOf(ctx context.Context, rec apps.Record) appView {
 		}
 	}
 	return v
+}
+
+// ofCommand are a saved command's parameters, never nil, which stands for
+// the application's own.
+func ofCommand(c apps.Command) []string {
+	if c.Params == nil {
+		return []string{}
+	}
+	return c.Params
 }
 
 // maskRecordValues masks the credentials in a values file as the
