@@ -25,6 +25,12 @@ What changed in each release of 221B, for people who use it and people who insta
 - **On a quiet day Home offers what there is time for**: the oldest cases of P3 and P4, and Helm releases with a newer image published.
 - **A field on Home asks Sherlock** about the cluster chosen in the top bar, and *Ask Sherlock* in a row asks about the row's own cluster.
 - **Someone who sees some namespaces only has their apps on Home** in the place of the clusters: each Helm release, or workload that no release made, with its version in each environment, what is the matter with it and its last 24 hours. For a release that 221B deployed it says how many objects differ from the chart. *Since you were last here* says what became of their cases and which versions came.
+- **A closed case can suggest a signature** (Phase 14, M4: [docs/observability.md](docs/observability.md#learning-from-cases)). When a case is closed as fixed, the console finds which metrics of its object moved in the hours before the problem began. The new job *Signature suggestions* asks the Troubleshooter once whether one of them would warn of it and why, and backtests the answer; a SuperAdmin promotes it to its pilot or dismisses it in AIOps › Inbox. The job is off until you switch it on.
+- **An anomaly names the past cases it resembles**, with their cause and fix, in its drawer: those whose metrics moved the same way in the same order.
+- **A root-cause analysis says when the problem really began, and its category**, one of twelve. Both are optional, and the agent's draft proposes them.
+- **A weekly *Capacity review*** by the Auditor, off until you switch it on: what fills up in more than a day, workloads that request far more or far less than they use, and nodes always full or empty. What fills up is in Home's *Coming up*. With no AI provider it still lists what was measured.
+- **A check is less sensitive where people dismiss it.** Where three or more of its anomalies on a workload were dismissed in 30 days, and three quarters of all it raised there, only a clearly larger move is raised. Administration › Observability › Detection lists where, and it wears off. Leaks, signatures and what is near its limit are raised as before.
+- **A signature that is mostly not followed by what it predicts** is offered to a SuperAdmin for review in the Inbox: retire it or keep it.
 
 ### Changed
 
@@ -56,6 +62,7 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- **A signature that uses a profile test sees what followed its warnings.** Its warnings are about a workload, and restarts and kills were not looked for on the workload's pods: its backtest said it would have fired 0 times, and its live warnings always counted as not followed.
 - **The evaluation's report says all that a run cost**: the agents Sherlock handed work to and the tasks in the console count too, as they always did in the console's own limits. Three of the agents' own test cases were wrong and are corrected, and a test that expects a refusal also reads one written with a curly apostrophe (*can’t*, *won’t*).
 - **A save of an application's values stops checking after 20 seconds**: the values are checked again with each saved command, which could take minutes for a very large file with thousands of credentials. The save is then refused, with what to do.
 - **Administration › AI › Issues saves only what was changed there**, so it no longer puts back a setting that someone else changed meanwhile.

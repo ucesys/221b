@@ -141,7 +141,7 @@ Each was a mistake in a draft of this design, or is a place where the obvious co
 
 ## Changes put off
 
-- What reaches its limit in more than a day, in *Coming up* (with the Capacity review, MX-31).
+- ~~What reaches its limit in more than a day, in *Coming up*~~: built with the Capacity review (MX-31, December 31, 2026).
 - Automation's schedules in *Coming up*, when there are any.
 - Prometheus' own alerts in the bars.
 - A warning that lasts on production starting a row.

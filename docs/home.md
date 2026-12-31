@@ -380,7 +380,7 @@ Where the code or the data asked for a choice, the smallest was taken:
 
 ## Later
 
-- **What fills up in more than a day.** Lestrade raises a trend only within 24 hours of its limit. A disk with two weeks left joins *Coming up* when the Capacity review exists (MX-31, M4).
+- **What fills up in more than a day.** Lestrade raises a trend only within 24 hours of its limit. Since M4 a disk with two weeks left is in *Coming up* too, from the weekly Capacity review (MX-31), where that job is on.
 - Automation's schedules in *Coming up*, when there are any.
 - Prometheus' own alerts in the bars.
 - The same answer as a message in the morning, to a notification channel.

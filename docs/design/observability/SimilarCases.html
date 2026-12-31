@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Learning from cases · the similar cases, the RCA's two fields, Coming up</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="max-width: 860px; margin: 0 auto; background: #fff; min-height: 100vh; padding: 18px 24px; display: flex; flex-direction: column; gap: 26px">
+<div><p class="dim" style="margin: 0 0 8px">The anomaly's drawer, under Triage, for those who read the cases</p>
+<h2>Past cases like it</h2>
+<div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline"><a href="CaseEvidence.html"><b>C-41</b></a><span>engine-executor is killed for memory</span><span class="dim" style="margin-left: auto">closed Jan 20, 12:00</span></div>
+<div><b>Cause:</b> Release 41 keeps every finished query's result in memory.</div>
+<div><b>Fix:</b> Rolled back to revision 40.</div>
+<div class="dim">Moved the same way before it: Memory floor, Restarts</div>
+</div>
+<p class="dim" style="margin: 8px 0 0; font-size: 12px">Their metrics moved the same way before the problem. That does not say the cause is the same.</p></div>
+<div><p class="dim" style="margin: 0 0 8px">The root-cause analysis, as a case closes as fixed</p>
+<h2>Root-cause analysis (required at P1)</h2>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<label class="dim" style="display: flex; flex-direction: column; gap: 4px">Cause (required)<span style="height: 52px; border: 1px solid #c9cfd6; border-radius: 8px"></span></label>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
+<label class="dim" style="display: flex; flex-direction: column; gap: 4px">When it really began<span style="border: 1px solid #c9cfd6; border-radius: 8px; padding: 7px 10px; color: #1f262e">01/20/2027, 02:25 AM</span></label>
+<label class="dim" style="display: flex; flex-direction: column; gap: 4px">Root-cause category<span style="border: 1px solid #c9cfd6; border-radius: 8px; padding: 7px 10px; color: #1f262e">Software defect ▾</span></label></div>
+<p class="dim" style="margin: 0; font-size: 12px">From these two the console learns: it reads what moved in the hours before the problem began, and keeps it with the case.</p>
+<label class="dim" style="display: flex; flex-direction: column; gap: 4px">Prevention<span style="height: 40px; border: 1px solid #c9cfd6; border-radius: 8px"></span></label></div></div>
+<div><p class="dim" style="margin: 0 0 8px">Home, from the weekly Capacity review</p>
+<h2>Coming up</h2>
+<div class="card" style="padding: 12px 14px; display: flex; gap: 12px"><span class="mono dim">Jan 23</span><span><a href="VolumeMetrics.html">data-ledger-0 reaches its limit</a><br><span class="dim">Space used, 7.0 GiB a day closer · lakehouse-prod</span></span></div></div>
+</div>
+</body>
+</html>

@@ -888,6 +888,16 @@ A loop that gets better with every closed case, whose every output a person can 
 6. **Remember the shape of each case.** Which metrics shifted, in which direction and in what order, is kept with the case. A new anomaly is compared with these, and the alert can say "this looks like C-41, which was a failing disk on the node". Nothing is trained; it improves with each case.
 7. **Adjust the statistical tests from outcomes.** A general test whose anomalies are mostly dismissed on some kind of object is made less sensitive there, and the change is shown. This applies to the general tests only; a signature is never changed without a person, as above.
 
+### As built (M4, December 31, 2026)
+
+- **The fingerprint needs no AI.** When a case about a workload, pod, node or claim closes as fixed, the console reads the catalogue's metrics of its object from 24 hours before the problem began to half an hour after it. The first third says what was usual. A metric shifted when its level, a median over 25 minutes, moved by at least 15% of the usual, several times its usual spread, and the least move that counts (MX-62). Without the RCA's *When it really began*, the moment the case was opened stands for it.
+- **The Troubleshooter is asked once a case, with no tools**, in the job *Signature suggestions* (off until someone switches it on, at most $0.50 a run and $2 a day as built in). It is not asked when the RCA does not say when the problem began or why (its category), when the category is one with nothing in the metrics beforehand (Deployment, Configuration, Access or certificate, Operator action and Not determined), or when no metric moved 10 minutes or more before the problem. The server writes the signature from its answer, checks it as a person's form is checked, keeps it as a draft of origin *suggested* and backtests it, which takes it to Test. It waits in the Inbox either way, with what its backtest found. A person can also start the job: it then looks at the last three such cases with no suggestion.
+- **Promote to Pilot, Dismiss with a reason**, or open the signature, in a SuperAdmin's Inbox. An Admin has no such row.
+- **A signature that scores poorly** is offered for review there too: five or more firings with a result, more than half of them not followed. Retire it, or keep it as it is, and it is offered again after five more that were not followed.
+- **Similar cases** are looked for once, when an anomaly or a trend is confirmed: its object is measured the same way and compared with the fingerprints of cases about the same kind of object. Up to three, at least 60% alike, are named in its drawer with their cause and fix, to those who read the cases. The likeness is of what moved, which way and in which order; the drawer says that this does not make the cause the same.
+- **The general tests, adjusted** (point 7): where people dismissed three or more of a check's confirmed anomalies on a workload in 30 days, and three quarters of all it raised there, only a move one and a half times the middle one of those dismissed is raised. Nothing is kept: it is worked out at each look, so *Restore* undoes a dismissal's part in it, and it wears off after 30 days. It is listed under Administration › Observability › Detection and said in the drawer of an anomaly of that check there. Signatures, trends to a limit, leaks and whatever is within a tenth of its limit are raised as before, and Wiggins' dismissals do not count.
+- **The Capacity review** measures without AI, over the last 7 days (at least 36 hours of history): limits reached in one to sixty days, workloads whose busy hours stay under 40% of what they request or whose middle hour is over 150% of it, and nodes always over 90% or under 15%. The Auditor is then given at most 40 lines a cluster and says what to do; with no AI provider the run still lists what was measured. Home's *Coming up* names the limits.
+
 ### What it can and cannot predict
 
 - **It can** predict failures that announce themselves: leaks, things filling up, slow degradation, error rates creeping, hardware going bad. Many of these need only a trend carried forward.
@@ -958,6 +968,8 @@ No samples, with one exception, and from now on the alerts. Everything below fol
 | `series_profiles` | The profile, usual range and cycle of each watched metric on a workload or node, replaced nightly, up to a cap for each cluster; the kind it had before, and when it changed (MX-43). |
 | `series_profile_parts` | When each part of a cluster's nightly pass was last asked, so that the next begins with those not reached (MX-43). |
 | `case_fingerprints` | For a completed case: which metrics shifted, which way, in which order. |
+| `metric_anomaly_similar_cases` | The past cases an anomaly resembled when it was confirmed (M4). |
+| `capacity_findings` | What the last Capacity review found on each cluster (M4). |
 | `case_evidence_series` | **The exception.** A few hundred points of each of the handful of series that explain a case, kept with the case. |
 
 **Why the exception.** A case's charts are queries, and the store forgets. Two weeks after an incident the case would show empty charts, and nobody could check the reasoning in its RCA. A snapshot of a few series at coarse resolution is a few kilobytes a case. It is evidence, kept the way a message on the case is kept, and not a metrics store.
@@ -976,7 +988,7 @@ No samples, with one exception, and from now on the alerts. Everything below fol
   - *Early warnings*: which notification channels are told, and the namespaces whose constant metrics are watched;
   - *History*: how many days alerts and firings are kept;
   - *Profiles* (after M3, MX-43): the most profiles a cluster keeps, the nightly pass's time budget and *Triages a day*, with each cluster's last passes, what its profiles cover, what changed and what has too little history;
-  - *Detection* (after M3, the owner, December 21, 2026): the thresholds of what Lestrade raises and how it rates it, each an option;
+  - *Detection* (after M3, the owner, December 21, 2026): the thresholds of what Lestrade raises and how it rates it, each an option, and the checks made less sensitive from what people dismissed (M4), which are only shown;
   - *Logs*: the pod logs to follow, in a later iteration.
 - **Administration › Settings › Getting started:** the step Metrics, third.
 - **The top bar of every screen:** a link to Getting started with its count, left of Live, until the checklist is complete.
@@ -1007,7 +1019,7 @@ Each is useful without the next. Early warning for a signature a person writes n
 | **M1. Read** | The Observability area; the Alerts tab moved into it, with the history of alerts and *As of*; Administration › Observability, with the metrics source, its permission and its test; *Install monitoring* and the Getting started step; the Activity tab, moved from Administration › Logs; series-to-object, scoping, the chart component (ECharts) and the charts; `list_metrics`, `query_metrics`; the simulated Prometheus | See the alerts as they were last Tuesday; see history on the pages; ask Sherlock for a chart |
 | **M2. Warn** | The Signatures and Anomalies tabs; signatures written by people, with outcome, backtest and the four states; the fast lane; early warnings as events that stay; changes, groups and "no data"; notification; the score | Enter the fabric-drop signature and be told within a minute or so of the next drop |
 | **M3. Explain** | The Timeline tab; the statistics package and profiles; the steady and slow lanes; the leak and the ceiling; the other tools; the evidence snapshot; the built-in set; the cluster's own firing alerts | Get a leak reported with a time; open last Tuesday on the Timeline, and get it on the case |
-| **M4. Learn** (moved to the next release, the owner, December 22, 2026) | Suggested signatures from closed cases; similar cases; the general tests adjusted from outcomes; the Capacity review | Promote a signature the console found by itself |
+| **M4. Learn** (in 0.15.1; moved from 0.15.0 by the owner, December 22, 2026) | Suggested signatures from closed cases; similar cases; the general tests adjusted from outcomes; the Capacity review | Promote a signature the console found by itself |
 
 Moving the Alerts tab is a step of its own within M1, so that the rest is not held up by it.
 
@@ -1199,7 +1211,7 @@ Each with the phase it belongs to and how it is proved. Where a requirement span
 
 ## Design
 
-The pages at 1440 px in the light theme, from the simulator and its simulated Prometheus (`make screenshots`), with the scenarios of this document's two examples running: the fabric drop on one executor and on fourteen, and the engine's fifteen days of history for the backtest. The screenshots were taken before M3. The twenty-eight drawn screens are kept as the record of what was reviewed: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The first twelve were drawn on the canvas "221B Observability design" and are kept as they were when the owner asked for the hand-over; the other seven were drawn in M1, before what they show was built, three more in M3 (two before what they show was built, and Sherlock's chart, which was built after M2 with no drawing) and six after M3 (`AdminProfiles`, MX-43; `TimelineNoFinding`, MX-44, which also changed `Alerts` and `AlertsClusterOwn`; `AnomalyDrawer`, MX-45, which also changed the rows of `Anomalies`; `AnomalyDismiss`, MX-46; `Home` and `AdminClusters`, MX-59, drawn as they were built), and are not on the canvas. The data in the drawings is made up, around the two examples of this document.
+The pages at 1440 px in the light theme, from the simulator and its simulated Prometheus (`make screenshots`), with the scenarios of this document's two examples running: the fabric drop on one executor and on fourteen, and the engine's fifteen days of history for the backtest. The screenshots were taken before M3. The thirty drawn screens are kept as the record of what was reviewed: each page's HTML in `docs/design/observability/`, with one stylesheet in 221B's tokens, and its render at the size it was drawn. The first twelve were drawn on the canvas "221B Observability design" and are kept as they were when the owner asked for the hand-over; the other seven were drawn in M1, before what they show was built, three more in M3 (two before what they show was built, and Sherlock's chart, which was built after M2 with no drawing) and six after M3 (`AdminProfiles`, MX-43; `TimelineNoFinding`, MX-44, which also changed `Alerts` and `AlertsClusterOwn`; `AnomalyDrawer`, MX-45, which also changed the rows of `Anomalies`; `AnomalyDismiss`, MX-46; `Home` and `AdminClusters`, MX-59, drawn as they were built), and two in M4 (`SuggestedSignature`, MX-29, and `SimilarCases`, MX-30 and MX-31, drawn before they were built), and are not on the canvas. The data in the drawings is made up, around the two examples of this document.
 
 | | |
 |---|---|
@@ -1238,6 +1250,8 @@ These pages are shown by their drawings. The Timeline is built in M3, as drawn, 
 | **AnomalyDismiss** (MX-46), drawn: what a dismissal does, the kinds of reason, and what *Normal for this workload* teaches | **Home** (MX-59), drawn after M3: the strip of clusters, the getting-started card, the sections with their counts and first items, and what a section says when it has nothing or cannot |
 | ![Administration › Clusters](design/observability/AdminClusters.png) | |
 | **AdminClusters** (MX-59), drawn after M3: every connection with its environment, address, state, when it was last seen and tested, and Add a cluster and Edit for a SuperAdmin | |
+| ![A suggested signature](design/observability/SuggestedSignature.png) | ![Similar cases](design/observability/SimilarCases.png) |
+| **SuggestedSignature** (MX-29), drawn in M4: the two rows a SuperAdmin finds in AIOps › Inbox, and a suggested signature's drawer with why it would warn, what it does and its backtest | **SimilarCases** (MX-30, MX-31), drawn in M4: the past cases an anomaly resembles, the RCA's two new fields, and a limit under Home's *Coming up* |
 
 The top bar of every page above carries the link to Getting started (MX-40): the checklist icon and the count, left of Live.
 

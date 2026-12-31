@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox · suggested signature</title>
+<link rel="stylesheet" href="observability.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap">
+</head>
+<body>
+<div style="max-width: 860px; margin: 0 auto; background: #fff; min-height: 100vh; display: flex; flex-direction: column">
+<div style="padding: 14px 24px; border-bottom: 1px solid #e1e4e8">
+<div class="card box"><table aria-label="Inbox"><thead><tr><th>Item</th><th>What</th><th>Status</th><th>Waiting</th><th>From</th></tr></thead><tbody>
+<tr style="background: #f4f7fb"><td class="mono">engine.memory-not-released</td><td>The engine's memory floor keeps rising</td><td><span class="pill info">Suggested signature</span></td><td>2 h</td><td>Troubleshooter <span class="dim">(agent) · Signature suggestions</span></td></tr>
+<tr><td class="mono">engine.queue-grows</td><td>The engine's queue grows before it stops answering</td><td><span class="pill warn">Signature to review</span></td><td>1 d</td><td>Lestrade</td></tr>
+</tbody></table></div>
+</div>
+<div style="padding: 18px 24px; border-bottom: 1px solid #e1e4e8; display: flex; flex-direction: column; gap: 8px">
+<div class="dim">Suggested signature · <span class="mono">engine.memory-not-released</span> · from <a href="CaseEvidence.html">C-41</a></div>
+<h1>The engine's memory floor keeps rising</h1>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px"><span class="pill warn">Test</span><span class="dim">suggested by the Troubleshooter on Jan 20, 14:05 · it fires nothing until you promote it</span></div>
+</div>
+<div style="padding: 18px 24px; display: flex; flex-direction: column; gap: 18px">
+<div><h2>Why it would warn</h2><p style="margin: 0">Memory that is never given back raises the lowest point of each cycle. Once the floor nears the limit, the next peak passes it and the kernel kills the container.</p></div>
+<div><h2>What it does</h2>
+<dl><dt>Watches</dt><dd class="mono">container_memory_working_set_bytes</dd>
+<dt>On</dt><dd>StatefulSets in namespace analytics</dd>
+<dt>Fires on</dt><dd>its lowest points keep rising</dd>
+<dt>Predicts</dt><dd>an executor is killed for memory, within 8 hours</dd>
+<dt>Warning in C-41</dt><dd>6 hours</dd></dl></div>
+<div><h2>Its backtest</h2>
+<div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px">
+<div class="card" style="padding: 12px"><div class="dim">Would have fired</div><b style="font-size: 20px">3</b></div>
+<div class="card" style="padding: 12px"><div class="dim">Followed</div><b style="font-size: 20px">2</b></div>
+<div class="card" style="padding: 12px"><div class="dim">During a change</div><b style="font-size: 20px">0</b></div>
+<div class="card" style="padding: 12px"><div class="dim">Median warning</div><b style="font-size: 20px">4 h</b></div></div>
+<p class="dim" style="margin: 8px 0 0; font-size: 12px">On lakehouse-prod, over the 15 days its store holds. One of the 2 is the case itself.</p></div>
+<div><h2>What to check first</h2><ol style="margin: 0; padding-left: 18px"><li>The release rolled out before the floor began to rise</li><li>Whether every executor climbs: the load, not a leak</li></ol></div>
+</div>
+<div style="margin-top: auto; padding: 14px 24px; border-top: 1px solid #e1e4e8; display: flex; flex-wrap: wrap; gap: 10px">
+<button class="btn pri">Promote to Pilot</button><button class="btn">Dismiss…</button><a class="btn" href="Signature.html">Open the signature</a><a class="btn" href="#top" style="margin-left: auto">Close</a>
+</div>
+</div>
+</body>
+</html>

@@ -857,6 +857,13 @@ The requirements are MX-12 (its first part), MX-13, MX-14 and MX-17 to MX-25.
 
 M3 is the statistics package and the profiles, the steady and slow lanes, the leak and the ceiling, the rest of the tools, the Timeline tab, the case's snapshot, the built-in signatures and the cluster's own firing alerts (MX-10, MX-11, the rest of MX-12, MX-15 and MX-16, MX-24, MX-26 to MX-28). M4 is what is learnt from closed cases, and the Capacity review (MX-29 to MX-31), with the RCA's two new fields and the twelve categories. M4 is planned with the owner when M3 is done.
 
+**M4 was built on December 31, 2026, in 0.15.1** ("implement M4 as 0.15.1"), by the lead alone: the schema step `0088`, the package `learning` (fingerprints, likeness, the two jobs), the RCA's two fields in `casework`, the suggestion and the review of a poor score in `signatures`, and `lestrade/sensitivity.go`. What it does is under *As built* in [observability.md](observability.md#as-built-m4-december-31-2026).
+
+- **Decided while building:** the console finds what moved first by itself, and the agent is asked only for the mechanism, in one call with no tools, since that is what it knows and the console does not; a case whose RCA leaves out when it began or why teaches a fingerprint and no signature. A suggestion whose backtest could not be made waits in the Inbox too, as a draft that says why. Both jobs are off as shipped, as every job is. What a completed case about several objects teaches is of its first. The tables of M4 are not in the console's backup, as nothing of this domain is but what travels with a case; the RCA's two fields travel with theirs.
+- **A test made less sensitive** (point 7 of *Learning from cases*) moves the least move that counts, and nothing else, so that what is raised still reads by the same rules. Leaks were left out: one that people dismiss is a leak still.
+- **Found while building, in 0.15.0 already:** a signature whose detector is a profile test warns about the workload itself, and its outcome (a restart, a kill) was looked for on an object of that name among the pods. Its backtest dropped every firing and its live ones were always *did not follow*. The outcome is now looked for on the workload's pods as they were when the warning began.
+- **Not measured on a real model:** the two jobs' instructions, and the RCA draft's, which now asks for the two fields.
+
 ## Traps
 
 From the review of the first draft. Each was a real mistake in it.
