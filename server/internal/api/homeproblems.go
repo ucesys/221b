@@ -76,6 +76,10 @@ type homeAnswer struct {
 	Coming   []homeDue `json:"coming"`
 	Agents   []homeDid `json:"agents,omitempty"`
 	SpentUSD *float64  `json:"spentUSD,omitempty"`
+	// Apps counts the person's apps, and Became says what became of their
+	// cases and which versions came, for who sees some namespaces only.
+	Apps   *homeOwn   `json:"apps,omitempty"`
+	Became []homeNews `json:"became,omitempty"`
 	// Quiet is what there is to do when no row is left.
 	Quiet *homeQuiet `json:"quiet,omitempty"`
 }
@@ -280,6 +284,9 @@ func (s *Server) homeProblems(r *http.Request, since time.Time) homeAnswer {
 
 // homeBeside fills in what stands beside the rows.
 func (s *Server) homeBeside(r *http.Request, out *homeAnswer, g *homeGathered, conns []homeConn, things []home.Thing, since, now time.Time) {
+	if out.View == homeOfApps {
+		s.homeOwnApps(r, out, g, conns, since, now)
+	}
 	out.Coming = g.homeComing(conns, out.View, things, now)
 	on := map[string]bool{}
 	for _, t := range things {
@@ -317,6 +324,27 @@ func (s *Server) homeBeside(r *http.Request, out *homeAnswer, g *homeGathered, c
 		out.Agents = homeAgents(g.runs, of, g.made, g.day, since, out.Total == 0)
 	}
 	out.SpentUSD = s.homeSpent(r)
+}
+
+// homeOwnApps reads the apps of who sees some namespaces only.
+func (s *Server) homeOwnApps(r *http.Request, out *homeAnswer, g *homeGathered, conns []homeConn, since, now time.Time) {
+	list, err := s.homeAppsOf(r, conns)
+	if err != nil {
+		g.miss("apps", "", err)
+	}
+	out.Apps = ownApps(list, out.Problems, func(cluster string) []alertEntry { return g.alerts[cluster] })
+	if since.IsZero() {
+		since = now.Add(-24 * time.Hour)
+	}
+	var cases []casework.Brief
+	if c, ok := s.caseworkCaller(r); ok && s.opts.Casework != nil && c.MayRead() {
+		// That they cannot be read is said of those that are open.
+		cases, _ = within(r.Context(), func(ctx context.Context) ([]casework.Brief, error) {
+			return s.opts.Casework.List(ctx, c, casework.Filter{Status: string(issues.StatusClosed), Involved: true})
+		})
+	}
+	out.Became = becameOf(cases, list, since)
+	g.certs = append(g.certs, s.homeCronJobs(r, conns, list, now)...)
 }
 
 // homeNoWatch says why nothing watches for anomalies, "" when something

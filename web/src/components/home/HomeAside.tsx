@@ -1,4 +1,4 @@
-import type { HomeDid, HomeDue, HomeQuiet } from '../../api/home'
+import type { HomeDid, HomeDue, HomeNews, HomeQuiet } from '../../api/home'
 import { caseLink, dueLink, dueWhen, itemObjectLink, momentText, objectWords, spanText } from '../../lib/home'
 import { fmtTs } from '../../lib/format'
 import { aiHref, clusterHref, observabilityHref } from '../../lib/router'
@@ -70,6 +70,32 @@ export function HomeAgents({ did, spentUSD, since, now, limits }: { did: HomeDid
             )}
           </li>
         )}
+      </ul>
+    </section>
+  )
+}
+
+/** Since you were last here (HM-27): what became of the person's cases, and the versions of their apps that came. */
+export function HomeNewsList({ news, first }: { news: HomeNews[]; first: boolean }) {
+  if (!news.length) return null
+  return (
+    <section className="rk-card" aria-labelledby="home-news" data-testid="home-news">
+      <div className="rk-hm-head">
+        <h2 id="home-news">{first ? 'In the last 24 hours' : 'Since you were last here'}</h2>
+      </div>
+      <ul className="rk-hm-lines">
+        {news.map((n) => (
+          <li key={n.at + (n.case ?? '') + n.text} title={fmtTs(n.at)} data-testid="home-new">
+            <span>
+              {n.case && (
+                <a className="rk-mono" {...caseLink(Number(n.case.replace(/^C-/, '')))}>
+                  {n.case}
+                </a>
+              )}{' '}
+              {n.release ? <a href={clusterHref(n.release.cluster, 'helm', [n.release.namespace, n.release.name])}>{n.text}</a> : n.text}
+            </span>
+          </li>
+        ))}
       </ul>
     </section>
   )

@@ -4,7 +4,8 @@ import type { Me } from '../api/types'
 import { headline, lessLinks, newLine, objectWords, unreadText } from '../lib/home'
 import { adminHref } from '../lib/router'
 import { useLastHere } from '../lib/visit'
-import { HomeAgents, HomeComing, HomeQuietList } from './home/HomeAside'
+import { HomeAgents, HomeComing, HomeNewsList, HomeQuietList } from './home/HomeAside'
+import { HomeApps, HomeReport } from './home/HomeApps'
 import { HomeAsk } from './home/HomeAsk'
 import { HomeClusters, HomeNamespaces, HomeNow } from './home/HomeDay'
 import { HomeRow } from './home/HomeRow'
@@ -108,7 +109,9 @@ function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai
           {a.total}
         </span>
         <span className="rk-hm-small" style={{ marginLeft: 'auto' }}>
-          Most severe first, then production, then the longest waiting
+          {a.apps && a.apps.namespaces.length > 0
+            ? `In your ${a.apps.namespaces.length === 1 ? 'namespace' : 'namespaces'}, ${a.apps.namespaces.slice(0, 3).join(', ')}${a.apps.namespaces.length > 3 ? ` and ${a.apps.namespaces.length - 3} more` : ''}`
+            : 'Most severe first, then production, then the longest waiting'}
         </span>
       </div>
       <span className="rk-sr" role="status" data-testid="home-said">
@@ -170,12 +173,15 @@ export function HomePage({ me, now, ai = false, clusterName = '' }: Props) {
   const since = useLastHere(me?.user?.username, now)
   const { clusters, attention: a, loaded, error, reload } = useHome(true, since ? new Date(since).toISOString() : '')
   // One cluster has a line for each namespace, and its room beside them.
-  const one = clusters.length === 1 ? clusters[0] : undefined
-  const day = useHomeDay(!a || clusters.length === 0 ? '' : one ? 'namespaces' : 'clusters', one?.id ?? '')
-  const beside = a && (a.coming?.length || a.agents) && (
+  // Who sees some namespaces only has their apps, on however many clusters.
+  const apps = a?.view === 'apps'
+  const one = !apps && clusters.length === 1 ? clusters[0] : undefined
+  const day = useHomeDay(!a || clusters.length === 0 ? '' : apps ? 'apps' : one ? 'namespaces' : 'clusters', one?.id ?? '')
+  const beside = a && (a.coming?.length || a.agents || a.became?.length) && (
     <>
       <HomeComing coming={a.coming ?? []} now={now} />
       {a.agents && <HomeAgents did={a.agents} spentUSD={a.spentUSD} since={since} now={now} limits={mayManage(me)} />}
+      {apps && <HomeNewsList news={a.became ?? []} first={!since} />}
     </>
   )
   return (
@@ -186,6 +192,7 @@ export function HomePage({ me, now, ai = false, clusterName = '' }: Props) {
           {a && clusters.length > 0 && <p data-testid="home-newline">{newLine(a, since, now)}</p>}
         </div>
         <HomeAsk clusterName={clusterName} />
+        {apps && <HomeReport />}
       </div>
       {error && (
         <div className="rk-card" data-tone="err" style={{ padding: '10px 14px', fontSize: 13, color: 'var(--err)' }} role="alert">
@@ -217,7 +224,7 @@ export function HomePage({ me, now, ai = false, clusterName = '' }: Props) {
                 </div>
                 {beside && <div className="rk-hm-side">{beside}</div>}
               </div>
-              <HomeClusters a={a} clusters={clusters} day={day.value} error={day.error} since={since} now={now} manage={mayManage(me)} />
+              {apps ? <HomeApps day={day.value} error={day.error} since={since} now={now} /> : <HomeClusters a={a} clusters={clusters} day={day.value} error={day.error} since={since} now={now} manage={mayManage(me)} />}
             </>
           )}
           {a && one && (

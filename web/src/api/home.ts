@@ -161,8 +161,45 @@ export interface HomeAttention {
   agents?: HomeDid[]
   /** What was spent today, in dollars; none while costs are hidden. */
   spentUSD?: number
+  /** The person's apps, counted, for who sees some namespaces only. */
+  apps?: { total: number; attention: number; well?: string[]; namespaces: string[] }
+  /** What became of their cases, and the versions of their apps that came. */
+  became?: HomeNews[]
   /** What there is to do when no row is left. */
   quiet?: HomeQuiet
+}
+
+/** A line of Since you were last here. */
+export interface HomeNews {
+  at: string
+  text: string
+  case?: string
+  release?: { cluster: string; namespace: string; name: string }
+}
+
+/** An app on one cluster: its version there and what is the matter with it. */
+export interface HomeCell {
+  cluster: string
+  clusterName: string
+  env: Env
+  namespace: string
+  version?: string
+  tone: 'ok' | 'warn' | 'err'
+  why?: string
+  /** 221B deployed it, so its objects can be compared with its chart. */
+  drift?: boolean
+}
+
+/** A line of Your apps. */
+export interface HomeApp {
+  key: string
+  /** HelmRelease, or the workload's kind. */
+  kind: string
+  name: string
+  chart?: string
+  cells: HomeCell[]
+  bars: string
+  changes: HomeMark[]
 }
 
 /** A line of Coming up. */
@@ -239,6 +276,8 @@ export interface HomeDay {
   /** Part of the day was not watched. */
   gaps?: boolean
   cut: string[]
+  /** The apps, for who sees some namespaces only. */
+  apps?: HomeApp[]
 }
 
 export async function fetchHomeDay(by: string, cluster = ''): Promise<HomeDay> {

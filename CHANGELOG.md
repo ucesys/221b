@@ -23,6 +23,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Beside the rows, Home says what is coming up** (a predicted failure, a reply or a fix that is due, the next run of a job, a credential or a certificate that expires) and, for who sees every namespace, **what the agents did** since they were last here, a failed run first, and what was spent today.
 - **On a quiet day Home offers what there is time for**: the oldest cases of P3 and P4, and Helm releases with a newer image published.
 - **A field on Home asks Sherlock** about the cluster chosen in the top bar, and *Ask Sherlock* in a row asks about the row's own cluster.
+- **Someone who sees some namespaces only has their apps on Home** in the place of the clusters: each Helm release, or workload that no release made, with its version in each environment, what is the matter with it and its last 24 hours. For a release that 221B deployed it says how many objects differ from the chart. *Since you were last here* says what became of their cases and which versions came.
 
 ### Changed
 

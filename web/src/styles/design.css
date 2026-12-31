@@ -4593,6 +4593,15 @@ button.rk-gr:hover .rk-pname {
 .rk-hm-name b {
   font-weight: 600;
 }
+.rk-hm-cell {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.rk-hm-cell + .rk-hm-cell {
+  margin-top: 4px;
+}
 .rk-hm-axis {
   position: relative;
   height: 16px;
@@ -4676,6 +4685,12 @@ button.rk-gr:hover .rk-pname {
   }
   .rk-hm-t tbody td {
     margin-top: 4px;
+  }
+  .rk-hm-t td[data-l]:not(:empty)::before {
+    content: attr(data-l);
+    display: block;
+    font-size: 12px;
+    color: var(--fg3);
   }
   .rk-hm-t tfoot td:last-child {
     display: block;

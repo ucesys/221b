@@ -109,9 +109,14 @@ func (s *Server) driftKey(cluster, ns, name string, p kube.Person) string {
 // driftFor or made before since: a check from before the record's last
 // deploy says nothing about what runs now (Phase 10.1, M-01).
 func (s *Server) cachedDrift(key string, since time.Time) *apps.Drift {
+	return s.driftWithin(key, since, driftFor)
+}
+
+// driftWithin is the check kept under the key, unless it is older than keep.
+func (s *Server) driftWithin(key string, since time.Time, keep time.Duration) *apps.Drift {
 	if v, ok := s.drifts.Load(key); ok {
 		e := v.(driftEntry)
-		if s.opts.Now().Sub(e.when) < driftFor && (since.IsZero() || e.when.After(since)) {
+		if s.opts.Now().Sub(e.when) < keep && (since.IsZero() || e.when.After(since)) {
 			d := e.d
 			return &d
 		}
@@ -1216,7 +1221,8 @@ func (s *Server) appClients(w http.ResponseWriter, r *http.Request) (watson.Clus
 }
 
 // getAppDrift compares the cluster with the release's manifest, as the
-// person (HA-09); the answer is kept two minutes unless ?refresh=1.
+// person (HA-09); the answer is kept two minutes unless ?refresh=1, and
+// Home, with ?within=1h, takes one up to an hour old.
 func (s *Server) getAppDrift(w http.ResponseWriter, r *http.Request) {
 	c, who, pc, ok := s.appClients(w, r)
 	if !ok {
@@ -1229,7 +1235,11 @@ func (s *Server) getAppDrift(w http.ResponseWriter, r *http.Request) {
 		if rec, _, err := s.opts.Apps.Get(r.Context(), c.ID, ns, name); err == nil {
 			since = rec.Updated
 		}
-		if d := s.cachedDrift(key, since); d != nil {
+		keep := driftFor
+		if r.URL.Query().Get("within") == "1h" {
+			keep = time.Hour
+		}
+		if d := s.driftWithin(key, since, keep); d != nil {
 			b, _ := json.Marshal(d)
 			writeJSON(w, r, b)
 			return

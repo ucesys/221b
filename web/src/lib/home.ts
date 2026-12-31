@@ -2,9 +2,9 @@
 // how much of its vCPU, memory and pod room is taken; and how Home words
 // and links what needs attention (docs/home.md).
 
-import type { HomeAttention, HomeCluster, HomeDay, HomeDue, HomeLine, HomeMark, HomeObject, HomeProblem, HomeStep, HomeUse } from '../api/home'
+import type { HomeApp, HomeAttention, HomeCell, HomeCluster, HomeDay, HomeDue, HomeLine, HomeMark, HomeObject, HomeProblem, HomeStep, HomeUse } from '../api/home'
 import type { Tone } from '../api/types'
-import { stateOf } from '../api/clusters'
+import { stateOf, type Env } from '../api/clusters'
 import { rowHref } from './anomalies'
 import { compareNatural, fMem, fmtHM, fmtShortDay, fmtWeekday, fVCPU, nWord, pct, pctTxt, sameDay } from './format'
 import { anomalyLink, caseLink, clusterObjectLink, type Peek, type PeekAttrs } from './peek'
@@ -310,6 +310,11 @@ export function spanText(ms: number): string {
 
 /** What the page is headed by, worked out from the rows and from what could not be read. */
 export function headline(a: HomeAttention): string {
+  if (a.apps && a.apps.attention > 0) {
+    const { total, attention: n } = a.apps
+    if (total === 1) return 'Your app needs attention'
+    return n === total ? `All ${total} of your apps need attention` : `${n} of your ${total} apps ${n === 1 ? 'needs' : 'need'} attention`
+  }
   if (a.urgent > 0) {
     const what = nWord(a.urgent, 'urgent problem', 'urgent problems')
     if (a.production === a.urgent) return `${what} on production`
@@ -321,11 +326,39 @@ export function headline(a: HomeAttention): string {
 
 /** The line under it: what is new since the person was last here, and what came and went; since is 0 on a first visit. */
 export function newLine(a: HomeAttention, since: number, now: number): string {
-  if (!since) return a.new > 0 ? `${a.new} began in the last 24 hours.` : 'Nothing began in the last 24 hours.'
+  if (!since) return (a.new > 0 ? `${a.new} began in the last 24 hours.` : 'Nothing began in the last 24 hours.') + wellText(a)
   const here = `since you were last here, ${momentText(since, now)}.`
   const one = a.cleared === 1
   const gone = a.cleared ? ` ${one ? 'One' : a.cleared}${a.new > 0 ? ' more' : ''} came and cleared by ${one ? 'itself' : 'themselves'}.` : ''
-  return (a.new > 0 ? `${a.new} new ${here}` : `Nothing new ${here}`) + gone
+  return (a.new > 0 ? `${a.new} new ${here}` : `Nothing new ${here}`) + gone + wellText(a)
+}
+
+/** The apps with nothing the matter, when they are few: "cart is healthy everywhere." */
+function wellText(a: HomeAttention): string {
+  const well = a.apps?.well ?? []
+  return well.length ? ` ${well.join(' and ')} ${well.length === 1 ? 'is' : 'are'} healthy everywhere.` : ''
+}
+
+// ---- Your apps ----
+
+const ENV_ORDER: Env[] = ['development', 'staging', 'production', 'other']
+
+/** The environments the apps run in, as columns: development before production, as a version travels. */
+export function appEnvs(apps: HomeApp[]): Env[] {
+  return ENV_ORDER.filter((e) => apps.some((a) => a.cells.some((c) => c.env === e)))
+}
+
+/** Where an app's name leads: its release, or its workload's page, on the cluster where it is worst. */
+export function appLink(a: HomeApp): { cell: HomeCell; attrs: PeekAttrs } | null {
+  const rank = { err: 0, warn: 1, ok: 2 }
+  const cell = [...a.cells].sort((x, y) => rank[x.tone] - rank[y.tone] || ENV_ORDER.indexOf(y.env) - ENV_ORDER.indexOf(x.env))[0]
+  return cell ? { cell, attrs: itemObjectLink(cell.cluster, { kind: a.kind, namespace: cell.namespace, name: a.name }) } : null
+}
+
+/** What a comparison with the chart says: "1 object differs from its chart"; '' for nothing to say. */
+export function driftText(d: { changed: number; missing: number }): string {
+  const n = d.changed + d.missing
+  return n ? `${nWord(n, 'object differs', 'objects differ')} from its chart` : ''
 }
 
 // ---- Coming up, and a quiet day ----

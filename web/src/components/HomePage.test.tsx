@@ -489,3 +489,71 @@ describe('Home: what comes, what was done, and a quiet day (HM-23 to HM-26)', ()
     expect(screen.queryByTestId('home-row-ask')).toBeNull()
   })
 })
+
+describe('Home for who sees some namespaces only (HM-27)', () => {
+  const adam = me({ admin: false, roles: ['admin'], user: { subject: 'adam', username: 'adam' } })
+  const cell = (env: 'development' | 'staging' | 'production', version: string, over = {}) => ({ cluster: env, clusterName: `edge-${env}`, env, namespace: 'web', version, tone: 'ok' as const, ...over })
+  const bars = 'o'.repeat(45) + 'www'
+  const theirs: HomeAttention = attention([crash], {
+    view: 'apps',
+    apps: { total: 2, attention: 1, well: ['cart'], namespaces: ['web'] },
+    became: [
+      { at: at('06:00'), text: 'is fixed', case: 'C-31' },
+      { at: at('05:00'), text: 'cart 3.8.1 reached staging', release: { cluster: 'staging', namespace: 'web', name: 'cart' } },
+    ],
+  })
+
+  it('has their apps in the place of the clusters, a column for each environment, and what their charts say afterwards', async () => {
+    answer = { clusters: [cluster(), cluster({ id: 'staging', name: 'edge-staging' })], attention: theirs }
+    day = {
+      ...day!,
+      by: 'apps',
+      apps: [
+        {
+          key: 'HelmRelease/reports/reports',
+          kind: 'HelmRelease',
+          name: 'reports',
+          chart: 'reports',
+          cells: [cell('production', '4.2.1', { drift: true }), cell('staging', '4.3.0', { tone: 'warn', why: '1 pod is pending' })],
+          bars,
+          changes: [{ at: at('05:24'), text: 'reports upgraded from 4.2.1 to 4.3.0' }],
+        },
+        { key: 'Deployment//cart', kind: 'Deployment', name: 'cart', cells: [cell('staging', '3.8.1')], bars, changes: [] },
+      ],
+    } as HomeDay
+    other['/api/v1/clusters/production/apps/web/reports/drift'] = { checked: at('06:30'), same: 9, changed: 1, missing: 0, unknown: 0, objects: [] }
+    show(adam)
+    const table = await screen.findByTestId('home-apps')
+    expect(asked('/home/day')[0]!.url).toContain('by=apps')
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['App', 'Staging', 'Production', 'Last 24 hours'])
+    const lines = within(table).getAllByTestId('home-line')
+    expect(
+      within(lines[0]!)
+        .getAllByTestId('home-cell')
+        .map((c) => c.textContent),
+    ).toEqual(['4.3.01 pod is pending', '4.2.1'])
+    await waitFor(() => expect(within(lines[0]!).getAllByTestId('home-cell')[1]!.textContent).toBe('4.2.11 object differs from its chart'))
+    // Only the one that 221B deployed is compared.
+    expect(asked('/drift').map((c) => c.url)).toEqual(['/api/v1/clusters/production/apps/web/reports/drift?within=1h'])
+    // The name leads to where it is worst.
+    expect(within(lines[0]!).getByRole('link', { name: 'reports' }).getAttribute('href')).toBe('#/c/staging/helm/web/reports')
+    expect(screen.getByTestId('home-headline').textContent).toBe('1 of your 2 apps needs attention')
+    expect(screen.getByTestId('home-newline').textContent).toContain('cart is healthy everywhere.')
+    expect(screen.getByTestId('home-needs').textContent).toContain('In your namespace, web')
+    expect(screen.getAllByTestId('home-new').map((n) => n.textContent!.trim())).toEqual(['C-31 is fixed', 'cart 3.8.1 reached staging'])
+    expect(screen.queryByTestId('home-agents')).toBeNull()
+    expect(screen.queryByTestId('home-now')).toBeNull()
+  })
+
+  it('has them with one cluster too, and says when there are none', async () => {
+    answer = { clusters: [cluster()], attention: { ...theirs, became: [] } }
+    day = { ...day!, by: 'apps' }
+    show(adam)
+    expect((await screen.findByTestId('home-day')).textContent).toContain('Your apps')
+    await waitFor(() => expect(screen.getByTestId('home-day').textContent).toContain('No Helm release and no workload runs in your namespaces.'))
+  })
+})

@@ -38,6 +38,8 @@ type homeDayAnswer struct {
 	// Cluster is the one whose namespaces the lines are.
 	Cluster string     `json:"cluster,omitempty"`
 	Lines   []homeLine `json:"lines"`
+	// Apps are the lines of who sees some namespaces only.
+	Apps []homeApp `json:"apps,omitempty"`
 	// Rest counts what has no line, since nothing was wrong or changed.
 	Rest *homeRest `json:"rest,omitempty"`
 	// Gaps says that part of the day was not watched.
@@ -87,8 +89,8 @@ type homeRest struct {
 // getHomeDay answers GET /api/v1/home/day.
 func (s *Server) getHomeDay(w http.ResponseWriter, r *http.Request) {
 	by := cmp.Or(r.URL.Query().Get("by"), homeOfClusters)
-	if by != homeOfClusters && by != homeOfNamespaces {
-		jsonError(w, http.StatusBadRequest, "by is clusters or namespaces")
+	if by != homeOfClusters && by != homeOfNamespaces && by != homeOfApps {
+		jsonError(w, http.StatusBadRequest, "by is clusters, namespaces or apps")
 		return
 	}
 	conns := s.homeConns()
@@ -133,6 +135,16 @@ func (s *Server) homeDayOf(r *http.Request, by string, conns []homeConn, now tim
 	out := homeDayAnswer{From: from, To: now, By: by, Lines: []homeLine{}, Cut: []string{}}
 	days := s.readHomeDays(r, conns, from, now, &out.Cut)
 	switch by {
+	case homeOfApps:
+		list, err := s.homeAppsOf(r, conns)
+		if err != nil {
+			out.Cut = append(out.Cut, err.Error())
+		}
+		of := map[string]homeClusterDay{}
+		for _, d := range days {
+			of[d.conn.id] = d
+		}
+		out.Apps = appLines(list, of, s.deployedHere(r.Context()), from, now)
 	case homeOfNamespaces:
 		out.Cluster = conns[0].id
 		out.Lines, out.Rest = namespaceLines(days[0], from, now)

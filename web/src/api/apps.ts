@@ -293,6 +293,8 @@ export function useApps(cluster: string, tick: number, version: number) {
   return held.cluster === cluster ? { apps: held.apps, error: held.error, setApps } : { apps: NO_APPS, error: '', setApps }
 }
 export const fetchApp = (cluster: string, ns: string, name: string) => call<AppView>('GET', app(cluster, ns, name))
+/** The same for Home, which takes a check up to an hour old. */
+export const fetchDriftWithinHour = (cluster: string, ns: string, name: string) => call<AppDrift>('GET', app(cluster, ns, name, '/drift?within=1h'), undefined, true)
 export const fetchDrift = (cluster: string, ns: string, name: string, refresh = false) => call<AppDrift>('GET', app(cluster, ns, name, '/drift') + (refresh ? '?refresh=1' : ''), undefined, !refresh)
 export const fetchAppRefs = (cluster: string, ns: string, name: string) => call<AppRefs>('GET', app(cluster, ns, name, '/refs'))
 /** A kept application's repository looked over at its ref, with its credential (R2-08). */

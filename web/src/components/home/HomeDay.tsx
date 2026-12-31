@@ -19,7 +19,7 @@ const LEGEND: { bar: string; text: string }[] = [
 ]
 
 /** The day the lines are drawn over, in milliseconds, and when the person was last here. */
-interface Span {
+export interface Span {
   from: number
   to: number
   since: number
@@ -70,19 +70,23 @@ function Bars({ cluster, name, line, d }: { cluster: string; name: string; line?
   )
 }
 
-interface Row {
+export interface Row {
   key: string
   mark: string
   health: string
   href?: string
   name: string
   tag?: ReactNode
-  now: ReactNode
+  now?: ReactNode
+  /** The columns between the name and the day, where there are others than Now. */
+  cells?: ReactNode[]
   cluster: string
   line?: HomeLine
 }
 
-function Table({ rows, what, d, testid }: { rows: Row[]; what: string; d: Span; testid: string }) {
+const NOW = [{ label: 'Now', width: '21%' }]
+
+export function Table({ rows, what, width = '21%', cols = NOW, d, testid }: { rows: Row[]; what: string; width?: string; cols?: { label: string; width: string }[]; d: Span; testid: string }) {
   const at = place(d, d.since)
   const seen = d.since > d.from && d.since < d.to
   return (
@@ -90,12 +94,14 @@ function Table({ rows, what, d, testid }: { rows: Row[]; what: string; d: Span; 
       <table className="rk-hm-t" data-testid={testid}>
         <thead>
           <tr>
-            <th scope="col" style={{ width: '21%' }}>
+            <th scope="col" style={{ width }}>
               {what}
             </th>
-            <th scope="col" style={{ width: '21%' }}>
-              Now
-            </th>
+            {cols.map((c) => (
+              <th key={c.label} scope="col" style={{ width: c.width }}>
+                {c.label}
+              </th>
+            ))}
             <th scope="col">
               <div style={{ position: 'relative' }}>
                 Last 24 hours
@@ -113,7 +119,7 @@ function Table({ rows, what, d, testid }: { rows: Row[]; what: string; d: Span; 
             <tr key={r.key} data-testid="home-line" data-key={r.key} data-health={r.mark}>
               <th scope="row">
                 <span className="rk-hm-name">
-                  <span className="rk-hm-mk" data-mark={r.mark} role="img" aria-label={r.health} />
+                  {!r.cells && <span className="rk-hm-mk" data-mark={r.mark} role="img" aria-label={r.health} />}
                   {r.href ? (
                     <a className="rk-mono" href={r.href}>
                       {r.name}
@@ -124,7 +130,15 @@ function Table({ rows, what, d, testid }: { rows: Row[]; what: string; d: Span; 
                   {r.tag}
                 </span>
               </th>
-              <td data-testid="home-line-now">{r.now}</td>
+              {r.cells ? (
+                r.cells.map((c, i) => (
+                  <td key={cols[i]!.label} data-l={cols[i]!.label}>
+                    {c}
+                  </td>
+                ))
+              ) : (
+                <td data-testid="home-line-now">{r.now}</td>
+              )}
               <td>
                 <Bars cluster={r.cluster} name={r.name} line={r.line} d={d} />
               </td>
@@ -133,7 +147,7 @@ function Table({ rows, what, d, testid }: { rows: Row[]; what: string; d: Span; 
         </tbody>
         <tfoot>
           <tr>
-            <td colSpan={2} />
+            <td colSpan={cols.length + 1} />
             <td>
               <div className="rk-hm-axis" aria-hidden="true">
                 {[0, 0.25, 0.5, 0.75].map((x) => (
@@ -151,7 +165,7 @@ function Table({ rows, what, d, testid }: { rows: Row[]; what: string; d: Span; 
   )
 }
 
-function Legend({ gaps }: { gaps: boolean }) {
+export function Legend({ gaps }: { gaps: boolean }) {
   return (
     <div className="rk-hm-small rk-hm-legend">
       {LEGEND.filter((l) => l.bar !== '-' || gaps).map((l) => (
@@ -165,7 +179,7 @@ function Legend({ gaps }: { gaps: boolean }) {
 }
 
 /** What could not be read of the day, and an answer that did not come. */
-function Cut({ day, error }: { day?: HomeDay; error: string }) {
+export function Cut({ day, error }: { day?: HomeDay; error: string }) {
   return (
     <>
       {[...(error ? [`The last 24 hours could not be read: ${error}`] : []), ...(day?.cut ?? [])].map((c) => (
@@ -188,7 +202,7 @@ interface Props {
   manage: boolean
 }
 
-const spanOf = (day: HomeDay | undefined, since: number, now: number): Span => {
+export const spanOf = (day: HomeDay | undefined, since: number, now: number): Span => {
   const to = day ? Date.parse(day.to) : now
   return { from: day ? Date.parse(day.from) : to - DAY, to, since }
 }

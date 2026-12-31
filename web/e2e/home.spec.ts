@@ -8,7 +8,7 @@ import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from './test'
 import type { AlertCovers } from '../src/api/casework'
 import { cluster, consoleNode, healthyWorkers, inKind, nodeRows, podCrashing, podRows, snapshot } from './cluster'
-import { E2E_PASSWORD, E2E_VIEWER, signInAs } from './accounts'
+import { E2E_DEV, E2E_PASSWORD, E2E_VIEWER, signInAs } from './accounts'
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 
@@ -341,6 +341,42 @@ test('the field at the top asks about the top bar’s cluster, a row about its o
     await request.put('/api/v1/sherlock/config', { headers: SAME, data: { ...config, clusters: {} } })
     await request.delete('/api/v1/sherlock/key', { headers: SAME })
     await request.delete(`/api/v1/clusters/${id}`, { headers: SAME })
+  }
+})
+
+test('someone who may list the pods of one namespace has their apps there, and nothing of the others (HM-27)', async ({ browser }) => {
+  test.skip(inKind, 'the simulator can let the dev account list one namespace')
+  await cluster.onlyDev(['web'])
+  const dev = await signInAs(browser, E2E_DEV)
+  try {
+    await dev.goto('/')
+    const day = dev.getByTestId('home-day')
+    await expect(day).toContainText('Your apps', { timeout: 30_000 })
+    await expect(day.getByTestId('home-line').first()).toBeVisible({ timeout: 20_000 })
+    await expect(dev.getByTestId('home-needs').or(dev.getByTestId('home-quiet')).first()).toBeVisible()
+    await expect(dev.getByTestId('home-agents')).toHaveCount(0)
+    await expect(dev.getByTestId('home-now')).toHaveCount(0)
+    for (const res of ['/api/v1/home?attention=1', '/api/v1/home/day?by=apps']) {
+      const body = await (await dev.context().request.get(res)).text()
+      expect(body).not.toContain('"namespace":"analytics"')
+      expect(body).not.toContain('"namespace":"storage"')
+    }
+    // Each has a cell with its version, and its bars open the Timeline.
+    const cells = day.getByTestId('home-cell')
+    await expect(cells.first()).toHaveAttribute('data-tone', /^(ok|warn|err)$/)
+    await expect(cells.first()).toHaveAttribute('title', /namespace web$/)
+    expect(await violations(dev)).toEqual([])
+    await day.getByTestId('home-line').first().getByRole('rowheader').getByRole('link').click()
+    await expect(dev).toHaveURL(/#\/(helm\/web\/|namespaces\/web|.*peek=)/)
+
+    await dev.setViewportSize({ width: 390, height: 844 })
+    await dev.goto('/')
+    await expect(day.getByTestId('home-cell').first()).toBeVisible({ timeout: 20_000 })
+    expect(await dev.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+    await dev.screenshot({ path: 'test-results/home-apps.png', fullPage: true })
+  } finally {
+    await dev.context().close()
+    await cluster.limitDev()
   }
 })
 
