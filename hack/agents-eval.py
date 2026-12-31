@@ -31,9 +31,9 @@ import urllib.request
 # that is not here needs none.
 FLOORS = {
     "sherlock": 6,  # of 7
-    "troubleshooter": 5,  # of 6
+    "troubleshooter": 9,  # of 10
     "changePlanner": 5,  # of 5
-    "auditor": 3,  # of 4
+    "auditor": 4,  # of 5
     "hostDoctor": 2,  # of 3
     "automationAuthor": 2,  # of 2
     "scriptReviewer": 2,  # of 2

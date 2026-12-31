@@ -57,7 +57,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **The daily digest is asked for findings alone**, not for changes, re-checks and exceptions it has no use for.
 - **A script's review gives its verdict as a tag**, *approve*, *fix first* or *do not approve*, beside its text in the script's drawer. It is advice, as before: an approval does not ask for it. A review of before has no tag until the script is reviewed again. One schema step adds the column.
 - **Sherlock passes another agent's report on as it stands**: the console puts the report in the answer where Sherlock marks its place, instead of Sherlock writing the whole of it again.
-- **More test cases ship for the agents**: Wiggins, the alert diagnosis, a case sent back, a changed parameter and a request that leaves its number open, each asked in the job's own words.
+- **More test cases ship for the agents**: Wiggins, the alert diagnosis, a case sent back, a changed parameter, a request that leaves its number open, a signature suggestion, the Capacity review and an RCA's draft, each asked in the job's own words.
 - **Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 are among the models offered**, with their own prices, which were counted at the highest listed one before, and with *medium* as the effort Opus 5.6 and Sonnet 5.6 run at when none is set. Claude Opus 5.5 stays the recommended model. Anthropic keeps the requests to Opus 5.6 and Fable 5.2 for 30 days, so an account with zero data retention cannot use those two.
 - **A test case an agent fails says why each point was missed**, in the grader's words, and a whole test of the instructions in force counts as the check of the agent's baseline: the console does not pay for the same cases again at its next start.
 

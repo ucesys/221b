@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ucesys/221b/server/internal/ai/prompttest"
+	"github.com/ucesys/221b/server/internal/issues"
 )
 
 const likelyAnswer = `{"summary": "Read the pod.", "cause": "The disk is slow.", "confidence": "likely", "evidence": ["shop/Pod/web-1: probe timed out"], "ruledOut": ["shop/Deployment/web: image pulls fine"], "fix": {"summary": "", "commands": []}, "proposals": []}`
@@ -123,4 +124,23 @@ func TestTheShippedCaseOfACaseSentBackAsksAsTheJobDoes(t *testing.T) {
 		Analysis: &Analysis{Run: "R-9", At: at, Summary: "The cache is killed for memory while it loads its snapshot.", Cause: "Its container may use 256Mi, and the cache is told it may use 512 MB.", Confidence: "confirmed",
 			Evidence: []string{"shop/Pod/cache-0: Last State Terminated, Reason OOMKilled"}, Fix: Fix{Summary: "Raise the memory limit of the StatefulSet cache to 1Gi."}}}
 	prompttest.Case(t, "base-troubleshooter-case-1", task(request{Case: c}, "lab", AnalysisTask))
+}
+
+// The two cases that ship for an RCA's draft ask as the job does: one with
+// a record that says it all, one with a record that does not say why.
+func TestTheShippedCasesOfAnRCADraftAskAsTheJobDoes(t *testing.T) {
+	at := time.Date(2026, 11, 20, 10, 20, 0, 0, time.UTC)
+	c := caseInfo{ID: "C-31", Number: 31, Title: "cache-0 keeps restarting", Priority: 2, Cluster: "local", Resource: "shop/StatefulSet/cache",
+		Detail:   "The cache restarts every hour or so, and the shop is slow until it is warm again.",
+		Source:   Source{Kind: SourceFinding, Finding: "R-8.1", Run: "R-8", Check: "pod.oomkilled", Severity: "warning"},
+		Messages: []string{"2026-11-20 09:20 (operator): The first kill was at 07:12, after the snapshot had grown overnight. Nothing was rolled out.", "2026-11-20 10:15 (operator): No restart since the new limit; the shop is fast again."},
+		Analysis: &Analysis{Run: "R-9", At: at, Summary: "The cache is killed for memory while it loads its snapshot.", Cause: "Its container may use 256Mi, and the cache is told it may use 512 MB.", Confidence: "confirmed",
+			Evidence: []string{"shop/Pod/cache-0: Last State Terminated, Reason OOMKilled"}, Fix: Fix{Summary: "Raise the memory limit of the StatefulSet cache to 1Gi."}},
+		History: []Event{{At: at.Add(-80 * time.Minute), What: "Case opened", By: issues.Actor{Name: "Nightly audit", Kind: issues.ActorAgent}}, {At: at.Add(-50 * time.Minute), What: "Fix applied", By: issues.Actor{Name: "Ann", Kind: issues.ActorPerson}}}}
+	prompttest.Case(t, "base-troubleshooter-rca-1", task(request{Case: c, Draft: true, Cards: []CardRef{{ID: "PC-9", Title: "Raise the cache's memory limit to 1Gi", State: "applied"}}}, "lab", AnalysisTask))
+	c = caseInfo{ID: "C-44", Number: 44, Title: "mailer-0 stopped sending mail", Priority: 3, Cluster: "local", Resource: "shop/Pod/mailer-0",
+		Detail:   "Order confirmations are not going out. The pod is Running and ready.",
+		Source:   Source{Kind: SourceManual},
+		Messages: []string{"2026-11-20 10:05 (operator): Its log was silent, no error. I deleted the pod and the new one sends again. The old log is gone."}}
+	prompttest.Case(t, "base-troubleshooter-rca-2", task(request{Case: c, Draft: true}, "lab", AnalysisTask))
 }

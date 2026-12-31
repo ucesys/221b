@@ -308,6 +308,8 @@ func TestGoldenPrompts(t *testing.T) {
 	w.jobs.Wait()
 	w.sigs.Wait()
 	prompttest.Check(t, "job.signature-suggestion", w.agents.tasks[0])
+	// The case that ships asks the same (PT-17).
+	prompttest.Case(t, "base-troubleshooter-signature-1", w.agents.tasks[0])
 
 	w = newWorld(t, t0, map[string]time.Time{"capacity-week": t0})
 	w.agents.answers = []string{"Fine.\n\n```json\n{\"findings\": []}\n```"}
@@ -316,6 +318,24 @@ func TestGoldenPrompts(t *testing.T) {
 	}
 	w.jobs.Wait()
 	prompttest.Check(t, "job.capacity-review", w.agents.tasks[0])
+	prompttest.Case(t, "base-auditor-capacity-1", w.agents.tasks[0])
+}
+
+// The shipped case where nothing should be suggested asks as the job does:
+// the metric rose with work that was done once.
+func TestTheShippedCaseWithNoSignatureAsksAsTheJobDoes(t *testing.T) {
+	began := time.Date(2027, 1, 12, 14, 0, 0, 0, time.UTC)
+	c := casework.Completed{Number: 52, Key: "C-52", Title: "orders-api was killed for memory during the import", Cluster: "c1",
+		Object: &casework.Object{Kind: "Deployment", Namespace: "shop", Name: "orders-api"}, Outcome: issues.OutcomeFix, Closed: began.Add(3 * time.Hour),
+		RCA: &casework.RCA{Case: "C-52", Cause: "The one-time import of the old shop's orders built its closing report in memory in one step, which took more than the limit.",
+			Fix: "The import had finished; its code was removed from the service.", Prevention: "None needed: the old shop is gone and nothing is left to import.", Began: &began, Category: "software-defect"}}
+	f := Fingerprint{Number: 52, Cluster: "c1", Object: firetest.Object{Kind: "Deployment", Namespace: "shop", Name: "orders-api"}, ProblemBegan: began,
+		Shifts: []Shift{{Check: "workload.cpu", Metric: "container_cpu_usage_seconds_total", Direction: Up, Began: began.Add(-2 * time.Hour), Before: 0.2, After: 1.4},
+			{Check: "workload.memory-floor", Metric: "container_memory_working_set_bytes", Direction: Up, Began: began.Add(-time.Minute), Before: 400 << 20, After: 1 << 30}}}
+	if why := whyNotSuggested(c, f); why != "" {
+		t.Fatalf("the job would not ask: %s", why)
+	}
+	prompttest.Case(t, "base-troubleshooter-signature-2", suggestTask(SignatureTask, "lakehouse-prod", c, f, nil))
 }
 
 func TestSpansAndAmounts(t *testing.T) {
