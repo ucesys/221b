@@ -45,7 +45,7 @@ func infoOf(v View) caseInfo {
 	out := caseInfo{ID: v.ID, Number: v.Number, Title: v.Title, Priority: v.Priority, Cluster: v.Cluster, Resource: v.Resource, Detail: v.Detail, Source: v.Source, Analysis: v.Analysis, History: v.History}
 	for _, m := range v.Messages {
 		if !m.Draft {
-			out.Messages = append(out.Messages, fmt.Sprintf("%s (%s): %s", m.At.UTC().Format("2006-01-02 15:04"), m.Kind, m.Text))
+			out.Messages = append(out.Messages, fmt.Sprintf("%s (%s): %s", m.At.UTC().Format("2006-01-02 15:04 UTC"), m.Kind, m.Text))
 		}
 	}
 	// The latest, which say why a case was sent back and what fixed it.
@@ -594,7 +594,7 @@ func task(req request, cluster, instructions string) string {
 	if len(c.History) > 0 {
 		hist = append(hist, "The case's history:")
 		for _, e := range c.History {
-			line := e.At.UTC().Format("2006-01-02 15:04") + " " + e.What
+			line := e.At.UTC().Format("2006-01-02 15:04 UTC") + " " + e.What
 			if e.By.Name != "" {
 				line += " (" + e.By.Label() + ")"
 			}

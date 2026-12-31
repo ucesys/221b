@@ -22,9 +22,9 @@ suggested fix: Raise the limit. kubectl rollout restart deployment/web -n shop
 The changes proposed, and what became of them:
 - PC-4 "Raise web's memory limit": applied
 The case's conversation:
-2026-11-10 09:00 (operator): Raised the limit to 256Mi.
+2026-11-10 09:00 UTC (operator): Raised the limit to 256Mi.
 The case's history:
-2026-11-10 09:30 Fix applied (Ann)
+2026-11-10 09:30 UTC Fix applied (Ann)
 </case-history>
 
 End with exactly one fenced block of JSON, and nothing after it:

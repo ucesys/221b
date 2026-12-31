@@ -822,6 +822,15 @@ func TestTheCatalog(t *testing.T) {
 	}
 }
 
+// The Capacity review tells the Auditor to see whether a node is empty on
+// purpose: cordoned, tainted or a spare. get_node says so.
+func TestTheAuditorReadsANodeInFull(t *testing.T) {
+	info, _ := InfoOf(Auditor)
+	if !slices.Contains(info.Tools, "get_node") {
+		t.Errorf("the Auditor's tools: %v", info.Tools)
+	}
+}
+
 // Sherlock, when the commands are its own work, and its compact form are
 // told every command Watson runs, from Watson's own list, so the list
 // cannot fall behind it (S-1, P-1). The Troubleshooter and the Change

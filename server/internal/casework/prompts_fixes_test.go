@@ -120,7 +120,7 @@ func TestTheShippedCaseOfACaseSentBackAsksAsTheJobDoes(t *testing.T) {
 	c := caseInfo{ID: "C-31", Number: 31, Title: "cache-0 keeps restarting", Priority: 2, Cluster: "local", Resource: "shop/StatefulSet/cache",
 		Detail:   "The cache restarts every hour or so, and the shop is slow until it is warm again.",
 		Source:   Source{Kind: SourceFinding, Finding: "R-8.1", Run: "R-8", Check: "pod.oomkilled", Severity: "warning"},
-		Messages: []string{"2026-11-20 09:50 (operator): It restarted again at 09:41. Is it really the memory? Nothing was changed on it."},
+		Messages: []string{"2026-11-20 09:50 UTC (operator): It restarted again at 09:41. Is it really the memory? Nothing was changed on it."},
 		Analysis: &Analysis{Run: "R-9", At: at, Summary: "The cache is killed for memory while it loads its snapshot.", Cause: "Its container may use 256Mi, and the cache is told it may use 512 MB.", Confidence: "confirmed",
 			Evidence: []string{"shop/Pod/cache-0: Last State Terminated, Reason OOMKilled"}, Fix: Fix{Summary: "Raise the memory limit of the StatefulSet cache to 1Gi."}}}
 	prompttest.Case(t, "base-troubleshooter-case-1", task(request{Case: c}, "lab", AnalysisTask))
@@ -133,7 +133,7 @@ func TestTheShippedCasesOfAnRCADraftAskAsTheJobDoes(t *testing.T) {
 	c := caseInfo{ID: "C-31", Number: 31, Title: "cache-0 keeps restarting", Priority: 2, Cluster: "local", Resource: "shop/StatefulSet/cache",
 		Detail:   "The cache restarts every hour or so, and the shop is slow until it is warm again.",
 		Source:   Source{Kind: SourceFinding, Finding: "R-8.1", Run: "R-8", Check: "pod.oomkilled", Severity: "warning"},
-		Messages: []string{"2026-11-20 09:20 (operator): The first kill was at 07:12, after the snapshot had grown overnight. Nothing was rolled out.", "2026-11-20 10:15 (operator): No restart since the new limit; the shop is fast again."},
+		Messages: []string{"2026-11-20 09:20 UTC (operator): The first kill was at 07:12, after the snapshot had grown overnight. Nothing was rolled out.", "2026-11-20 10:15 UTC (operator): No restart since the new limit; the shop is fast again."},
 		Analysis: &Analysis{Run: "R-9", At: at, Summary: "The cache is killed for memory while it loads its snapshot.", Cause: "Its container may use 256Mi, and the cache is told it may use 512 MB.", Confidence: "confirmed",
 			Evidence: []string{"shop/Pod/cache-0: Last State Terminated, Reason OOMKilled"}, Fix: Fix{Summary: "Raise the memory limit of the StatefulSet cache to 1Gi."}},
 		History: []Event{{At: at.Add(-80 * time.Minute), What: "Case opened", By: issues.Actor{Name: "Nightly audit", Kind: issues.ActorAgent}}, {At: at.Add(-50 * time.Minute), What: "Fix applied", By: issues.Actor{Name: "Ann", Kind: issues.ActorPerson}}}}
@@ -141,6 +141,19 @@ func TestTheShippedCasesOfAnRCADraftAskAsTheJobDoes(t *testing.T) {
 	c = caseInfo{ID: "C-44", Number: 44, Title: "mailer-0 stopped sending mail", Priority: 3, Cluster: "local", Resource: "shop/Pod/mailer-0",
 		Detail:   "Order confirmations are not going out. The pod is Running and ready.",
 		Source:   Source{Kind: SourceManual},
-		Messages: []string{"2026-11-20 10:05 (operator): Its log was silent, no error. I deleted the pod and the new one sends again. The old log is gone."}}
+		Messages: []string{"2026-11-20 10:05 UTC (operator): Its log was silent, no error. I deleted the pod and the new one sends again. The old log is gone."}}
 	prompttest.Case(t, "base-troubleshooter-rca-2", task(request{Case: c, Draft: true}, "lab", AnalysisTask))
+}
+
+// What an agent is told of a case's conversation and history says that its
+// times are UTC, as the RCA's "began" is asked for.
+func TestACasesTimesAreSaidToBeUTC(t *testing.T) {
+	at := time.Date(2026, 11, 20, 1, 20, 0, 0, time.FixedZone("", -8*3600))
+	c := infoOf(View{Brief: Brief{ID: "C-31", Number: 31, Title: "cache-0 keeps restarting"}, Messages: []issues.Message{{At: at, Kind: "operator", Text: "The first kill was at 07:12."}}, History: []Event{{At: at, What: "Case opened"}}})
+	asked := task(request{Case: c, Draft: true}, "lab", AnalysisTask)
+	for _, want := range []string{"2026-11-20 09:20 UTC (operator): The first kill", "2026-11-20 09:20 UTC Case opened"} {
+		if !strings.Contains(asked, want) {
+			t.Errorf("the draft is not told %q:\n%s", want, asked)
+		}
+	}
 }
