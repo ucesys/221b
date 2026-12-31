@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/apps"
 	"github.com/ucesys/221b/server/internal/kube"
@@ -58,17 +59,29 @@ func maskRecordValues(text string, mask func(v any, path string, masked *[]strin
 	return apps.ValuesYAML(out), masked
 }
 
+// settingsCheckFor is how long a save's checks may go on before the next
+// saved command's begins. Tests change it.
+var settingsCheckFor = 20 * time.Second
+
 // changeSettings puts what was sent in the place of an application's
 // values and parameters, nil for what was not, with what each masked
 // placeholder hid put back. It is an error when something kept without
 // being shown would no longer be masked as it was: in them, or with the
 // parameters of one of its commands (check-27).
+//
+// Each command is a check of its own, which takes seconds for values of
+// about 1 MB with thousands of credentials: past settingsCheckFor the save
+// is refused, so that one cannot keep a vCPU busy for minutes (check-31).
 func changeSettings(rec *apps.Record, values *string, params []string) error {
+	began := time.Now()
 	next, err := apps.Saved(rec.Values, rec.Params, nil).Change(values, params, nil)
 	if err != nil {
 		return err
 	}
-	for _, c := range rec.Commands {
+	for i, c := range rec.Commands {
+		if time.Since(began) > settingsCheckFor {
+			return fmt.Errorf("the values take too long to check for hidden credentials with each of the application's %d saved commands (%d were checked in %s): keep fewer commands, or move part of the values to a values file in the source", len(rec.Commands), i, settingsCheckFor)
+		}
 		if _, err := apps.Saved(rec.Values, rec.Params, c.Params).Change(values, params, nil); err != nil {
 			return fmt.Errorf("with the command %s, %w", c.Name, err)
 		}

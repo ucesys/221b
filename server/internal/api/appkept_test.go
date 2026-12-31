@@ -400,3 +400,21 @@ func restoreMasked(text, kept string) (string, error) {
 	next, err := apps.Saved(kept, nil, nil).Change(&text, nil, nil)
 	return next.Values(), err
 }
+
+// A save whose checks of the saved commands go on past the limit is
+// refused, and nothing is saved (check-31); within it, it is not.
+func TestASaveWhoseChecksTakeTooLongIsRefused(t *testing.T) {
+	rec := apps.Record{Values: "db:\n  password: FAKE-one-9q8w7e\n", Commands: []apps.Command{{Name: "one"}, {Name: "two"}}}
+	values := "db:\n  password: '" + placeholderYAML + "'\nreplicas: 2\n"
+	was := settingsCheckFor
+	t.Cleanup(func() { settingsCheckFor = was })
+	settingsCheckFor = 0
+	next := rec
+	if err := changeSettings(&next, &values, nil); err == nil || !strings.Contains(err.Error(), "2 saved commands") || next.Values != rec.Values {
+		t.Fatalf("over the limit: %v; %s", err, next.Values)
+	}
+	settingsCheckFor = was
+	if err := changeSettings(&next, &values, nil); err != nil || !strings.Contains(next.Values, "FAKE-one-9q8w7e") || !strings.Contains(next.Values, "replicas: 2") {
+		t.Fatalf("within it: %v; %s", err, next.Values)
+	}
+}
