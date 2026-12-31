@@ -119,12 +119,12 @@ test('the editor reports a bad address and a wrong token at the step that fails;
   await expect(page.getByTestId('cluster')).toContainText(id)
   await expect(page.getByTestId('cluster-state')).toHaveText('Disconnected', { timeout: 30_000 })
   await expect(page.getByTestId('banner-link')).toHaveText('About the connection')
-  // The home page's strip has it beside the console's own, and says it cannot connect (MX-59).
+  // The home page has a line for it beside the console's own, and says it cannot connect (MX-59).
   await page.getByTestId('home-link').click()
-  const tile = page.locator(`[data-testid=home-tile][data-cluster="${id}"]`)
+  const tile = page.locator(`[data-testid=home-line][data-key="${id}"]`)
   await expect(tile).toHaveAttribute('data-health', 'err', { timeout: 30_000 })
-  await expect(tile.getByTestId('home-tile-why')).toContainText('Can’t connect')
-  await expect(page.locator('[data-testid=home-tile][data-cluster=local]')).toBeVisible()
+  await expect(tile.getByTestId('home-line-now')).toContainText('Can’t connect')
+  await expect(page.locator('[data-testid=home-line][data-key=local]')).toBeVisible()
   await page.goBack({ waitUntil: 'commit' })
   await expect(page).toHaveURL(new RegExp(`#/c/${id}/nodes$`))
   await page.getByTestId('banner-link').click()
@@ -348,7 +348,7 @@ test('removing a production cluster asks for its name, and deletes its Secret (P
   await expect(editor).toHaveCount(0)
   // Back on the home page, and the connection is gone with its Secret.
   await expect(page).toHaveURL(/#\/$/)
-  await expect(page.locator(`[data-testid=home-tile][data-cluster="${id}"]`)).toHaveCount(0)
+  await expect(page.locator(`[data-testid=home-line][data-key="${id}"]`)).toHaveCount(0)
   await expect(page.getByTestId('cluster')).not.toContainText(id)
   expect((await request.get(`/api/v1/clusters/${id}`)).status()).toBe(404)
   expect((await request.get(`/api/v1/clusters/${id}/snapshot`)).status()).toBe(404)

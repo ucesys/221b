@@ -46,6 +46,11 @@ type AlertHistory interface {
 	// Active lists the alerts that were active at a moment, of the
 	// clusters named.
 	Active(ctx context.Context, clusters []string, at time.Time) ([]alerthistory.Alert, error)
+	// During, Watches and WatchedSince are what Home's bars are drawn from
+	// (alerthistory.Bars).
+	During(ctx context.Context, clusters []string, from, to time.Time) ([]alerthistory.Alert, error)
+	Watches(ctx context.Context, clusters []string, from time.Time) ([]alerthistory.Watch, error)
+	WatchedSince(ctx context.Context, clusters []string) (map[string]time.Time, error)
 }
 
 // asOfSkew is how far ahead of the console's clock an asOf may be, for a

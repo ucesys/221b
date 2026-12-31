@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { envOf } from '../api/clusters'
-import { useHome, type HomeAttention, type HomeCluster, type HomeProblem } from '../api/home'
+import { useHome, useHomeDay, type HomeAttention, type HomeProblem } from '../api/home'
 import type { Me } from '../api/types'
-import { headline, healthOf, lessLinks, newLine, stripReason, unreadText } from '../lib/home'
-import { adminHref, clusterHref, FIRST_TAB } from '../lib/router'
+import { headline, lessLinks, newLine, unreadText } from '../lib/home'
+import { adminHref } from '../lib/router'
 import { useLastHere } from '../lib/visit'
+import { HomeClusters, HomeNamespaces, HomeNow } from './home/HomeDay'
 import { HomeRow } from './home/HomeRow'
 import { Loading } from './Loading'
 
@@ -20,41 +20,6 @@ const mayManage = (me: Me | null) => !!me?.admin
 
 /** How many rows show; the rest open in place. */
 const SHOWN = 10
-
-/** One cluster's tile in the strip: its health's tone, name and environment, and the one line why when it is not healthy; it opens the cluster. */
-function Tile({ c }: { c: HomeCluster }) {
-  const env = envOf(c.env)
-  const health = healthOf(c)
-  const why = stripReason(c)
-  return (
-    <a
-      className="rk-card rk-hometile"
-      href={clusterHref(c.id, FIRST_TAB)}
-      data-tone={health.tone}
-      title={[`Open ${c.name}`, health.text, ...health.reasons.map((r) => r.text)].join('\n')}
-      style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 2, textDecoration: 'none', color: 'inherit', minWidth: 0 }}
-      data-testid="home-tile"
-      data-cluster={c.id}
-      data-health={health.tone}
-    >
-      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-        <span className="rk-hm-mk" data-mark={health.tone} aria-hidden="true" />
-        <span className="rk-mono" style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {c.name}
-        </span>
-        <span className="rk-tag" data-tone={env.tone}>
-          {env.label}
-        </span>
-        <span className="rk-sr">{health.text}</span>
-      </span>
-      {why && (
-        <span style={{ fontSize: 12, color: `var(--${health.tone === 'err' ? 'err' : health.tone === 'warn' ? 'warn' : 'fg2'})`, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} data-testid="home-tile-why">
-          {why}
-        </span>
-      )}
-    </a>
-  )
-}
 
 /**
  * Which rows are open: the first when the page opens, and then what the
@@ -117,7 +82,7 @@ function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai
   // What of a cluster could not be read is said on its line; the rest here.
   const unread = a.unread.filter((u) => !u.cluster)
   return (
-    <section className="rk-card" aria-labelledby="home-needs" style={{ flex: '999 1 640px', minWidth: 0 }} data-testid="home-needs">
+    <section className="rk-card" aria-labelledby="home-needs" data-testid="home-needs">
       <div className="rk-hm-head">
         <h2 id="home-needs">Needs attention</h2>
         <span className="rk-hm-count rk-num" data-testid="home-count">
@@ -176,13 +141,18 @@ function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai
 
 /**
  * The home page and landing page (docs/home.md, ADR-184): what needs the
- * person, one row for each problem, then the clusters. Everything is read
- * in one answer (GET /api/v1/home?attention=1), as the person may see it.
+ * person, one row for each problem, then the last 24 hours of each cluster,
+ * or of one cluster's namespaces. The rows are one answer (GET
+ * /api/v1/home?attention=1) and the day another, each as the person may
+ * see it.
  * Adding and editing clusters is Administration › Clusters'.
  */
 export function HomePage({ me, now, ai = false }: Props) {
   const since = useLastHere(me?.user?.username, now)
   const { clusters, attention: a, loaded, error, reload } = useHome(true, since ? new Date(since).toISOString() : '')
+  // One cluster has a line for each namespace, and its room beside them.
+  const one = clusters.length === 1 ? clusters[0] : undefined
+  const day = useHomeDay(!a || clusters.length === 0 ? '' : one ? 'namespaces' : 'clusters', one?.id ?? '')
   return (
     <main className="rk-main rk-hm" data-testid="home">
       <div className="rk-hm-hero">
@@ -213,12 +183,23 @@ export function HomePage({ me, now, ai = false }: Props) {
         </section>
       ) : (
         <>
-          <nav aria-label="Clusters" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: 8 }} data-testid="home-strip">
-            {clusters.map((c) => (
-              <Tile key={c.id} c={c} />
-            ))}
-          </nav>
-          {a && <Needs a={a} me={me} ai={ai} now={now} reload={reload} />}
+          {a && !one && (
+            <>
+              <Needs a={a} me={me} ai={ai} now={now} reload={reload} />
+              <HomeClusters a={a} clusters={clusters} day={day.value} error={day.error} since={since} now={now} manage={mayManage(me)} />
+            </>
+          )}
+          {a && one && (
+            <div className="rk-hm-two">
+              <div className="rk-hm-main">
+                <Needs a={a} me={me} ai={ai} now={now} reload={reload} />
+                <HomeNamespaces cluster={one} day={day.value} error={day.error} since={since} now={now} />
+              </div>
+              <div className="rk-hm-side">
+                <HomeNow a={a} cluster={one} now={now} manage={mayManage(me)} />
+              </div>
+            </div>
+          )}
         </>
       )}
     </main>

@@ -63,11 +63,10 @@ test('the console opens on the home page, headed by what needs attention, with t
   await expect(page.getByTestId('home-newline')).toHaveText(/ in the last 24 hours\.$| since you were last here, .*\.$/)
   const a = await attentionOf(request)
   await expect(page.getByTestId('home-count')).toHaveText(String(a.total))
-  const line = page.locator('[data-testid=home-tile][data-cluster=local]')
-  await expect(line).toBeVisible()
-  await expect(line).toHaveAttribute('data-health', /^(ok|warn|err)$/)
+  const now = page.locator('[data-testid=home-now][data-cluster=local]')
+  await expect(now).toHaveAttribute('data-health', /^(ok|warn|err)$/)
   // A cluster opens on its first tab: Nodes, since Alerts moved.
-  await line.click()
+  await now.getByTestId('home-now-link').click()
   await expect(page).toHaveURL(/#\/nodes$/)
 
   // The logo leads back home from any tab; #/home is the same page.
@@ -221,6 +220,40 @@ test('a refresh closes no row, moves no focus and scrolls nothing, and reads a c
   const moved = (await page.evaluate(() => window.scrollY)) - top
   expect(moved).toBeGreaterThanOrEqual(0)
   expect(await violations(page)).toEqual([])
+})
+
+test('one cluster has a line for each namespace with an alert, drawn from the history, which opens the Timeline there (HM-18, HM-21)', async ({ page }) => {
+  test.setTimeout(90_000)
+  await page.goto('/')
+  const day = page.getByTestId('home-day')
+  await expect(day).toBeVisible({ timeout: 30_000 })
+  // The simulator's crash-looping pod is in the history at the recorder's
+  // second look, 30 seconds after the console started.
+  const failing = day
+    .getByTestId('home-line')
+    .filter({ has: page.locator('[data-bar=e]') })
+    .first()
+  await expect
+    .poll(
+      async () => {
+        await page.reload()
+        await expect(day.getByTestId('home-line').first()).toBeVisible({ timeout: 20_000 })
+        return failing.count()
+      },
+      { timeout: 60_000, intervals: [1000, 5000] },
+    )
+    .toBe(1)
+  const bars = failing.getByTestId('home-line-day')
+  await expect(bars).toHaveAttribute('data-bars', /^[ewo-]{47}e$/)
+  await expect(bars.locator('[data-bar]')).toHaveCount(48)
+  await expect(page.getByTestId('home-rest')).toContainText('healthy, and nothing changed')
+  const box = (await bars.boundingBox())!
+  await bars.click({ position: { x: box.width / 2, y: 8 } })
+  await expect(page).toHaveURL(/#\/observability\/timeline\?cluster=local&from=/)
+  const q = new URLSearchParams(page.url().split('?')[1])
+  const mid = (Date.parse(q.get('from')!) + Date.parse(q.get('to')!)) / 2
+  // Half way along the line is 12 hours before its end.
+  expect(Math.abs(Date.now() - mid - 12 * 3_600_000)).toBeLessThan(45 * 60_000)
 })
 
 test('Home at 390 pixels has no sideways scroll, and works by keyboard (HM-16)', async ({ page }) => {

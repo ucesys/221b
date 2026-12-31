@@ -584,6 +584,7 @@ func New(o Options) *Server {
 	if o.Clusters != nil {
 		s.handle("GET /api/v1/clusters", "clusters", s.listClusters)
 		s.handle("GET /api/v1/home", "home", s.home)
+		s.handle("GET /api/v1/home/day", "home", s.getHomeDay)
 		s.handle("POST /api/v1/clusters", "cluster-add", s.addCluster)
 		s.handle("POST /api/v1/clusters/test", "cluster-test", s.testClusterDraft)
 		s.handle("GET /api/v1/clusters/{cluster}", "cluster", s.getCluster)

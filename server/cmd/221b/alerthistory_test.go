@@ -16,6 +16,7 @@ import (
 	"github.com/ucesys/221b/server/internal/alerthistory"
 	"github.com/ucesys/221b/server/internal/db/dbtest"
 	"github.com/ucesys/221b/server/internal/jobs"
+	"github.com/ucesys/221b/server/internal/kube"
 	"github.com/ucesys/221b/server/internal/options"
 )
 
@@ -210,4 +211,57 @@ type beganRepo struct {
 
 func (r beganRepo) Active(context.Context, []string, time.Time) ([]alerthistory.Alert, error) {
 	return r.list, r.err
+}
+
+// HM-19: the recorder passes over a cluster whose connection was lost: the
+// console still has the rows it last read, which say nothing of now. The
+// alerts are not marked seen, nor the cluster watched, until it is back.
+func TestALostClusterIsNotWatched(t *testing.T) {
+	cfg := dbtest.Config(t)
+	c := newSimCluster(t)
+	con := c.start(t, consoleOptions{database: &cfg, alertEvery: 100 * time.Millisecond})
+	if con.url == "" {
+		t.Fatalf("the console did not start:\n%s", con.logs.String())
+	}
+	down := func(on string) {
+		t.Helper()
+		resp, err := http.Post(c.url+"/sim/down?on="+on, "application/json", strings.NewReader("{}"))
+		if err != nil || resp.StatusCode/100 != 2 {
+			t.Fatalf("down %s: %v %v", on, err, resp)
+		}
+		resp.Body.Close()
+	}
+	d := dbtest.OpenConfig(t, cfg)
+	seen := func() (watched, alert time.Time) {
+		t.Helper()
+		if err := d.Pool().QueryRow(context.Background(), `SELECT coalesce((SELECT max(seen_at) FROM cluster_watches WHERE cluster_id = 'local'), 'epoch'),
+			coalesce((SELECT max(seen_at) FROM alert_history WHERE cluster_id = 'local' AND ended_at IS NULL), 'epoch')`).Scan(&watched, &alert); err != nil {
+			t.Fatal(err)
+		}
+		return watched, alert
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(60 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+	state := func() string {
+		sum, _ := con.w.manager.Summary("local")
+		return sum.State
+	}
+	until("the cluster is never watched", func() bool { w, a := seen(); return w.Unix() > 0 && a.Unix() > 0 })
+	down("true")
+	t.Cleanup(func() { http.Post(c.url+"/sim/down?on=false", "application/json", strings.NewReader("{}")) })
+	until("the loss is never noticed", func() bool { return state() != kube.StateConnected })
+	time.Sleep(300 * time.Millisecond) // a look that had begun
+	w1, a1 := seen()
+	time.Sleep(time.Second) // ten looks
+	if w2, a2 := seen(); !w2.Equal(w1) || !a2.Equal(a1) {
+		t.Errorf("a lost cluster was watched on: %s to %s, its alerts %s to %s", w1, w2, a1, a2)
+	}
+	down("false")
+	until("it is not watched again", func() bool { w, _ := seen(); return w.After(w1) })
 }

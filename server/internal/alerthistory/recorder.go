@@ -17,6 +17,8 @@ type Seen struct {
 	// of when they were read. One that has not (at a start, a failover, a
 	// connection that restarted) reads as having no alerts (kube#13), and
 	// says nothing of the alerts in the history: none is ended or begun.
+	// Nor does one whose connection is lost, of which the console only has
+	// what it last saw (HM-19).
 	Complete bool
 	// Alerts are the alerts active now, as FromRow makes them.
 	Alerts []Alert

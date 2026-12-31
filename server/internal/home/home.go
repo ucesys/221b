@@ -392,6 +392,9 @@ func rank(s string) int {
 	return 0
 }
 
+// ByEnv orders environments as the rows have them: production first.
+func ByEnv(a, b string) int { return cmp.Compare(envRank(a), envRank(b)) }
+
 func envRank(env string) int {
 	switch env {
 	case Production:

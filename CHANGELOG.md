@@ -11,6 +11,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Nodes' and volumes' metrics follow the rights to list nodes and volumes** for everyone, those who see every namespace too.
 - **More may be found after the upgrade.** A constant metric that a signature watches in one namespace is watched for a change everywhere else again, and a jump of a metric that is nearly always 0 is an anomaly now. The profiles' own changes (a pod's limit, how long a metric has been constant) take effect with the first nightly pass.
 - **A signature whose detector is a profile test no longer takes `applies_to` Job, CronJob or PersistentVolumeClaim**: those have no profile, so it never fired. One saved so says on its row that it is not evaluated, and why; its form is refused when it is next saved.
+- **A schema step adds the table `cluster_watches`**, when the console was watching each cluster; it changes no data. Home shows the half hours before the upgrade as not watched.
 
 ### Added
 
@@ -18,6 +19,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **A row opens in place**: what happened and in what order, the likely cause, the proposed fix, and why it is one problem. A refresh closes no row and moves no focus.
 - **Home says what could not be read**, and never that all is quiet then. No source holds the page up for longer than 3 seconds, and a cluster whose connection was lost no longer shows the nodes and pods it last had.
 - **What began since you were last here is marked new**: the browser keeps the end of your last visit.
+- **The last 24 hours of each cluster**, on Home: a bar for each half hour, from the history of alerts, with the changes under them and a line where you were last here. A half hour in which the console was stopped or the connection was lost is hollow, not healthy. With one cluster there is a line for each namespace that had an alert or a change, and the cluster's room beside them.
 
 ### Changed
 

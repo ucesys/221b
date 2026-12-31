@@ -2,13 +2,16 @@
 // how much of its vCPU, memory and pod room is taken; and how Home words
 // and links what needs attention (docs/home.md).
 
-import type { HomeAttention, HomeCluster, HomeObject, HomeProblem, HomeStep, HomeUse } from '../api/home'
+import type { HomeAttention, HomeCluster, HomeDay, HomeLine, HomeMark, HomeObject, HomeProblem, HomeStep, HomeUse } from '../api/home'
 import type { Tone } from '../api/types'
 import { stateOf } from '../api/clusters'
 import { rowHref } from './anomalies'
-import { fMem, fmtHM, fmtShortDay, fmtWeekday, fVCPU, nWord, pct, pctTxt, sameDay } from './format'
+import { compareNatural, fMem, fmtHM, fmtShortDay, fmtWeekday, fVCPU, nWord, pct, pctTxt, sameDay } from './format'
 import { anomalyLink, caseLink, clusterObjectLink, type Peek, type PeekAttrs } from './peek'
 import { aiopsHref, clusterHref, clusterPageHref, LOCAL, observabilityHref, timelineHref } from './router'
+
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
 
 export interface Health {
   tone: Tone
@@ -139,14 +142,98 @@ export function podLine(c: HomeCluster): UseLine {
   return { label: 'Pods', reqPct: 0, usePct: p, useTone: tone(p), text: `${held} of ${c.pods.capacity} (${pctTxt(p)})`, tip: `Pods: ${held} on nodes that take ${c.pods.capacity}; ${c.pods.running} running${done}` }
 }
 
-// ---- A cluster's line ----
+// ---- The last 24 hours ----
 
-/** The one line a cluster's line says when it is not healthy: a connection's state and why, or its first reason. */
-export function stripReason(c: HomeCluster): string {
+/** The console cannot reach it, rather than not yet. */
+const isLost = (c: HomeCluster) => c.state !== 'connected' && c.state !== 'connecting'
+
+/** What is the matter with a cluster now, in a few words: "2 nodes are not ready", or since when it cannot be reached. */
+export function lineNow(c: HomeCluster, now: number): string {
   const h = healthOf(c)
-  if (h.tone === 'ok') return ''
-  if (c.state !== 'connected') return c.message ? `${h.text}: ${c.message}` : h.text
-  return h.reasons[0]?.text ?? h.text
+  if (isLost(c)) return `${h.text}${c.since ? ` since ${momentText(c.since, now)}` : ''}, so nothing is watched`
+  if (h.tone === 'ok') return 'Healthy'
+  return (h.reasons[0]?.text ?? h.text).replace(/\.$/, '')
+}
+
+const RANK: Partial<Record<Tone, number>> = { err: 0, warn: 1, info: 2 }
+const ENVS = ['production', 'staging', 'development']
+
+/** The clusters, the worst first: one that cannot be reached, then by health, environment and name. */
+export function worstFirst(clusters: HomeCluster[]): HomeCluster[] {
+  const rank = (c: HomeCluster) => (isLost(c) ? -1 : (RANK[healthOf(c).tone] ?? 3))
+  const env = (c: HomeCluster) => (ENVS.indexOf(c.env ?? '') + ENVS.length + 1) % (ENVS.length + 1)
+  return [...clusters].sort((a, b) => rank(a) - rank(b) || env(a) - env(b) || compareNatural(a.name, b.name))
+}
+
+/** What a namespace has now: its pods that need attention, or how many run. */
+export function namespaceNow(l: Pick<HomeLine, 'key' | 'now'>): { tone: 'err' | 'warn' | 'ok'; text: string } {
+  const x = l.now
+  if (!x) return { tone: 'ok', text: '' }
+  const parts = [x.errors > 0 && nWord(x.errors, 'error', 'errors'), x.warnings > 0 && nWord(x.warnings, 'warning', 'warnings')].filter(Boolean)
+  if (parts.length) return { tone: x.errors > 0 ? 'err' : 'warn', text: parts.join(' and ') }
+  if (l.key === '') return { tone: 'ok', text: `${x.running} of ${nWord(x.total, 'node', 'nodes')} ready` }
+  if (!x.total) return { tone: 'ok', text: 'No pods' }
+  return { tone: 'ok', text: x.running === x.total ? `${nWord(x.total, 'pod', 'pods')} running` : `${x.running} of ${x.total} pods running` }
+}
+
+/** What has no line of its own: "The 5 nodes and 9 more namespaces: healthy, and nothing changed." '' when all has one. */
+export function restText(d: Pick<HomeDay, 'rest' | 'gaps' | 'lines'>): string {
+  const { nodes = 0, namespaces = 0 } = d.rest ?? {}
+  const parts: string[] = []
+  if (nodes) parts.push(nodes === 1 ? 'The node' : `The ${nodes} nodes`)
+  if (namespaces) parts.push(d.lines.some((l) => l.key) ? nWord(namespaces, 'more namespace', 'more namespaces') : nWord(namespaces, 'namespace', 'namespaces'))
+  if (!parts.length) return ''
+  return `${parts.join(' and ')}: healthy, and nothing changed${d.gaps ? ' while 221B watched' : ''}.`
+}
+
+const HALF_HOUR = 30 * MINUTE
+export const BAR_WORDS: Record<string, string> = { e: 'errors', w: 'warnings', o: 'healthy', '-': 'not watched' }
+
+/** One bar's half hour, from and to; the last one ends now. */
+export function barSpan(from: number, to: number, i: number): [number, number] {
+  return [from + i * HALF_HOUR, Math.min(to, from + (i + 1) * HALF_HOUR)]
+}
+
+/** One bar in words, for its tip: "10:30 to 11:00: errors". */
+export function barText(d: { from: number; to: number }, bars: string, i: number): string {
+  const [a, b] = barSpan(d.from, d.to, i)
+  return `${fmtHM(a)} to ${b >= d.to ? 'now' : fmtHM(b)}: ${BAR_WORDS[bars[i] ?? '-']}`
+}
+
+/** A line's bars in words, for who does not see them: "Errors from yesterday at 10:30 to 11:00, warnings from 05:00 to now, and healthy otherwise." */
+export function barsText(d: { from: number; to: number }, bars: string): string {
+  if (!bars) return 'Its alerts could not be read.'
+  const runs: string[] = []
+  let other = false
+  for (let i = 0; i < bars.length;) {
+    let j = i
+    while (bars[j] === bars[i]) j++
+    if (bars[i] === 'o') other = true
+    else {
+      const [from] = barSpan(d.from, d.to, i)
+      const [, to] = barSpan(d.from, d.to, j - 1)
+      runs.push(i === 0 && j === bars.length ? `${BAR_WORDS[bars[i]!]} all day` : `${BAR_WORDS[bars[i]!]} from ${momentText(from, d.to)} to ${to >= d.to ? 'now' : fmtHM(to)}`)
+    }
+    i = j
+  }
+  if (!runs.length) return 'Healthy all day.'
+  const said = runs.length > 8 ? [`${runs.length - 8} earlier spells`, ...runs.slice(-8)] : runs
+  if (other) said.push('healthy otherwise')
+  const text = join(said)
+  return text[0]!.toUpperCase() + text.slice(1) + '.'
+}
+
+/** The changes in words: how many, and the newest three. */
+export function marksText(marks: HomeMark[], now: number): string {
+  if (!marks.length) return ''
+  const last = marks.slice(-3).map((m) => `${m.text}, ${momentText(m.at, now)}`)
+  return `${nWord(marks.length, 'change', 'changes')}${marks.length > 3 ? ', the last ones' : ''}: ${last.join('; ')}.`
+}
+
+/** The Timeline of a line, over the day, or for an hour around a moment of it. */
+export function dayTimeline(cluster: string, d: { from: number; to: number }, at?: number): string {
+  if (at === undefined) return timelineHref({ cluster, from: d.from, to: d.to })
+  return timelineHref({ cluster, from: at - HALF_HOUR, to: Math.min(d.to, at + HALF_HOUR) })
 }
 
 /**
@@ -201,9 +288,6 @@ export function objectWords(o: HomeObject): string {
 }
 
 // ---- The heading ----
-
-const MINUTE = 60_000
-const DAY = 24 * 60 * MINUTE
 
 /** A moment beside now: "17:52" today, "yesterday at 17:52", "Thu 17:52" within a week, "Dec 4, 17:52" else. */
 export function momentText(at: string | number, now: number): string {

@@ -22,11 +22,13 @@ type homeCluster struct {
 	Description string `json:"description,omitempty"`
 	Local       bool   `json:"local,omitempty"`
 	State       string `json:"state"`
-	Message     string `json:"message,omitempty"`
-	Version     string `json:"version,omitempty"`
-	Expiring    bool   `json:"expiring,omitempty"`
-	Expired     bool   `json:"expired,omitempty"`
-	Synced      bool   `json:"synced"`
+	// Since is when the state became so: how long a lost cluster has been.
+	Since    *time.Time `json:"since,omitempty"`
+	Message  string     `json:"message,omitempty"`
+	Version  string     `json:"version,omitempty"`
+	Expiring bool       `json:"expiring,omitempty"`
+	Expired  bool       `json:"expired,omitempty"`
+	Synced   bool       `json:"synced"`
 	// Metrics is metrics-server's state: available, unavailable, unknown.
 	Metrics     string     `json:"metrics,omitempty"`
 	RefreshedAt *time.Time `json:"refreshedAt,omitempty"`
@@ -173,7 +175,12 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 }
 
 func homeOf(sum clusters.Summary) homeCluster {
-	return homeCluster{ID: sum.ID, Name: sum.Name, Env: string(sum.Env), Description: sum.Description, Local: sum.ID == clusters.LocalID, State: sum.State, Message: sum.Message, Version: sum.Version, Expiring: sum.Expiring, Expired: sum.Expired, Synced: sum.Synced}
+	h := homeCluster{ID: sum.ID, Name: sum.Name, Env: string(sum.Env), Description: sum.Description, Local: sum.ID == clusters.LocalID, State: sum.State, Message: sum.Message, Version: sum.Version, Expiring: sum.Expiring, Expired: sum.Expired, Synced: sum.Synced}
+	if !sum.Since.IsZero() {
+		since := sum.Since.UTC()
+		h.Since = &since
+	}
+	return h
 }
 
 // nodeUp says whether a node's status, as the Nodes tab words it, is

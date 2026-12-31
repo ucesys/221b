@@ -34,6 +34,7 @@ import (
 	"github.com/ucesys/221b/server/internal/platform"
 	"github.com/ucesys/221b/server/internal/roles"
 	"github.com/ucesys/221b/server/internal/timeline"
+	"github.com/ucesys/221b/server/internal/views"
 )
 
 // --- Home's rows (HM-06 to HM-11) ---
@@ -403,7 +404,10 @@ func TestHomeHasTheApprovals(t *testing.T) {
 }
 
 // hungHistory is a source that never answers.
-type hungHistory struct{ done chan struct{} }
+type hungHistory struct {
+	AlertHistory
+	done chan struct{}
+}
 
 func (h hungHistory) Active(context.Context, []string, time.Time) ([]alerthistory.Alert, error) {
 	<-h.done
@@ -426,7 +430,7 @@ func TestHomeWaitsForNoSource(t *testing.T) {
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
 	w := newHomeWorld(t, nil, func(o *Options) {
-		o.HomeWait, o.AlertHistory, o.Anomalies = time.Second, hungHistory{done}, hungAnomalies{done: done}
+		o.HomeWait, o.AlertHistory, o.Anomalies = time.Second, hungHistory{done: done}, hungAnomalies{done: done}
 	})
 	w.nodeDown("n2")
 	sam := signIn(t, w.srv, "sam")
@@ -468,6 +472,26 @@ func TestAChangeInAFewWords(t *testing.T) {
 	}
 }
 
+// actsTimeline is a Timeline of what was done through Watson: a pod of web
+// deleted an hour ago, a StatefulSet of analytics scaled nine hours ago.
+func actsTimeline(now func() time.Time, local func() *source, clk func() time.Time, asked func(from time.Time)) *TimelineOptions {
+	act := func(ago time.Duration, words string, on ...firetest.Object) planned.Act {
+		return planned.Act{Change: planned.Change{Kind: planned.KindWatsonCommand, Words: "Watson: " + words, Began: clk().Add(-ago)}, Objects: on}
+	}
+	return &TimelineOptions{Anomalies: trendStore{}, Builder: timeline.New(timeline.Options{
+		Cache: func(string) (platform.Source, bool) { return local(), true },
+		Acted: func(_ context.Context, _ string, from, to time.Time) ([]planned.Act, error) {
+			asked(from)
+			all := []planned.Act{
+				act(time.Hour, "kubectl delete pod shop -n web", firetest.Object{Cluster: clusters.LocalID, Kind: "Pod", Namespace: "web", Name: "shop"}),
+				act(9*time.Hour, "kubectl scale statefulset engine-executor -n analytics --replicas=0", firetest.Object{Cluster: clusters.LocalID, Kind: "StatefulSet", Namespace: "analytics", Name: "engine-executor"}),
+			}
+			return slices.DeleteFunc(all, func(a planned.Act) bool { return a.Began.Before(from) || a.Began.After(to) }), nil
+		},
+		Now: now,
+	})}
+}
+
 // The day's changes are read in windows of six hours, each once while it
 // is over, and the one that runs again after two minutes (HM-20); a change
 // joins the row of the workload it changed, as the person may see it.
@@ -477,23 +501,11 @@ func TestHomeReadsEachWindowOfTheDayOnce(t *testing.T) {
 	var mu sync.Mutex
 	asked := map[string]int{}
 	timelined := func(o *Options) {
-		act := func(ago time.Duration, words string, on ...firetest.Object) planned.Act {
-			return planned.Act{Change: planned.Change{Kind: planned.KindWatsonCommand, Words: "Watson: " + words, Began: clk.now().Add(-ago)}, Objects: on}
-		}
-		o.Timeline = &TimelineOptions{Anomalies: trendStore{}, Builder: timeline.New(timeline.Options{
-			Cache: func(string) (platform.Source, bool) { return local, true },
-			Acted: func(_ context.Context, _ string, from, to time.Time) ([]planned.Act, error) {
-				mu.Lock()
-				asked[from.UTC().Format(time.RFC3339)]++
-				mu.Unlock()
-				all := []planned.Act{
-					act(time.Hour, "kubectl delete pod shop -n web", firetest.Object{Cluster: clusters.LocalID, Kind: "Pod", Namespace: "web", Name: "shop"}),
-					act(9*time.Hour, "kubectl scale statefulset engine-executor -n analytics --replicas=0", firetest.Object{Cluster: clusters.LocalID, Kind: "StatefulSet", Namespace: "analytics", Name: "engine-executor"}),
-				}
-				return slices.DeleteFunc(all, func(a planned.Act) bool { return a.Began.Before(from) || a.Began.After(to) }), nil
-			},
-			Now: o.Now,
-		})}
+		o.Timeline = actsTimeline(o.Now, func() *source { return local }, func() time.Time { return clk.now() }, func(from time.Time) {
+			mu.Lock()
+			defer mu.Unlock()
+			asked[from.UTC().Format(time.RFC3339)]++
+		})
 	}
 	count := func() (n int) {
 		mu.Lock()
@@ -522,5 +534,42 @@ func TestHomeReadsEachWindowOfTheDayOnce(t *testing.T) {
 	askHome(t, admin, srv.URL)
 	if n := count(); n != first+1 {
 		t.Errorf("after three minutes the window that runs alone is read: %d, then %d", first, n)
+	}
+}
+
+// HM-14, HM-15: a row keeps its key when a case is opened from its alert
+// within the 30 seconds before the history has it, and after: keyed by the
+// case, the row would close under the person who took it.
+func TestHomeARowKeepsItsKeyWhenTaken(t *testing.T) {
+	hist := alerthistory.NewMemory()
+	w := newHomeWorld(t, nil, withAlertHistory(hist))
+	sam := signIn(t, w.srv, "sam")
+	w.crash("web", "shop")
+	key := "alert/local/pod:web/shop"
+	row := func() home.Problem {
+		t.Helper()
+		a, body := askHome(t, sam, w.srv.URL)
+		for _, p := range a.Problems {
+			if p.Counts.Alerts == 1 && len(p.Objects) == 1 && p.Objects[0].Namespace == "web" {
+				return p
+			}
+		}
+		t.Fatalf("no row: %s", body)
+		return home.Problem{}
+	}
+	if p := row(); p.Key != key || p.Step.Do != "take" {
+		t.Fatalf("before: %q %+v", p.Key, p.Step)
+	}
+	w.newCase(t, sam, `{"fromAlert":{"cluster":"local","key":"pod:web/shop","name":"CrashLoopBackOff","severity":"critical","object":"web/Pod/shop"}}`)
+	if p := row(); p.Key != key || len(p.Cases) != 1 {
+		t.Errorf("taken before the history has it: %q %+v", p.Key, p.Cases)
+	}
+	if err := hist.Look(context.Background(), "local", time.Now(), func([]alerthistory.Alert) alerthistory.Changes {
+		return alerthistory.Changes{Begin: []alerthistory.Alert{{Kind: views.AlertPod, ObjectKind: "Pod", Namespace: "web", Name: "shop", Severity: views.SevFailed}}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if p := row(); p.Key != key {
+		t.Errorf("once the history has it: %q", p.Key)
 	}
 }

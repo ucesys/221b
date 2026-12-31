@@ -4,7 +4,7 @@
 // that closes no row and moves no focus.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { HomeAttention, HomeCluster, HomeProblem } from '../api/home'
+import type { HomeAttention, HomeCluster, HomeDay, HomeProblem } from '../api/home'
 import type { Me } from '../api/types'
 import { onShowToast, type ToastMessage } from '../lib/toast'
 import { HomePage } from './HomePage'
@@ -117,12 +117,15 @@ const kase = {
 }
 
 let answer: { clusters: HomeCluster[]; attention?: HomeAttention }
+let day: HomeDay | undefined
 let calls: { url: string; method: string; body?: unknown }[] = []
 let other: Record<string, unknown> = {}
 const asked = (part: string) => calls.filter((c) => c.url.includes(part))
+const askedHome = () => calls.filter((c) => c.url.startsWith('/api/v1/home?')).length
 
 beforeEach(() => {
   calls = []
+  day = { from: at('07:00', 29), to: at('07:00'), by: 'clusters', lines: [], cut: [] }
   window.localStorage.clear()
   window.location.hash = '#/'
   other = {
@@ -136,8 +139,8 @@ beforeEach(() => {
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
-      const key = url.startsWith('/api/v1/home') ? '' : `${method === 'GET' ? '' : method + ' '}${url.split('?')[0]}`
-      const body = key ? other[key] : answer
+      const key = url.startsWith('/api/v1/home/day') ? 'day' : url.startsWith('/api/v1/home') ? '' : `${method === 'GET' ? '' : method + ' '}${url.split('?')[0]}`
+      const body = key === 'day' ? day : key ? other[key] : answer
       if (body instanceof Error || body === undefined) return new Response(JSON.stringify({ error: body instanceof Error ? body.message : `no ${key}` }), { status: 500, headers: { 'Content-Type': 'application/json' } })
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }),
@@ -178,8 +181,6 @@ describe('Home: what needs attention', () => {
     expect(within(rows()[1]!).getByTestId('home-row-why').textContent).toBe('No case yet221B opens one at 07:05')
     expect(within(rows()[2]!).getByTestId('home-row-meta').textContent).toContain('asked by Dana Reyes, yesterday at 16:40')
     expect(screen.getByTestId('home-less').textContent).toContain('5 warnings in Alerts')
-    // The clusters stay above the list.
-    expect(screen.getByTestId('home-tile').getAttribute('href')).toBe('#/c/prod/nodes')
   })
 
   it('says of a case what happened, its cause and its fix with who says each, and why it is one problem', async () => {
@@ -237,7 +238,7 @@ describe('Home: what needs attention', () => {
     answer = { clusters: [cluster()], attention: attention([crash]) }
     show()
     const step = await screen.findByTestId('home-step')
-    const before = asked('/api/v1/home').length
+    const before = askedHome()
     const taken: HomeProblem = { ...crash, cases: [{ id: 'C-44', number: 44, priority: 0, mine: true }], step: { do: 'open', kind: 'case', id: 'case/C-44', ref: 'C-44', why: 'It is yours' } }
     other['/api/v1/aiops/cases/44'] = { ...kase, id: 'C-44', number: 44, proposals: [], analysis: undefined }
     answer = { clusters: [cluster()], attention: attention([taken]) }
@@ -249,7 +250,7 @@ describe('Home: what needs attention', () => {
       ['PUT', '/api/v1/aiops/cases/C-44', { assignee: { id: 'me' } }],
     ])
     expect(toasts.map((t) => t.text)).toEqual(['Case C-44 opened, and it is yours.'])
-    expect(asked('/api/v1/home').length).toBe(before + 1)
+    expect(askedHome()).toBe(before + 1)
     // The row is the same one: still open, and the focus is in it.
     expect(openRows()).toEqual(['true'])
     expect(document.activeElement).toBe(screen.getByTestId('home-row-title'))
@@ -328,5 +329,77 @@ describe('Home: what needs attention', () => {
     unmount()
     show(viewer)
     expect((await screen.findByTestId('home-no-clusters')).textContent).toBe('A SuperAdmin connects clusters on Administration › Clusters.')
+  })
+})
+
+describe('Home: the last 24 hours (HM-18 to HM-21)', () => {
+  const bars = (marks: Record<number, string> = {}) => Array.from({ length: 48 }, (_, i) => marks[i] ?? 'o').join('')
+
+  it('has a line for each cluster, the worst first, twelve of them, each a link to its Timeline', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => cluster({ id: `c${i}`, name: `edge-${i}`, env: 'development' }))
+    const lab = cluster({ id: 'lab', name: 'lab', env: 'other', state: 'disconnected', since: at('04:10'), message: 'connection refused' })
+    answer = { clusters: [cluster(), ...many, lab], attention: attention([], { unread: [{ what: 'prometheus', cluster: 'prod', why: 'it did not answer in time' }] }) }
+    day!.gaps = true
+    day!.cut = ['The changes of lab could not be read: it did not answer in time']
+    day!.lines = [
+      { key: 'prod', bars: bars({ 7: 'e' }), changes: [{ at: at('05:04'), text: 'worker-7 cordoned through Watson', full: 'Watson: kubectl cordon worker-7' }] },
+      { key: 'lab', bars: bars({ 47: '-' }), changes: [] },
+    ]
+    window.localStorage.setItem('221b.home.visit.sam', JSON.stringify({ last: Date.parse(at('17:52', 29)), seen: NOW }))
+    show()
+    await screen.findByTestId('home-day')
+    await waitFor(() => expect(screen.getAllByTestId('home-line-day')).toHaveLength(2))
+    expect(calls.filter((c) => c.url.includes('/day')).map((c) => c.url)).toEqual(['/api/v1/home/day?by=clusters'])
+    const lines = screen.getAllByTestId('home-line')
+    expect(lines.map((l) => l.getAttribute('data-key')).slice(0, 4)).toEqual(['lab', 'prod', 'c0', 'c1'])
+    expect(lines).toHaveLength(12)
+    expect(within(lines[0]!).getByTestId('home-line-now').textContent).toBe('Can’t connect since 04:10, so nothing is watched')
+    expect(within(lines[1]!).getByTestId('home-line-now').textContent).toContain('Prometheus does not answer')
+    expect(within(lines[1]!).getByRole('link', { name: 'lakehouse-prod' }).getAttribute('href')).toBe('#/c/prod/nodes')
+    const link = within(lines[1]!).getByTestId('home-line-day')
+    expect(link.getAttribute('aria-label')).toBe('lakehouse-prod, last 24 hours. Errors from yesterday at 10:30 to 11:00 and healthy otherwise. 1 change: worker-7 cordoned through Watson, 05:04. Open its Timeline.')
+    expect(link.querySelectorAll('[data-bar]')).toHaveLength(48)
+    expect(link.getAttribute('href')).toMatch(/^#\/observability\/timeline\?cluster=prod&from=/)
+    const mark = within(link).getByTestId('home-mark')
+    expect([mark.title, mark.style.left]).toEqual(['05:04 Watson: kubectl cordon worker-7', '91.94%'])
+    expect(screen.getByTestId('home-cut').textContent).toBe('The changes of lab could not be read: it did not answer in time.')
+    expect(screen.getByTestId('home-day').textContent).toContain('Not watched')
+    fireEvent.click(screen.getByTestId('home-day-more'))
+    expect(screen.getAllByTestId('home-line')).toHaveLength(14)
+    expect(screen.getByTestId('home-manage').getAttribute('href')).toBe('#/admin/clusters')
+  })
+
+  it('has one cluster’s namespaces, a sentence for the rest, and its room beside them', async () => {
+    answer = { clusters: [cluster()], attention: attention([]) }
+    day = {
+      ...day!,
+      by: 'namespaces',
+      cluster: 'prod',
+      lines: [
+        { key: 'web', bars: bars({ 47: 'w' }), changes: [], now: { errors: 0, warnings: 1, total: 12, running: 11 } },
+        { key: '', bars: bars(), changes: [{ at: at('05:04'), text: 'n1 cordoned through Watson' }], now: { errors: 0, warnings: 0, total: 3, running: 3 } },
+      ],
+      rest: { nodes: 0, namespaces: 3 },
+    }
+    show(viewer)
+    await waitFor(() => expect(screen.getAllByTestId('home-line')).toHaveLength(2))
+    expect(asked('/day').map((c) => c.url)).toEqual(['/api/v1/home/day?by=namespaces&cluster=prod'])
+    expect(screen.getByRole('heading', { name: 'What happened on lakehouse-prod' })).toBeTruthy()
+    expect(screen.getAllByTestId('home-line-now').map((x) => x.textContent)).toEqual(['1 warning', '3 of 3 nodes ready'])
+    expect(screen.getByRole('link', { name: 'web' }).getAttribute('href')).toBe('#/c/prod/namespaces/web')
+    expect(screen.getByTestId('home-rest').textContent).toBe('3 more namespaces: healthy, and nothing changed.')
+    expect(screen.getByTestId('home-now').textContent).toContain('3 of 3 nodes ready')
+    expect(screen.getByTestId('home-now-pods-text').textContent).toContain('30 of 330')
+    // The day was watched whole, and who does not manage the clusters is not led there.
+    expect(screen.getByTestId('home-day').textContent).not.toContain('Not watched')
+    expect(screen.queryByTestId('home-manage')).toBeNull()
+  })
+
+  it('keeps the rest of the page when the day cannot be read', async () => {
+    day = undefined
+    answer = { clusters: [cluster()], attention: attention([crash]) }
+    show()
+    expect((await screen.findByTestId('home-cut')).textContent).toBe('The last 24 hours could not be read: The console answered 500.')
+    expect(rows()).toHaveLength(1)
   })
 })

@@ -42,6 +42,9 @@ func (p *PG) Look(ctx context.Context, cluster string, at time.Time, decide func
 		if err := db.LockName(ctx, tx, "alert-history/"+cluster); err != nil {
 			return err
 		}
+		if err := watched(ctx, tx, cluster, at); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+columns+` FROM alert_history
 			WHERE cluster_id = $1 AND ended_at IS NULL AND alert_kind = ANY($2) ORDER BY began_at, alert_history_id`, cluster, Kinds)
 		if err != nil {
@@ -136,6 +139,9 @@ func (p *PG) Sweep(ctx context.Context, at, before time.Time) (int64, error) {
 				return err
 			}
 			n = tag.RowsAffected()
+			if _, err := q.Exec(ctx, `DELETE FROM cluster_watches WHERE seen_at < $1`, before.UTC()); err != nil {
+				return err
+			}
 			if _, err := q.Exec(ctx, `DELETE FROM alert_history_sweeps WHERE swept_at < $1`, before.UTC()); err != nil {
 				return err
 			}

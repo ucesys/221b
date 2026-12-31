@@ -27,6 +27,8 @@ export interface HomeCluster {
   description?: string
   local?: boolean
   state: ClusterSummary['state']
+  /** When the state became so. */
+  since?: string
   message?: string
   version?: string
   expiring?: boolean
@@ -167,25 +169,64 @@ export async function fetchHome(attention = false, since = ''): Promise<HomeAnsw
   return { clusters: body.clusters ?? [], attention: body.attention }
 }
 
-export interface HomeState {
-  clusters: HomeCluster[]
-  attention?: HomeAttention
+/** A change of the day, under a line's bars. */
+export interface HomeMark {
+  at: string
+  /** A few words, and the whole of it where they are its short form. */
+  text: string
+  full?: string
+}
+
+/** A cluster's or a namespace's last day: a letter for each half hour, e errors, w warnings, o healthy, - not watched. */
+export interface HomeLine {
+  /** The cluster's id or the namespace; '' is what is in no namespace. */
+  key: string
+  bars: string
+  changes: HomeMark[]
+  /** What a namespace has now, the acknowledged left out; for '' the nodes, running the ones that are ready. */
+  now?: { errors: number; warnings: number; total: number; running: number }
+}
+
+/** GET /api/v1/home/day: the table of the last 24 hours. */
+export interface HomeDay {
+  from: string
+  to: string
+  by: string
+  cluster?: string
+  lines: HomeLine[]
+  /** What has no line: nothing was wrong there, and nothing changed. */
+  rest?: { nodes: number; namespaces: number }
+  /** Part of the day was not watched. */
+  gaps?: boolean
+  cut: string[]
+}
+
+export async function fetchHomeDay(by: string, cluster = ''): Promise<HomeDay> {
+  const res = await fetch('/api/v1/home/day?by=' + by + (cluster ? '&cluster=' + encodeURIComponent(cluster) : ''), { headers: jsonHeaders(true) })
+  if (unauthorized(res)) throw new Error('Your session has ended; sign in again.')
+  if (!res.ok) throw new Error(`The console answered ${res.status}.`)
+  const body = (await res.json()) as HomeDay
+  return { ...body, lines: body.lines ?? [], cut: body.cut ?? [] }
+}
+
+interface Polled<T> {
+  value?: T
   loaded: boolean
   error: string
-  /** Reads it again now: after a person did something on the page. */
   reload: () => void
 }
 
 /**
- * Every cluster at a glance, asked again while the page is open: every few
- * seconds for the clusters alone, every 15 s with what needs attention. A
- * hidden tab asks nothing, and asks at once when it is seen again.
+ * An answer asked again while the page is open. A hidden tab asks nothing,
+ * and asks at once when it is seen again. A question that failed keeps the
+ * last answer beside its error.
  */
-export function useHome(attention = false, since = '', every = attention ? 15_000 : 5_000): HomeState {
-  const [state, setState] = useState<Omit<HomeState, 'reload'>>({ clusters: [], loaded: false, error: '' })
+function usePolled<T>(ask: (() => Promise<T>) | null, every: number): Polled<T> {
+  const [state, setState] = useState<Omit<Polled<T>, 'reload'>>({ loaded: false, error: '' })
   const [turn, setTurn] = useState(0)
   const reload = useCallback(() => setTurn((t) => t + 1), [])
   useEffect(() => {
+    if (!ask) return
     let stop = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let asking = false
@@ -194,8 +235,8 @@ export function useHome(attention = false, since = '', every = attention ? 15_00
       if (asking || document.visibilityState === 'hidden') return
       asking = true
       try {
-        const answer = await fetchHome(attention, since)
-        if (!stop) setState({ clusters: answer.clusters, attention: answer.attention, loaded: true, error: '' })
+        const value = await ask()
+        if (!stop) setState({ value, loaded: true, error: '' })
       } catch (e) {
         if (!stop) setState((s) => ({ ...s, loaded: true, error: e instanceof Error ? e.message : String(e) }))
       }
@@ -210,6 +251,29 @@ export function useHome(attention = false, since = '', every = attention ? 15_00
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', seen)
     }
-  }, [attention, since, every, turn])
+  }, [ask, every, turn])
   return { ...state, reload }
+}
+
+export interface HomeState {
+  clusters: HomeCluster[]
+  attention?: HomeAttention
+  loaded: boolean
+  error: string
+  /** Reads it again now: after a person did something on the page. */
+  reload: () => void
+}
+
+/** Every cluster at a glance: every few seconds for the clusters alone, every 15 s with what needs attention. */
+export function useHome(attention = false, since = '', every = attention ? 15_000 : 5_000): HomeState {
+  const ask = useCallback(() => fetchHome(attention, since), [attention, since])
+  const { value, ...rest } = usePolled(ask, every)
+  return { clusters: value?.clusters ?? NONE, attention: value?.attention, ...rest }
+}
+const NONE: HomeCluster[] = []
+
+/** The table of the last day, every two minutes; by is '' while the page does not know yet what its lines are. */
+export function useHomeDay(by: string, cluster: string): Polled<HomeDay> {
+  const ask = useCallback(() => fetchHomeDay(by, cluster), [by, cluster])
+  return usePolled(by ? ask : null, 120_000)
 }

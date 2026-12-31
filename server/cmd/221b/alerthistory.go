@@ -8,6 +8,7 @@ import (
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/clusters"
 	"github.com/ucesys/221b/server/internal/jobs"
+	"github.com/ucesys/221b/server/internal/kube"
 )
 
 // The history of alerts (MX-35): the recorder looks at every cluster's
@@ -57,7 +58,9 @@ func (w *wiring) alertHistoryAPI() api.AlertHistory {
 // alertsSeen reads every cluster's alerts as the Alerts tab has them,
 // acknowledged or not: the history keeps every alert raised. It computes
 // each as the alert jobs do (views.AlertSummary), and says whether the
-// cluster had listed every kind they are made of (kube#13, kube#14).
+// cluster had listed every kind they are made of (kube#13, kube#14), and
+// is connected: of a lost connection the console only has the rows it last
+// read, which say nothing of now (HM-19).
 func alertsSeen(manager *clusters.Manager) func(ctx context.Context) []alerthistory.Seen {
 	return func(ctx context.Context) []alerthistory.Seen {
 		var out []alerthistory.Seen
@@ -69,7 +72,7 @@ func alertsSeen(manager *clusters.Manager) func(ctx context.Context) []alerthist
 			if !ok {
 				continue
 			}
-			s := alerthistory.Seen{Cluster: c.ID, Complete: complete}
+			s := alerthistory.Seen{Cluster: c.ID, Complete: complete && c.State == kube.StateConnected}
 			for _, r := range rows {
 				if a, ok := alerthistory.FromRow(c.ID, r); ok {
 					s.Alerts = append(s.Alerts, a)

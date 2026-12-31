@@ -3,14 +3,20 @@ import type { HomeAttention, HomeCluster, HomeProblem, HomeStep } from '../api/h
 import {
   activeAlerts,
   alertTone,
+  barsText,
+  barText,
   caseWords,
   countsText,
+  dayTimeline,
   headline,
   healthOf,
   itemObjectLink,
   lessLinks,
+  lineNow,
   markOf,
+  marksText,
   momentText,
+  namespaceNow,
   newLine,
   nodeTone,
   peekOfObject,
@@ -18,13 +24,14 @@ import {
   podsReady,
   podTone,
   resourceLine,
+  restText,
   spanText,
   stepLabel,
   stepWhen,
   storageTone,
-  stripReason,
   thingLink,
   whyOne,
+  worstFirst,
 } from './home'
 
 const GI = 1024 * 1024 * 1024
@@ -119,13 +126,6 @@ describe('home', () => {
 })
 
 describe('a cluster’s line', () => {
-  it('says why in one line, and nothing for a healthy cluster', () => {
-    expect(stripReason(cluster())).toBe('')
-    expect(stripReason(cluster({ state: 'disconnected', message: 'connection refused' }))).toBe('Can’t connect: connection refused')
-    expect(stripReason(cluster({ state: 'failed' }))).toBe('Can’t start')
-    expect(stripReason(cluster({ nodes: { total: 3, ready: 2, controlPlane: 1, cordoned: 0, errors: 0, warnings: 0 } }))).toBe('1 node is not ready.')
-  })
-
   it('opens an object in its pane over the page, in its own cluster, and on its tab where there is no pane', () => {
     expect(peekOfObject({ kind: 'Node', name: 'n1' })).toEqual({ kind: 'node', name: 'n1' })
     expect(peekOfObject({ kind: 'PersistentVolumeClaim', namespace: 'web', name: 'data' })).toEqual({ kind: 'claim', namespace: 'web', name: 'data' })
@@ -267,5 +267,72 @@ describe('a row (HM-05, HM-13)', () => {
       '1 request of yours waits #/aiops/inbox?kind=approval',
       '4 cases about other namespaces in the Inbox #/aiops/inbox?kind=case',
     ])
+  })
+})
+
+describe('the last 24 hours (HM-21)', () => {
+  const now = new Date(2026, 11, 30, 7, 0).getTime()
+  const iso = (h: number, m = 0, day = 30) => new Date(2026, 11, day, h, m).toISOString()
+  const day = { from: now - 24 * 3_600_000, to: now }
+  const line = (marks: Record<number, string> = {}, fill = 'o') => Array.from({ length: 48 }, (_, i) => marks[i] ?? fill).join('')
+
+  it('says what is the matter with a cluster now, or since when it cannot be reached', () => {
+    expect(lineNow(cluster(), now)).toBe('Healthy')
+    expect(lineNow(cluster({ nodes: { total: 40, ready: 38, controlPlane: 3, cordoned: 0, errors: 0, warnings: 0 } }), now)).toBe('2 nodes are not ready')
+    expect(lineNow(cluster({ alerts: { ...cluster().alerts, volumes: 1 } }), now)).toBe('1 volume claim waits')
+    expect(lineNow(cluster({ state: 'disconnected', since: iso(4, 10), message: 'connection refused' }), now)).toBe('Can’t connect since 04:10, so nothing is watched')
+    expect(lineNow(cluster({ state: 'connecting' }), now)).not.toContain('watched')
+  })
+
+  it('has the worst cluster first, then production, then by name', () => {
+    const c = (name: string, over: Partial<HomeCluster>) => cluster({ id: name, name, ...over })
+    const list = [
+      c('b', { env: 'development' }),
+      c('a10', { env: 'other' }),
+      c('a9', { env: 'other' }),
+      c('prod', {}),
+      c('staging', { env: 'staging', alerts: { ...cluster().alerts, volumes: 1 } }),
+      c('lab', { env: 'other', state: 'disconnected' }),
+      c('down', { env: 'other', alerts: { ...cluster().alerts, failed: 1 } }),
+    ]
+    expect(worstFirst(list).map((x) => x.name)).toEqual(['lab', 'down', 'staging', 'prod', 'b', 'a9', 'a10'])
+  })
+
+  it('says what a namespace has now, and what has no line', () => {
+    const has = (key: string, errors: number, warnings: number, total: number, running: number) => namespaceNow({ key, now: { errors, warnings, total, running } })
+    expect(has('web', 1, 2, 9, 7)).toEqual({ tone: 'err', text: '1 error and 2 warnings' })
+    expect(has('web', 0, 1, 9, 8)).toEqual({ tone: 'warn', text: '1 warning' })
+    expect(has('web', 0, 0, 41, 41).text).toBe('41 pods running')
+    expect(has('web', 0, 0, 41, 40).text).toBe('40 of 41 pods running')
+    expect(has('gone', 0, 0, 0, 0).text).toBe('No pods')
+    expect(has('', 0, 0, 5, 5).text).toBe('5 of 5 nodes ready')
+    const lines = [{ key: 'web', bars: '', changes: [] }]
+    expect(restText({ lines, rest: { nodes: 5, namespaces: 9 } })).toBe('The 5 nodes and 9 more namespaces: healthy, and nothing changed.')
+    expect(restText({ lines: [], rest: { nodes: 1, namespaces: 1 }, gaps: true })).toBe('The node and 1 namespace: healthy, and nothing changed while 221B watched.')
+    expect(restText({ lines, rest: { nodes: 0, namespaces: 0 } })).toBe('')
+    expect(restText({ lines })).toBe('')
+  })
+
+  it('says a line’s bars and changes in words', () => {
+    expect(barsText(day, line())).toBe('Healthy all day.')
+    expect(barsText(day, line({ 7: 'e', 44: 'w', 45: 'w', 46: 'w', 47: 'e' }))).toBe('Errors from yesterday at 10:30 to 11:00, warnings from 05:00 to 06:30, errors from 06:30 to now and healthy otherwise.')
+    expect(barsText(day, line({}, '-'))).toBe('Not watched all day.')
+    expect(barsText(day, '')).toBe('Its alerts could not be read.')
+    expect(barsText(day, line(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i * 2, 'w']))))).toMatch(/^4 earlier spells, warnings from yesterday at 11:00 to 11:30, /)
+    expect([barText(day, line({ 7: 'e' }), 7), barText(day, line(), 47)]).toEqual(['10:30 to 11:00: errors', '06:30 to now: healthy'])
+    // The last half hour runs to now, and no further.
+    expect(barText({ from: day.from, to: now - 18 * 60_000 }, line(), 47)).toBe('06:30 to now: healthy')
+    expect(marksText([], now)).toBe('')
+    const m = (h: number, text: string) => ({ at: iso(h, 4), text })
+    expect(marksText([m(5, 'worker-7 cordoned through Watson')], now)).toBe('1 change: worker-7 cordoned through Watson, 05:04.')
+    expect(marksText([m(1, 'a'), m(2, 'b'), m(3, 'c'), m(4, 'd')], now)).toBe('4 changes, the last ones: b, 02:04; c, 03:04; d, 04:04.')
+  })
+
+  it('leads to the Timeline of the day, or around a moment of it', () => {
+    const of = (href: string) => new URLSearchParams(href.split('?')[1])
+    const p = of(dayTimeline('prod', day))
+    expect([p.get('cluster'), Date.parse(p.get('from')!), Date.parse(p.get('to')!)]).toEqual(['prod', day.from, day.to])
+    const at = of(dayTimeline('prod', day, now - 60_000))
+    expect([Date.parse(at.get('from')!), Date.parse(at.get('to')!)]).toEqual([now - 31 * 60_000, now])
   })
 })

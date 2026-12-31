@@ -13,7 +13,8 @@ import { SherlockIcon } from './Icons'
 /** How to read the bars, on hover (asked at the Phase 6 review, in place of a note under them). */
 const BAR_LEGEND = 'Light bar: requested, of what is allocatable. Solid bar: in use, of the whole machines. The percentage is what is requested.'
 
-function Bar({ line, testid, note }: { line: UseLine; testid: string; note?: string }) {
+/** One bar of how much is taken; Home's card of one cluster has the same. */
+export function Bar({ line, testid, note }: { line: UseLine; testid: string; note?: string }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '64px minmax(0, 1fr)', alignItems: 'center', gap: '4px 10px' }} data-testid={testid} data-tip={[line.tip, line.reqPct > 0 ? BAR_LEGEND : '', note ?? ''].filter(Boolean).join('\n\n')}>
       <span style={{ fontSize: 12, color: 'var(--fg2)' }}>{line.label}</span>

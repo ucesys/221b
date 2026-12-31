@@ -626,6 +626,17 @@ func (s *Server) alertThings(g *homeGathered, c homeConn, wide bool, now time.Ti
 				break
 			}
 		}
+		// A case opened from the alert is not older than it: the history has
+		// an alert at the recorder's next look, up to 30 seconds after it
+		// began, and by then someone may have taken it. Otherwise the row's
+		// oldest thing, its key, would change under them.
+		for _, x := range cov.For(e.Key, a.CaseObject()) {
+			for _, b := range g.cases {
+				if b.Number == x.Number && !t.Began.Before(b.Created) && t.Began.Sub(b.Created) <= alerthistory.WatchGap {
+					t.Began = b.Created.Add(-time.Millisecond)
+				}
+			}
+		}
 		if e.Kind == views.AlertNode {
 			t.Node, t.Down = e.Name, casework.NodeDownStatus(row.Status)
 			t.Pods = g.podsOn(c.id, e.Name)

@@ -32,9 +32,20 @@ type Repo interface {
 	// the outcomes of the past the console saw itself, which the firing
 	// test's outcomes look for (Phase 14 M2, part B's firetest.Finder).
 	Between(ctx context.Context, cluster string, from, to time.Time) ([]Alert, error)
+	// During lists the clusters' alerts that were on at any time in a
+	// window, of the kinds the Recorder keeps (Kinds), the newest first:
+	// what Home's bars are drawn from (HM-18).
+	During(ctx context.Context, clusters []string, from, to time.Time) ([]Alert, error)
+	// Watches lists the stretches in which the clusters were looked at
+	// that had not ended before a moment, the oldest first; WatchedSince
+	// is when each was first (HM-19). Look keeps them: each moves the last
+	// one on, or begins another after WatchGap without a look.
+	Watches(ctx context.Context, clusters []string, from time.Time) ([]Watch, error)
+	WatchedSince(ctx context.Context, clusters []string) (map[string]time.Time, error)
 	// Sweep, at a time, deletes the alerts that ended before another, and
 	// the open ones last seen before it (a cluster no longer looked at),
-	// says how many, and keeps the sweep (Kept's LastSweep).
+	// says how many, and keeps the sweep (Kept's LastSweep). The stretches
+	// that ended before it go too, and are not counted.
 	Sweep(ctx context.Context, at, before time.Time) (int64, error)
 }
 
@@ -76,6 +87,8 @@ func later(a, b time.Time) time.Time {
 type Memory struct {
 	mu   sync.Mutex
 	rows []Alert
+	// watches are the stretches in which each cluster was looked at.
+	watches []Watch
 	// since is when it began to keep the history (Kept).
 	since *time.Time
 	// swept is the last sweep (Kept).
@@ -94,6 +107,7 @@ func NewMemorySince(t time.Time) *Memory {
 func (m *Memory) Look(_ context.Context, cluster string, at time.Time, decide func(open []Alert) Changes) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.watched(cluster, at)
 	var open []Alert
 	where := map[string]int{}
 	for i, a := range m.rows {
@@ -176,6 +190,7 @@ func (m *Memory) Sweep(_ context.Context, at, before time.Time) (int64, error) {
 		return a.Seen.Before(before)
 	})
 	deleted := int64(n - len(m.rows))
+	m.watches = slices.DeleteFunc(m.watches, func(w Watch) bool { return w.Seen.Before(before) })
 	m.swept = &Sweep{At: at.UTC(), Before: before.UTC(), Deleted: deleted}
 	return deleted, nil
 }

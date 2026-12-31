@@ -76,6 +76,7 @@ The objects that are not the chart's (connections, accounts, Sherlock's key, ses
 - **A role that only reads in `cases.approverRoles`, `issues.operatorRoles` or the editors of jobs is passed over.** Nothing has to be changed at the upgrade.
 - No new chart value.
 - **A schema step**, `0085`: a column of `script_versions` for the verdict of a script's review. It changes no data: a review of before shows its text without a tag until the script is reviewed again. A replica of the release before, still running during the rolling update, writes none.
+- **A second schema step**, `0086`: the table `cluster_watches`, when the console was watching each cluster. It changes no data and is not part of the console's backup. Home's *Last 24 hours* draws the half hours before the upgrade as *not watched*, but for those with an alert in the history.
 - **An agent whose instructions someone changed keeps them.** Most built-in instructions are reworded in this release; the drawer of an agent you edited says so, and *Compare with built-in* shows the difference.
 
 ## 0.15.0 (2026-12-22)
