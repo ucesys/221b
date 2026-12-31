@@ -266,6 +266,36 @@ func TestTheReviewerIsGivenTheNodesPT29(t *testing.T) {
 	}
 }
 
+// A review's verdict is kept in a field of its own and answered with the
+// version (PT-17); an answer with none, or not in the form, is a review
+// without one.
+func TestAReviewsVerdictIsKeptPT17(t *testing.T) {
+	for _, c := range []struct{ answer, verdict, summary string }{
+		{`{"findings":[{"level":"error","line":3,"msg":"no timeout"}],"summary":"It waits for ever.","verdict":"Fix first"}`, automation.VerdictFixFirst, "It waits for ever."},
+		{`{"findings":[],"summary":"It lists the pods. Approve as it is."}`, "", "It lists the pods. Approve as it is."},
+		{`{"findings":[],"summary":"It lists the pods.","verdict":"maybe"}`, "", "It lists the pods."},
+		{`Do not approve it.`, "", "Do not approve it."},
+	} {
+		e, _, _ := sherlockSays(t, clusters.EnvDevelopment, c.answer)
+		approved(t, e.store, "reads", valuesScript)
+		code, body := e.do(t, "POST", "/api/v1/automation/scripts/reads/versions/1/review", "")
+		if code != http.StatusOK {
+			t.Fatalf("%d %.300s", code, body)
+		}
+		sc, _, err := e.store.Script(context.Background(), "reads")
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, _ := sc.Version(1)
+		if v.Review == nil || v.Review.Verdict != c.verdict || v.Review.Summary != c.summary || v.State != automation.StateApproved {
+			t.Errorf("%s: kept as %+v", c.answer, v.Review)
+		}
+		if has := strings.Contains(string(body), `"verdict":"`+c.verdict+`"`); has != (c.verdict != "") {
+			t.Errorf("%s: answered %.400s", c.answer, body)
+		}
+	}
+}
+
 // The test cases that ship for the question on a changed parameter ask as
 // the console does, and the console's own rule lets their scripts through:
 // one it stops is never asked about (PT, step 2).

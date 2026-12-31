@@ -126,9 +126,31 @@ type Version struct {
 
 // Review is what Sherlock said of a version, for the person who approves.
 type Review struct {
-	Summary  string          `json:"summary"`
+	Summary string `json:"summary"`
+	// Verdict is what it says the approver should do (PT-17), one of the
+	// three below; "" where it gave none of them, or was kept before.
+	Verdict  string          `json:"verdict,omitempty"`
 	Findings []ReviewFinding `json:"findings,omitempty"`
 	At       time.Time       `json:"at"`
+}
+
+// What a review may say of a version. It is advice: an approval asks
+// nothing of it.
+const (
+	VerdictApprove  = "approve"
+	VerdictFixFirst = "fix first"
+	VerdictDoNot    = "do not approve"
+)
+
+// VerdictOf is a verdict as the reviewer wrote it, as one of the three,
+// or "".
+func VerdictOf(s string) string {
+	s = strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return r < 'a' || r > 'z' }), " ")
+	switch s {
+	case VerdictApprove, VerdictFixFirst, VerdictDoNot:
+		return s
+	}
+	return ""
 }
 
 // ReviewFinding is one problem it saw.
@@ -694,6 +716,7 @@ func (st *Store) Reject(ctx context.Context, name string, n int, who Who, commen
 func (st *Store) SetReview(ctx context.Context, name string, n int, r Review) (Script, error) {
 	r.At = st.now().UTC()
 	return st.edit(ctx, name, n, func(_ *Script, v *Version) error {
+		r.Verdict = VerdictOf(r.Verdict)
 		v.Review = &r
 		return nil
 	})

@@ -88,7 +88,7 @@ func readScripts(ctx context.Context, q db.Querier) (scriptsRecord, bool, error)
 		return &rec.Scripts[p.script].Versions[p.i]
 	}
 	rows, err = q.Query(ctx, `SELECT script_version_id::text, script_id::text, version_number, body, hash, state, description, privilege, has_dry_run,
-			target, runs_as, facts, author, author_user, created_at, same_as_version, review_summary, reviewed_at
+			target, runs_as, facts, author, author_user, created_at, same_as_version, review_summary, reviewed_at, review_verdict
 		FROM script_versions ORDER BY script_id, version_number`)
 	if err != nil {
 		return rec, false, err
@@ -98,8 +98,9 @@ func readScripts(ctx context.Context, q db.Querier) (scriptsRecord, bool, error)
 	var sameAs *int
 	var summary *string
 	var reviewed *time.Time
+	var verdict string
 	if _, err := pgx.ForEachRow(rows, []any{&vid, &sid, &v.N, &v.Text, &v.Hash, &v.State, &v.Header.Describe, &v.Header.Privilege, &v.Header.DryRun,
-		&v.Header.Target, &v.Header.RunsAs, &v.Header.Facts, &v.Author.Name, &v.Author.User, &created, &sameAs, &summary, &reviewed}, func() error {
+		&v.Header.Target, &v.Header.RunsAs, &v.Header.Facts, &v.Author.Name, &v.Author.User, &created, &sameAs, &summary, &reviewed, &verdict}, func() error {
 		s, ok := rec.Scripts[names[sid]]
 		if !ok {
 			return nil
@@ -112,7 +113,7 @@ func readScripts(ctx context.Context, q db.Querier) (scriptsRecord, bool, error)
 			w.SameAs = *sameAs
 		}
 		if summary != nil {
-			w.Review = &Review{Summary: *summary, At: timeOf(reviewed)}
+			w.Review = &Review{Summary: *summary, Verdict: verdict, At: timeOf(reviewed)}
 		}
 		at[vid] = place{s.Name, len(s.Versions)}
 		s.Versions = append(s.Versions, w)
@@ -282,21 +283,22 @@ func writeVersion(ctx context.Context, tx pgx.Tx, script string, v Version) erro
 	}
 	var summary *string
 	var reviewed *time.Time
+	verdict := ""
 	if v.Review != nil {
-		summary, reviewed = &v.Review.Summary, timeOrNil(v.Review.At)
+		summary, reviewed, verdict = &v.Review.Summary, timeOrNil(v.Review.At), v.Review.Verdict
 	}
 	var id string
 	if err := tx.QueryRow(ctx, `INSERT INTO script_versions (script_version_id, script_id, version_number, body, hash, state, description, privilege,
-			has_dry_run, target, runs_as, facts, author, author_user, created_at, same_as_version, review_summary, reviewed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, coalesce($15::timestamptz, now()), $16, $17, $18)
+			has_dry_run, target, runs_as, facts, author, author_user, created_at, same_as_version, review_summary, reviewed_at, review_verdict)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, coalesce($15::timestamptz, now()), $16, $17, $18, $19)
 		ON CONFLICT (script_id, version_number) DO UPDATE SET body = excluded.body, hash = excluded.hash, state = excluded.state,
 			description = excluded.description, privilege = excluded.privilege, has_dry_run = excluded.has_dry_run, target = excluded.target,
 			runs_as = excluded.runs_as, facts = excluded.facts, author = excluded.author, author_user = excluded.author_user,
 			created_at = excluded.created_at, same_as_version = excluded.same_as_version, review_summary = excluded.review_summary,
-			reviewed_at = excluded.reviewed_at
+			reviewed_at = excluded.reviewed_at, review_verdict = excluded.review_verdict
 		RETURNING script_version_id::text`,
 		db.NewID(), script, v.N, v.Text, v.Hash, v.State, v.Header.Describe, v.Header.Privilege, v.Header.DryRun, v.Header.Target, v.Header.RunsAs,
-		facts, v.Author.Name, v.Author.User, timeOrNil(v.Created), sameAs, summary, reviewed).Scan(&id); err != nil {
+		facts, v.Author.Name, v.Author.User, timeOrNil(v.Created), sameAs, summary, reviewed, verdict).Scan(&id); err != nil {
 		return err
 	}
 	for _, table := range []string{"script_version_parameters", "script_version_kube_actions", "script_version_findings", "script_version_actions"} {

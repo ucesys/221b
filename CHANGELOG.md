@@ -28,6 +28,8 @@ What changed in each release of 221B, for people who use it and people who insta
 - **An alert's diagnosis is told when the alert began**, where the console knows it.
 - **Sherlock has the tools for the work it does itself**: with the Troubleshooter off, those that read an incident's timeline and compare metrics; with the Change planner off, the check of a command against Watson.
 - **The daily digest is asked for findings alone**, not for changes, re-checks and exceptions it has no use for.
+- **A script's review gives its verdict as a tag**, *approve*, *fix first* or *do not approve*, beside its text in the script's drawer. It is advice, as before: an approval does not ask for it. A review of before has no tag until the script is reviewed again. One schema step adds the column.
+- **Sherlock passes another agent's report on as it stands**: the console puts the report in the answer where Sherlock marks its place, instead of Sherlock writing the whole of it again.
 - **More test cases ship for the agents**: Wiggins, the alert diagnosis, a case sent back, a changed parameter and a request that leaves its number open, each asked in the job's own words.
 - **A test case an agent fails says why each point was missed**, in the grader's words, and a whole test of the instructions in force counts as the check of the agent's baseline: the console does not pay for the same cases again at its next start.
 
@@ -58,6 +60,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **A job's run says when its agent's reply was cut** at its length limit, and fails when the model refused; both counted as finished.
 - **A second try for a job's findings keeps the task and its validation rules**, and a case's analysis, an RCA's draft and a report's triage have one too.
 - **The daily digest says what it was not given**: on a busy day it covered the newest 300 records and called them the day.
+- **Mycroft never replaces a page it was not given.** Where its answer rewrites one, it is asked once more with that page as it reads, and a page rewritten unseen again is left out of the draft and named in the run's report.
 - **Mycroft is given a page whole to rewrite**, up to 64 KiB; a page over 16 KiB lost its end.
 - **Sherlock's short form is no longer told to use two tools it does not have**, and the tools' descriptions say their own windows and pages right.
 

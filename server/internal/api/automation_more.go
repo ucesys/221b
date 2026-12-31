@@ -612,10 +612,7 @@ func (s *Server) postAutomationDraft(w http.ResponseWriter, r *http.Request) {
 	reviewed := ""
 	if s.opts.AI != nil && s.opts.AI.Usable(ai.ScriptReviewer, "") == "" && strings.TrimSpace(d.Text) != "" {
 		if text, err := s.opts.Sherlock.CompleteAs(ctx, ai.ScriptReviewer, who, clusters.LocalID, "review a draft", automation.ReviewPrompt, s.toReview(ctx, d.Text)); err == nil {
-			var rev automation.Review
-			if err := json.Unmarshal([]byte(jsonIn(text)), &rev); err != nil || rev.Summary == "" {
-				rev = automation.Review{Summary: strings.TrimSpace(text)}
-			}
+			rev := readReview(text)
 			out["review"] = rev
 			reviewed = fmt.Sprintf("; the Script reviewer found %d", len(rev.Findings))
 		}
@@ -673,6 +670,17 @@ func (s *Server) toReview(ctx context.Context, text string) string {
 	return "The nodes it may run on:\n" + facts + "\n\nThe script:\n" + text
 }
 
+// readReview is the Script reviewer's answer: its findings, summary and
+// verdict, or, where it is not in the form asked for, its text whole.
+func readReview(text string) automation.Review {
+	var rev automation.Review
+	if err := json.Unmarshal([]byte(jsonIn(text)), &rev); err != nil || rev.Summary == "" {
+		return automation.Review{Summary: strings.TrimSpace(text)}
+	}
+	rev.Verdict = automation.VerdictOf(rev.Verdict)
+	return rev
+}
+
 func (s *Server) postAutomationReview(w http.ResponseWriter, r *http.Request) {
 	if !s.automationReady(w, r) {
 		return
@@ -701,10 +709,7 @@ func (s *Server) postAutomationReview(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, agentCallStatus(err), err.Error())
 		return
 	}
-	var rev automation.Review
-	if err := json.Unmarshal([]byte(jsonIn(text)), &rev); err != nil || rev.Summary == "" {
-		rev = automation.Review{Summary: strings.TrimSpace(text)}
-	}
+	rev := readReview(text)
 	sc, err = s.opts.AutomationStore.SetReview(r.Context(), name, n, rev)
 	if err != nil {
 		jsonError(w, automationStatus(err), err.Error())
