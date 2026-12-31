@@ -16,6 +16,8 @@ var (
 	ErrBadCredentials = errors.New("the directory refused the sign-in")
 	// ErrDirectoryDown says the directory cannot be reached (RB-22).
 	ErrDirectoryDown = errors.New("the directory cannot be reached")
+	// ErrNoPerson says the directory answered and has nobody there.
+	ErrNoPerson = errors.New("the directory has no such person")
 )
 
 // Person is someone a directory knows.
@@ -38,6 +40,9 @@ type Directory interface {
 	Authenticate(ctx context.Context, login, password string) (Person, error)
 	// Groups reads a person's groups again (RB-23).
 	Groups(ctx context.Context, ref string) ([]string, error)
+	// Person reads someone again by their Ref, with their groups; ErrNoPerson
+	// when the directory has them no more (FU-05a).
+	Person(ctx context.Context, ref string) (Person, error)
 	// Members reads the people in the listed groups, for the Users page
 	// (RB-24).
 	Members(ctx context.Context, groups []string) ([]Person, error)

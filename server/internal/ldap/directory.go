@@ -211,6 +211,35 @@ func (d *Directory) Groups(ctx context.Context, ref string) ([]string, error) {
 	return g, nil
 }
 
+// Person reads a person again by their DN, with their groups.
+func (d *Directory) Person(ctx context.Context, ref string) (auth.Person, error) {
+	if ref == "" {
+		// The empty DN is the server's own entry, not a person.
+		return auth.Person{}, auth.ErrNoPerson
+	}
+	svc, err := d.service(ctx)
+	if err != nil {
+		return auth.Person{}, err
+	}
+	defer svc.Close()
+	es, err := svc.Search(SearchRequest{Base: ref, Scope: ScopeBase, Filter: "(objectClass=*)", Attrs: d.attrs()})
+	if err != nil {
+		var le *Error
+		if errors.As(err, &le) && le.Code == ResultNoSuchObject {
+			return auth.Person{}, auth.ErrNoPerson
+		}
+		return auth.Person{}, down(err)
+	}
+	if len(es) != 1 {
+		return auth.Person{}, auth.ErrNoPerson
+	}
+	p := d.person(es[0])
+	if p.Groups, err = d.groupsOf(svc, p.Ref); err != nil {
+		return auth.Person{}, down(err)
+	}
+	return p, nil
+}
+
 // Members reads the people in the listed groups, nested groups included
 // when that is on, and tells each the listed groups they are in.
 func (d *Directory) Members(ctx context.Context, groups []string) ([]auth.Person, error) {

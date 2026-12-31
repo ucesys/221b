@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ucesys/221b/server/internal/auth"
 	"github.com/ucesys/221b/server/internal/automation"
 	"github.com/ucesys/221b/server/internal/clusters"
+	"github.com/ucesys/221b/server/internal/roles"
 )
 
 // --- Run values on production, weighed and approved (FU-04, FU-05) ---
@@ -287,5 +291,102 @@ func TestAnApprovalChecksTheLocalAskerAgain(t *testing.T) {
 	}
 	if !strings.Contains(e.audit.String(), "not approved: run request 1 cannot start") {
 		t.Fatalf("the refusal is not in the audit log: %s", e.audit.String())
+	}
+}
+
+// approvalDir is a directory of one person, lena, for the run requests.
+type approvalDir struct {
+	mu     sync.Mutex
+	groups []string
+	gone   bool
+	down   bool
+}
+
+func (d *approvalDir) set(f func(*approvalDir)) { d.mu.Lock(); defer d.mu.Unlock(); f(d) }
+
+func (d *approvalDir) URL() string { return "ldaps://ldap.example:636" }
+
+func (d *approvalDir) Person(context.Context, string) (auth.Person, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case d.down:
+		return auth.Person{}, auth.ErrDirectoryDown
+	case d.gone:
+		return auth.Person{}, auth.ErrNoPerson
+	}
+	return auth.Person{Ref: "uid=lena,dc=corp", Username: "lena", Name: "Lena", Groups: slices.Clone(d.groups)}, nil
+}
+
+func (d *approvalDir) Authenticate(ctx context.Context, login, _ string) (auth.Person, error) {
+	if login != "lena" {
+		return auth.Person{}, auth.ErrBadCredentials
+	}
+	return d.Person(ctx, "")
+}
+
+func (d *approvalDir) Groups(ctx context.Context, _ string) ([]string, error) {
+	p, err := d.Person(ctx, "")
+	return p.Groups, err
+}
+
+func (d *approvalDir) Members(context.Context, []string) ([]auth.Person, error) { return nil, nil }
+
+// Approving starts a directory person's run only while the directory still
+// has them as a SuperAdmin, and with the groups they have then. While the
+// directory does not answer the request waits, and is approved later.
+func TestAnApprovalChecksTheDirectoryAskerAgain(t *testing.T) {
+	dir := &approvalDir{groups: []string{"platform-admins", "night-shift"}}
+	svc, err := auth.New(auth.Config{Mode: auth.ModeLDAP, Directory: dir,
+		Lists:  auth.RoleLists{roles.SuperAdmin: {"platform-admins", "night-shift", "day-shift"}},
+		Local:  []auth.LocalUser{{Email: "ops2@corp.example", Name: "Ops Two", PasswordHash: testHash(), Roles: []string{"superAdmin"}}},
+		Admins: []string{"ops2@corp.example"}, AccessTTL: time.Hour, SessionIdle: 30 * time.Minute, SessionMax: 2 * time.Hour}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := autoSetupWith(t, "lena", clusters.EnvProduction, nil, time.Now, func(o *Options) { o.Auth = svc })
+	approved(t, e.store, "reads", valuesScript)
+	ctx := context.Background()
+	if err := e.store.SetVariables(ctx, clusters.LocalID, allNodes, automation.FleetVariables{Values: map[string]string{"MODE": "keep"}, Sensitive: []string{"MODE"}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := e.do(t, "POST", "/api/v1/automation/runs", runBody(`{"MODE":"wipe"}`)); code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, body)
+	}
+	list, _ := e.store.WaitingRuns(ctx, "")
+	if len(list) != 1 || list[0].Method != "ldap" || list[0].Ref != "uid=lena,dc=corp" {
+		t.Fatalf("who asked is not kept: %+v", list)
+	}
+	other := signIn(t, e.srv, "ops2@corp.example")
+	refused := func(what string, change func(*approvalDir), want string) {
+		t.Helper()
+		dir.set(change)
+		code, body := doAs(t, other, e, "POST", "/api/v1/automation/waiting-runs/1/approve", "")
+		if code != http.StatusConflict || !strings.Contains(body, want) {
+			t.Fatalf("%s: %d %s", what, code, body)
+		}
+		if runs, _ := e.engine.Runs(ctx); len(runs) != 0 {
+			t.Fatalf("%s: it started: %+v", what, runs)
+		}
+	}
+	refused("out of the group", func(d *approvalDir) { d.groups = []string{"night"} }, "Lena is no longer an enabled SuperAdmin")
+	refused("gone", func(d *approvalDir) { d.gone = true }, "Lena is no longer an enabled SuperAdmin")
+	refused("away", func(d *approvalDir) { d.down = true }, "the directory did not answer")
+	dir.set(func(d *approvalDir) {
+		d.down, d.gone, d.groups = false, false, []string{"platform-admins", "day-shift"}
+	})
+	list, _ = e.store.WaitingRuns(ctx, "")
+	console := &Server{opts: Options{Auth: svc, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
+	person, why := console.askerStands(ctx, list[0])
+	if why != "" || !slices.Contains(person.Groups, "221b-ldap:day-shift") || slices.Contains(person.Groups, "221b-ldap:night-shift") {
+		t.Fatalf("the run is not started with the groups of now: %+v %q", person, why)
+	}
+	// One asked for before the console kept where the directory has them.
+	list[0].Ref = ""
+	if _, why := console.askerStands(ctx, list[0]); !strings.Contains(why, "ask for the run again") {
+		t.Fatalf("a request without it: %q", why)
+	}
+	if code, body := doAs(t, other, e, "POST", "/api/v1/automation/waiting-runs/1/approve", ""); code != http.StatusOK {
+		t.Fatalf("a SuperAdmin again: %d %s", code, body)
 	}
 }

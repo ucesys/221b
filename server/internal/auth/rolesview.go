@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"slices"
 
 	"github.com/ucesys/221b/server/internal/roles"
@@ -65,4 +67,32 @@ func (s *Service) LocalSuperAdmin(username string) bool {
 	}
 	a, ok := s.accounts.byName(username)
 	return ok && !a.Disabled && s.accountAdmin(a)
+}
+
+// DirectorySuperAdmin says whether a directory person may still act as a
+// SuperAdmin, and who they are now, their groups and what the clusters
+// call them with them. They are read from the directory again by ref, as
+// their sign-in found them, and must still have the user name they had: a
+// ref given to someone else since is not them. An error is a directory
+// that did not say.
+func (s *Service) DirectorySuperAdmin(ctx context.Context, username, ref string) (User, bool, error) {
+	if s == nil || s.dir == nil || username == "" || ref == "" || !s.signsIn(string(ModeLDAP)) {
+		return User{}, false, nil
+	}
+	p, err := s.dir.Person(ctx, ref)
+	if errors.Is(err, ErrNoPerson) {
+		return User{}, false, nil
+	}
+	if err != nil {
+		return User{}, false, err
+	}
+	// A directory that gives no user name had the typed one taken at the
+	// sign-in.
+	if p.Username != "" && p.Username != username {
+		return User{}, false, nil
+	}
+	u := User{Subject: "ldap:" + username, Username: username, Email: p.Email, Name: p.Name, Groups: p.Groups}
+	g := s.grant(roles.LDAP, u, nil)
+	u.KubeName, u.KubeGroups = g.KubeName, g.KubeGroups
+	return u, g.Admin(), nil
 }

@@ -188,7 +188,7 @@ func readRequestsWhere(ctx context.Context, q db.Querier, raw bool, where string
 			request_nodes, request_targets, rollout_mode, rollout_size, rollout_stop_after, rollout_timeout_minutes, coalesce(run_profile_id, ''),
 			hooks_before, hooks_after, coalesce(retry_of_number, 0), request_client_key, requested_by, requested_by_user, person_user, person_groups,
 			requested_at, request_method, request_changed, request_note, coalesce(request_state, ''), decided_by, decided_by_user, decided_at,
-			decision_comment, coalesce(started_run_number, 0)
+			decision_comment, coalesce(started_run_number, 0), request_directory_ref
 		FROM script_runs WHERE request_number IS NOT NULL`+cond+` ORDER BY request_number`, args...)
 	if err != nil {
 		return nil, err
@@ -206,7 +206,7 @@ func readRequestsWhere(ctx context.Context, q db.Querier, raw bool, where string
 	}
 	if _, err := pgx.ForEachRow(rows, []any{&id, &w.ID, &w.Cluster, &w.ClusterName, &w.Script, &w.Version, &w.Fleet, &w.FleetName, &nodes, &targets,
 		&w.Rollout.Mode, &w.Rollout.Size, &w.Rollout.StopAfter, &w.Rollout.TimeoutMinutes, &w.Config, &before, &after, &w.RetryOf, &w.Request,
-		&w.By.Name, &w.By.User, &w.Person.User, &groups, &asked, &w.Method, &changed, &w.Note, &w.State, &by, &byUser, &decided, &w.Comment, &w.Run}, func() error {
+		&w.By.Name, &w.By.User, &w.Person.User, &groups, &asked, &w.Method, &changed, &w.Note, &w.State, &by, &byUser, &decided, &w.Comment, &w.Run, &w.Ref}, func() error {
 		x := w
 		// The row's own slices: the next row is read into the same variables.
 		x.Nodes, x.Targets, x.Hooks, x.Person.Groups = list(nodes), append([]string{}, targets...), HookRefs{Before: list(before), After: list(after)}, list(groups)
@@ -317,7 +317,7 @@ func dropRequests(ctx context.Context, tx pgx.Tx, gone string, arg any) error {
 		`UPDATE script_runs SET request_number = NULL, request_state = NULL, request_client_key = '', requested_by = '', requested_by_user = '',
 			requested_at = NULL, request_method = '', request_nodes = '{}', request_targets = '{}', person_user = '', person_groups = '{}',
 			request_changed = '{}', request_note = '', decided_by = NULL, decided_by_user = NULL, decided_at = NULL, decision_comment = '',
-			started_run_number = NULL WHERE ` + gone,
+			started_run_number = NULL, request_directory_ref = '' WHERE ` + gone,
 	} {
 		if _, err := tx.Exec(ctx, q, arg); err != nil {
 			return err
@@ -370,9 +370,9 @@ func writeRequest(ctx context.Context, tx pgx.Tx, w WaitingRun) error {
 	if _, err := tx.Exec(ctx, `UPDATE script_runs SET request_number = $2, request_state = $3, request_client_key = $4, requested_by = $5,
 			requested_by_user = $6, requested_at = $7, request_method = $8, request_nodes = $9, request_targets = $10, person_user = $11,
 			person_groups = $12, request_changed = $13, request_note = $14, decided_by = $15, decided_by_user = $16, decided_at = $17,
-			decision_comment = $18, started_run_number = $19 WHERE script_run_id = $1`,
+			decision_comment = $18, started_run_number = $19, request_directory_ref = $20 WHERE script_run_id = $1`,
 		id, w.ID, w.State, w.Request, w.By.Name, w.By.User, timeOrNil(w.At), w.Method, list(w.Nodes), list(w.Targets), w.Person.User,
-		list(w.Person.Groups), list(w.Changed), w.Note, by, byUser, decided, w.Comment, started); err != nil {
+		list(w.Person.Groups), list(w.Changed), w.Note, by, byUser, decided, w.Comment, started, w.Ref); err != nil {
 		return err
 	}
 	// What a request shares with its run is the run's once it has started.

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -130,6 +131,9 @@ func (s *Server) waitForApproval(w http.ResponseWriter, r *http.Request, l launc
 		Changed: wt.Changed, Impact: wt.Impact, Note: wt.Note}
 	if sess, ok := auth.SessionFrom(r.Context()); ok {
 		wr.Method = sess.Method
+		if sess.Method == string(auth.ModeLDAP) {
+			wr.Ref = sess.Ref
+		}
 	}
 	// The sensitive values it would run with wait in the Secret, under
 	// their digests, until the request is decided or expires (DB-71).
@@ -204,18 +208,46 @@ func (s *Server) expireWaitingRuns(r *http.Request) {
 }
 
 // askerStands says why the person who asked for a run may no longer
-// start it, or "": a local account must still exist, be enabled and be a
-// SuperAdmin as the rules stand now. A directory or provider person
+// start it, or "", and who the run is started as. A local account must
+// still exist, be enabled and be a SuperAdmin as the rules stand now. A
+// directory person is read from the directory again, must still be a
+// SuperAdmin, and the run is started with the groups they have now; while
+// the directory does not answer, the request waits. A provider's person
 // cannot be read again without their session; the expiry bounds them.
-func (s *Server) askerStands(wr automation.WaitingRun) string {
-	if wr.Method != "local" || wr.By.User == "" {
-		return ""
+func (s *Server) askerStands(ctx context.Context, wr automation.WaitingRun) (kube.Person, string) {
+	person := kube.Person{User: wr.Person.User, Groups: wr.Person.Groups}
+	gone := fmt.Sprintf("run request %d cannot start: %s is no longer an enabled SuperAdmin; reject it", wr.ID, wr.By.Name)
+	switch {
+	case wr.By.User == "":
+	case wr.Method == string(auth.ModeLocal):
+		if a, ok := s.opts.Auth.(interface{ LocalSuperAdmin(string) bool }); ok && !a.LocalSuperAdmin(wr.By.User) {
+			return person, gone
+		}
+	case wr.Method == string(auth.ModeLDAP):
+		a, ok := s.opts.Auth.(interface {
+			DirectorySuperAdmin(ctx context.Context, username, ref string) (auth.User, bool, error)
+		})
+		if !ok {
+			return person, ""
+		}
+		if wr.Ref == "" {
+			return person, fmt.Sprintf("run request %d cannot start: it was asked for before an upgrade of the console, which cannot check %s in the directory from it; reject it, and ask for the run again", wr.ID, wr.By.Name)
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		u, admin, err := a.DirectorySuperAdmin(ctx, wr.By.User, wr.Ref)
+		if err != nil {
+			s.opts.Logger.Warn("the directory could not be asked about the person of a run request", "request", wr.ID, "err", err)
+			return person, fmt.Sprintf("run request %d cannot start now: the directory did not answer, so what %s may do could not be checked; the request keeps waiting, try again in a minute", wr.ID, wr.By.Name)
+		}
+		if !admin {
+			return person, gone
+		}
+		if person.User != "" {
+			person = s.opts.Impersonation.personOf(u)
+		}
 	}
-	a, ok := s.opts.Auth.(interface{ LocalSuperAdmin(string) bool })
-	if !ok || a.LocalSuperAdmin(wr.By.User) {
-		return ""
-	}
-	return fmt.Sprintf("run request %d cannot start: %s is no longer an enabled SuperAdmin; reject it", wr.ID, wr.By.Name)
+	return person, ""
 }
 
 func (s *Server) getWaitingRuns(w http.ResponseWriter, r *http.Request) {
@@ -292,12 +324,13 @@ func (s *Server) postWaitingRun(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, automationStatus(err), err.Error())
 		return
 	}
-	if why := s.askerStands(wr); why != "" {
+	person, why := s.askerStands(ctx, wr)
+	if why != "" {
 		s.recordAutomation(r, audit.ActionAutomationRun, cluster, wr.Script, audit.OutcomeDenied, "not approved: "+why)
 		jsonError(w, http.StatusConflict, why)
 		return
 	}
-	asker := watson.Who{Name: wr.By.Name, User: wr.By.User, Person: kube.Person{User: wr.Person.User, Groups: wr.Person.Groups}}
+	asker := watson.Who{Name: wr.By.Name, User: wr.By.User, Person: person}
 	req := runRequest{Script: wr.Script, Version: wr.Version, Fleet: wr.Fleet, Nodes: wr.Nodes, Params: wr.Params, Rollout: wr.Rollout, Config: wr.Config, Hooks: wr.Hooks, Request: wr.RequestKey()}
 	s.startRun(w, r, req, wr.RetryOf, runMode{who: asker, approved: &wr, approver: me, onStarted: func(run automation.Run) {
 		decided, err := st.DecideWaitingRun(ctx, cluster, id, true, in.Comment, me, run.ID)

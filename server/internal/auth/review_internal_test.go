@@ -340,7 +340,10 @@ type refusingDirectory struct{}
 func (refusingDirectory) Authenticate(context.Context, string, string) (Person, error) {
 	return Person{}, ErrBadCredentials
 }
-func (refusingDirectory) Groups(context.Context, string) ([]string, error)    { return nil, nil }
+func (refusingDirectory) Groups(context.Context, string) ([]string, error) { return nil, nil }
+func (refusingDirectory) Person(context.Context, string) (Person, error) {
+	return Person{}, ErrNoPerson
+}
 func (refusingDirectory) Members(context.Context, []string) ([]Person, error) { return nil, nil }
 func (refusingDirectory) URL() string                                         { return "ldaps://ldap.example:636" }
 

@@ -446,6 +446,29 @@ func TestAuthenticateFindsBindsAsThePersonAndResolvesNestedGroups(t *testing.T) 
 	}
 }
 
+// A person is read again by the DN their sign-in gave: who they are and the
+// groups they are in now. One the directory has no more is ErrNoPerson,
+// and a directory that does not answer is not that (FU-05a).
+func TestAPersonIsReadAgainByTheirDN(t *testing.T) {
+	s := startServer(t)
+	fixture(s)
+	d := directory(s)
+	ctx := context.Background()
+	p, err := d.Person(ctx, "uid=omar,ou=people,dc=corp")
+	if err != nil || p.Username != "omar" || p.Email != "omar@corp.example" || p.Ref != "uid=omar,ou=people,dc=corp" || !slices.Equal(p.Groups, []string{"everyone", "team-a-ops"}) {
+		t.Fatalf("omar: %+v %v", p, err)
+	}
+	for _, ref := range []string{"uid=gone,ou=people,dc=corp", ""} {
+		if _, err := d.Person(ctx, ref); !errors.Is(err, auth.ErrNoPerson) {
+			t.Errorf("%q: %v", ref, err)
+		}
+	}
+	d.o.URL = "ldap://127.0.0.1:1"
+	if _, err := d.Person(ctx, "uid=omar,ou=people,dc=corp"); !errors.Is(err, auth.ErrDirectoryDown) {
+		t.Errorf("a directory that is away: %v", err)
+	}
+}
+
 func TestMembersWalksListedGroupsAndNestedOnes(t *testing.T) {
 	s := startServer(t)
 	fixture(s)

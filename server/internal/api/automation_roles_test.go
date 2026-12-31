@@ -56,6 +56,12 @@ func autoSetupDeny(t *testing.T, who, env string, deny map[string]bool) autoEnv 
 // autoSetupClock is autoSetupDeny with the store's clock.
 func autoSetupClock(t *testing.T, who, env string, deny map[string]bool, now func() time.Time) autoEnv {
 	t.Helper()
+	return autoSetupWith(t, who, env, deny, now, func(*Options) {})
+}
+
+// autoSetupWith is autoSetupClock with the console's options changed last.
+func autoSetupWith(t *testing.T, who, env string, deny map[string]bool, now func() time.Time, change func(*Options)) autoEnv {
+	t.Helper()
 	s := sim.New(sim.Options{Nodes: 6, Pods: 60, Seed: 7})
 	simSrv := httptest.NewServer(s)
 	t.Cleanup(simSrv.Close)
@@ -64,6 +70,7 @@ func autoSetupClock(t *testing.T, who, env string, deny map[string]bool, now fun
 	srv, c, m, auditOut, local, store := multiSetupWith(t, who, deny, func(o *Options) {
 		o.Watson = watson.New(watson.Options{Audit: o.Audit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		o.Automation, o.AutomationStore = eng, st
+		change(o)
 	})
 	local.restCfg = &rest.Config{Host: simSrv.URL}
 	if err := m.SetLocal(context.Background(), clusters.Spec{Name: "Here", Env: env, Mode: clusters.ModeWrite}, local, store); err != nil {

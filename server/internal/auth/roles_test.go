@@ -761,6 +761,20 @@ func (d *fakeDir) Groups(ctx context.Context, ref string) ([]string, error) {
 	return nil, auth.ErrBadCredentials
 }
 
+func (d *fakeDir) Person(_ context.Context, ref string) (auth.Person, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.down {
+		return auth.Person{}, auth.ErrDirectoryDown
+	}
+	for _, p := range d.people {
+		if p.Ref == ref {
+			return *p, nil
+		}
+	}
+	return auth.Person{}, auth.ErrNoPerson
+}
+
 func (d *fakeDir) Members(ctx context.Context, groups []string) ([]auth.Person, error) {
 	if d.block != nil {
 		select {
@@ -1254,6 +1268,40 @@ func TestLocalSuperAdminIsReadAsItStandsNow(t *testing.T) {
 	}
 	if e.svc.LocalSuperAdmin("alice") {
 		t.Fatal("a disabled account still counts")
+	}
+}
+
+// DirectorySuperAdmin reads a directory person as they stand now, for a
+// run approved after it was asked for (FU-05a): there, under the same user
+// name, and in a group of SuperAdmins; with the groups they have now.
+func TestDirectorySuperAdminIsReadAsItStandsNow(t *testing.T) {
+	e, d := ldapEnv(t)
+	ctx := context.Background()
+	u, ok, err := e.svc.DirectorySuperAdmin(ctx, "priya", "uid=priya")
+	if err != nil || !ok || u.KubeName != "221b-ldap:priya" || !slices.Contains(u.KubeGroups, "221b-ldap:platform-admins") || !slices.Contains(u.KubeGroups, roles.GroupSuperAdmins) {
+		t.Fatalf("priya: %+v %v %v", u, ok, err)
+	}
+	for _, c := range [][2]string{{"omar", "uid=omar"}, {"zed", "uid=zed"}, {"nobody", "uid=nobody"}, {"priya", ""}, {"", "uid=priya"}, {"omar", "uid=priya"}, {"PRIYA", "uid=priya"}} {
+		if _, ok, err := e.svc.DirectorySuperAdmin(ctx, c[0], c[1]); ok || err != nil {
+			t.Errorf("%v: %v %v", c, ok, err)
+		}
+	}
+	d.mu.Lock()
+	d.people["priya"].Groups = []string{"team-a-ops"}
+	d.mu.Unlock()
+	if u, ok, err := e.svc.DirectorySuperAdmin(ctx, "priya", "uid=priya"); ok || err != nil || slices.Contains(u.KubeGroups, roles.GroupSuperAdmins) {
+		t.Errorf("priya, moved to another group: %+v %v %v", u, ok, err)
+	}
+	d.mu.Lock()
+	d.down = true
+	d.mu.Unlock()
+	if _, ok, err := e.svc.DirectorySuperAdmin(ctx, "priya", "uid=priya"); ok || err == nil {
+		t.Errorf("with the directory away: %v %v", ok, err)
+	}
+	// A console without a directory has no directory person.
+	local := newEnv(t, auth.Config{Mode: auth.ModeLocal, Local: []auth.LocalUser{{Username: "ann", PasswordHash: hashOf(t, goodPassword)}}})
+	if _, ok, err := local.svc.DirectorySuperAdmin(ctx, "priya", "uid=priya"); ok || err != nil {
+		t.Errorf("without a directory: %v %v", ok, err)
 	}
 }
 

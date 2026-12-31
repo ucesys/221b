@@ -49,8 +49,12 @@ type WaitingRun struct {
 	Person Person    `json:"person"`
 	At     time.Time `json:"at"`
 	// Method is how the asker signed in (local, ldap, oidc): a local
-	// account is checked again when the run is approved (FU-05a).
+	// account and a directory person are checked again when the run is
+	// approved (FU-05a).
 	Method string `json:"method,omitempty"`
+	// Ref is where the directory has the asker, for one who signed in
+	// through it: they are read again there when the run is approved.
+	Ref string `json:"ref,omitempty"`
 	// Changed are the run's values that differ from what a node inherits;
 	// Impact what that means for the script, as for a variable change.
 	Changed []string     `json:"changed"`

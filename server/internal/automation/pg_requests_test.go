@@ -35,7 +35,7 @@ func TestRunRequestsAreRowsOfTheRuns(t *testing.T) {
 		w, err := st.NewWaitingRun(ctx, WaitingRun{Cluster: "c1", ClusterName: "Here", Script: "restart", Version: 3, Fleet: "gpu", FleetName: "GPU",
 			Nodes: []string{"n1"}, Targets: []string{"n1", "n2"}, Params: map[string]string{"MODE": "fast", "EMPTY": ""},
 			Rollout: Rollout{Mode: RolloutSize, Size: 1, StopAfter: 1, TimeoutMinutes: 10}, Config: "elevated", Hooks: HookRefs{Before: []string{"pre"}, After: []string{"post"}},
-			RetryOf: 4, Request: request, By: ann, Person: Person{User: "ann@corp", Groups: []string{"ops", "admins"}}, Method: "ldap",
+			RetryOf: 4, Request: request, By: ann, Person: Person{User: "ann@corp", Groups: []string{"ops", "admins"}}, Method: "ldap", Ref: "uid=ann,ou=people,dc=corp",
 			Changed: []string{"MODE"}, Impact: []ImpactItem{{Script: "restart", Version: 3, Decision: ImpactApproval, Why: "a condition reads MODE", By: "rule"}}, Note: "Sherlock was off"})
 		if err != nil {
 			t.Fatal(err)
