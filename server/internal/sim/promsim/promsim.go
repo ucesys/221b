@@ -70,6 +70,9 @@ type Prometheus struct {
 	loaded  map[string]*script // running scenarios, by name
 	meta    map[string]Metadata
 	queries int // requests answered, for tests
+	// retention is what the store was set to keep, while no scenario
+	// running says less.
+	retention time.Duration
 	// onLoad are told of each scenario loaded (OnLoad, releases.go).
 	onLoad []func(name string)
 }
@@ -121,7 +124,7 @@ func New(o Options) (*Prometheus, error) {
 	if o.Retention <= 0 {
 		o.Retention = 15 * 24 * time.Hour
 	}
-	p := &Prometheus{opts: o, loaded: map[string]*script{}, meta: map[string]Metadata{}}
+	p := &Prometheus{opts: o, retention: o.Retention, loaded: map[string]*script{}, meta: map[string]Metadata{}}
 	if o.ClusterLabel != "" {
 		name, value, ok := strings.Cut(o.ClusterLabel, "=")
 		if !ok || !model.LegacyValidation.IsValidLabelName(name) || value == "" {
@@ -216,9 +219,7 @@ func (p *Prometheus) Load(name, src string, zero time.Time) error {
 	for metric, m := range sc.meta {
 		p.meta[metric] = m
 	}
-	if sc.retention > 0 && sc.retention < p.opts.Retention {
-		p.opts.Retention = sc.retention
-	}
+	p.retainLocked()
 	if sc.started > 0 || sc.startedNow {
 		p.young = &youngStart{owner: name, started: zero.Add(-sc.started), now: sc.startedNow}
 	} else if p.young != nil && p.young.owner == name {
@@ -236,10 +237,22 @@ func (p *Prometheus) Stop(name string) bool {
 	}
 	p.removeLocked(name)
 	delete(p.loaded, name)
+	p.retainLocked()
 	if p.young != nil && p.young.owner == name {
 		p.young = nil
 	}
 	return true
+}
+
+// retainLocked keeps the store's samples as long as the shortest retention
+// of the scenarios running says, and as it was set when none says one.
+func (p *Prometheus) retainLocked() {
+	p.opts.Retention = p.retention
+	for _, sc := range p.loaded {
+		if sc.retention > 0 && sc.retention < p.opts.Retention {
+			p.opts.Retention = sc.retention
+		}
+	}
 }
 
 // Running lists the scenarios running, by name, with their zeros.

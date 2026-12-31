@@ -385,6 +385,15 @@ func TestScenarioTargetGone(t *testing.T) {
 	}
 }
 
+// A store that keeps three days does so while its scenario runs: a browser
+// test that stops it leaves the next one the store as it was.
+func TestTheRetentionEndsWithItsScenario(t *testing.T) {
+	p, _, _ := newProm(t, Options{}, "three-day-store")
+	if !p.Stop("three-day-store") || p.Retention() != 15*24*time.Hour {
+		t.Fatalf("after its scenario the store keeps %s, want the 15 days it kept before", p.Retention())
+	}
+}
+
 func TestScenarioThreeDayStore(t *testing.T) {
 	p, c, srv := newProm(t, Options{}, "three-day-store")
 	if p.Retention() != 72*time.Hour {
