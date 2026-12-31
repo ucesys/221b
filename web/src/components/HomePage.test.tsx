@@ -1,34 +1,20 @@
-// The home page's dashboard (MX-59): the strip of clusters, and each
-// section's count, first items and link, from one answer; what is not set
-// up says so, an empty section says so in one line, and each item opens
-// over the page.
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+// Home (docs/home.md): one row for each problem, ending in the one step
+// this person may take; the first row open; what an opened row says read
+// from the case, the anomaly or the request when it opens; and a refresh
+// that closes no row and moves no focus.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { HomeAttention, HomeCluster, HomeSection } from '../api/home'
-import type { SetupView } from '../api/setup'
+import type { HomeAttention, HomeCluster, HomeProblem } from '../api/home'
 import type { Me } from '../api/types'
-import { setShowCosts } from '../lib/costs'
+import { onShowToast, type ToastMessage } from '../lib/toast'
 import { HomePage } from './HomePage'
 
-const NOW = Date.parse('2026-12-18T13:00:00Z')
+const at = (hm: string, day = 30) => new Date(2026, 11, day, Number(hm.slice(0, 2)), Number(hm.slice(3))).toISOString()
+const NOW = Date.parse(at('07:00'))
 
-const setup: SetupView = {
-  steps: [{ id: 'clusters', title: 'Clusters: connect the clusters to manage', why: '', link: '#/admin/clusters', where: 'Administration › Clusters', action: '', docs: '', state: 'open' } as SetupView['steps'][number]],
-  done: 0,
-  dismissed: 0,
-  open: 1,
-  next: 'clusters',
-  complete: false,
-  kept: false,
-}
-vi.mock('../api/setup', async (original) => ({
-  ...(await original<typeof import('../api/setup')>()),
-  useSetup: () => ({ view: setup, error: '', reload: () => undefined, set: () => undefined }),
-}))
-
-const cluster = (over: Partial<HomeCluster>): HomeCluster => ({
-  id: 'local',
-  name: 'Here',
+const cluster = (over: Partial<HomeCluster> = {}): HomeCluster => ({
+  id: 'prod',
+  name: 'lakehouse-prod',
   env: 'production',
   state: 'connected',
   synced: true,
@@ -44,172 +30,303 @@ const cluster = (over: Partial<HomeCluster>): HomeCluster => ({
   ...over,
 })
 
-const ready = (over: Partial<HomeSection> = {}): HomeSection => ({ state: 'ready', count: 0, items: [], ...over })
+const base = { cluster: 'prod', clusterName: 'lakehouse-prod', env: 'production' as const, objects: [], counts: {}, moments: [], began: at('05:00') }
+
+const engine: HomeProblem = {
+  ...base,
+  key: 'anomaly/a118',
+  severity: 'high',
+  title: 'Executors lose the fabric at night',
+  lead: 'case',
+  ref: 'C-41',
+  objects: [{ kind: 'StatefulSet', namespace: 'analytics', name: 'engine-executor' }],
+  cases: [{ id: 'C-41', number: 41, priority: 1, mine: true }],
+  counts: { alerts: 1, anomalies: 2, warnings: 1, changes: 1 },
+  began: at('03:54'),
+  new: true,
+  step: { do: 'review', what: 'change', kind: 'proposal', id: 'proposal/PC-12', ref: 'PC-12', why: 'PC-12 waits for your approval', since: at('06:10') },
+  moments: [
+    { at: at('03:54'), kind: 'anomaly', severity: 'medium', text: 'Memory starts to climb' },
+    { at: at('06:39'), kind: 'change', text: 'engine restarted through Watson', full: 'Watson: kubectl rollout restart statefulset engine -n analytics' },
+  ],
+  next: { by: at('07:13'), text: 'The engine slows', basis: 'It did after 4 of the last 5 drops like this one' },
+  tied: ['case', 'workload'],
+  holds: ['PC-12'],
+}
+const crash: HomeProblem = {
+  ...base,
+  key: 'alert/prod/pod:web/shop-1',
+  severity: 'high',
+  title: 'shop-1 crash-loops',
+  lead: 'alert',
+  objects: [{ kind: 'Pod', namespace: 'web', name: 'shop-1' }],
+  counts: { alerts: 1 },
+  step: {
+    do: 'take',
+    kind: 'alert',
+    id: 'alert/prod/pod:web/shop-1',
+    why: 'No case yet',
+    opensAt: at('07:05'),
+    alerts: [{ cluster: 'prod', key: 'pod:web/shop-1', name: 'CrashLoopBackOff', severity: 'critical', object: 'web/Pod/shop-1' }],
+  },
+  moments: [{ at: at('05:00'), kind: 'alert', severity: 'high', text: 'shop-1 crash-loops' }],
+}
+const request: HomeProblem = {
+  ...base,
+  key: 'approval/run-prod-7',
+  severity: 'medium',
+  title: 'Run containerd-mirror v3 on 12 nodes',
+  lead: 'request',
+  by: 'Dana Reyes',
+  began: at('16:40', 29),
+  step: { do: 'review', what: 'run', kind: 'request', id: 'approval/run-prod-7', why: 'Waits for your approval', since: at('16:40', 29) },
+}
+const restarts: HomeProblem = {
+  ...base,
+  key: 'anomaly/a109',
+  severity: 'medium',
+  title: 'The gateway now restarts twice an hour',
+  lead: 'anomaly',
+  ref: 'A-109',
+  objects: [{ kind: 'Deployment', namespace: 'web', name: 'gateway' }],
+  counts: { anomalies: 1, changes: 1 },
+  step: { do: 'decide', kind: 'anomaly', id: 'anomaly/a109', ref: 'A-109', why: 'Wiggins says: keep watching', since: at('07:00', 28) },
+  moments: [{ at: at('04:04'), kind: 'change', text: 'gateway scaled to 5 through Watson' }],
+}
+
+const attention = (problems: HomeProblem[], over: Partial<HomeAttention> = {}): HomeAttention => ({
+  view: 'clusters',
+  problems,
+  less: [],
+  urgent: problems.filter((p) => p.severity === 'high').length,
+  production: problems.filter((p) => p.severity === 'high').length,
+  new: problems.filter((p) => p.new).length,
+  total: problems.length,
+  more: 0,
+  unread: [],
+  ...over,
+})
+
+const kase = {
+  id: 'C-41',
+  number: 41,
+  title: engine.title,
+  created: at('05:00'),
+  proposals: [{ id: 'PC-12', title: 'raise the memory limit to 24 GiB', state: 'queued', linkedBy: 'agent' }],
+  analysis: { at: at('05:10'), cause: 'The engine outgrows its memory limit overnight.', confidence: 'likely', fix: {}, sameCauseAs: ['C-38'] },
+}
 
 let answer: { clusters: HomeCluster[]; attention?: HomeAttention }
-let asked: string[] = []
+let calls: { url: string; method: string; body?: unknown }[] = []
+let other: Record<string, unknown> = {}
+const asked = (part: string) => calls.filter((c) => c.url.includes(part))
 
 beforeEach(() => {
-  asked = []
+  calls = []
+  window.localStorage.clear()
+  window.location.hash = '#/'
+  other = {
+    '/api/v1/aiops/cases/41': kase,
+    '/api/v1/aiops/proposals/PC-12': { id: 'PC-12', state: 'queued', production: true, needed: 2, approvals: [], plans: [] },
+    '/api/v1/observability/anomalies/a109': { triage: { state: 'answered', verdict: 'watch', reason: 'Requests still succeed.', confidence: 'medium' } },
+    '/api/v1/admin/approvals': { items: [{ kind: 'run', state: 'pending', id: '7', cluster: 'prod', clusterName: 'lakehouse-prod', fleet: 'workers', what: 'containerd-mirror v3 on 12 nodes', requestedBy: 'Dana Reyes' }] },
+  }
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => {
-      asked.push(url)
-      return { ok: true, status: 200, json: async () => answer } as Response
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      const key = url.startsWith('/api/v1/home') ? '' : `${method === 'GET' ? '' : method + ' '}${url.split('?')[0]}`
+      const body = key ? other[key] : answer
+      if (body instanceof Error || body === undefined) return new Response(JSON.stringify({ error: body instanceof Error ? body.message : `no ${key}` }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }),
   )
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
-  setShowCosts(true)
 })
 
 const me = (over: Partial<Me> = {}): Me => ({ mode: 'local', user: { subject: 'sam', username: 'sam' }, admin: true, roles: ['superAdmin'], method: 'local', sessionIdleSeconds: 3600, ...over })
-const viewer = me({ admin: false, roles: ['viewer'], user: { subject: 'vera', username: 'vera' } })
+const viewer = me({ admin: false, roles: ['superViewer'], user: { subject: 'sue', username: 'sue' } })
+const show = (who = me(), ai = true) => render(<HomePage me={who} now={NOW} ai={ai} />)
+const rows = () => screen.getAllByTestId('home-row')
+const openRows = () => rows().map((r) => within(r).getByTestId('home-row-title').getAttribute('aria-expanded'))
+const facts = (r: HTMLElement) =>
+  within(r)
+    .getAllByTestId('home-fact')
+    .map((f) => f.textContent)
 
-const full = (): HomeAttention => ({
-  alerts: ready({
-    count: 7,
-    by: { err: 2, warn: 5 },
-    items: [
-      { cluster: 'local', clusterName: 'Here', id: 'k1', type: 'kubernetes', tone: 'err', text: 'Node n2 is not ready', object: { kind: 'Node', name: 'n2' }, at: '2026-12-18T12:50:00Z' },
-      { cluster: 'dev', clusterName: 'dev', id: 'k2', type: 'kubernetes', tone: 'warn', text: 'Pod crash-looping', object: { kind: 'Pod', namespace: 'web', name: 'shop-1' }, at: '2026-12-18T12:40:00Z' },
-    ],
-  }),
-  anomalies: ready({
-    count: 2,
-    by: { high: 2 },
-    items: [
-      { cluster: 'local', clusterName: 'Here', id: 'h9', ref: 'A-12', type: 'anomaly', level: 'high', tone: 'err', text: 'Memory floor rising', object: { kind: 'Deployment', namespace: 'web', name: 'shop' }, at: '2026-12-18T12:00:00Z' },
-      { cluster: 'local', clusterName: 'Here', id: 'h8', ref: 'A-11', type: 'anomaly', level: 'high', tone: 'warn', text: 'Memory at its ceiling', at: '2026-12-18T10:00:00Z', past: true },
-    ],
-  }),
-  warnings: ready(),
-  cases: ready({ count: 2, by: { mine: 1 }, items: [{ cluster: 'local', clusterName: 'Here', number: 7, ref: 'C-7', level: 'P1', text: 'The disk fills', mine: true, at: '2026-12-18T11:00:00Z' }] }),
-  proposals: { state: 'off', message: 'Watson’s proposed changes are not part of this console.', count: 0, items: [] },
-  changes: ready({
-    count: 1,
-    items: [{ cluster: 'local', clusterName: 'Here', text: 'Watson: kubectl delete pod shop -n web', detail: 'record', link: '#/aiops/inbox/case/7', object: { kind: 'Pod', namespace: 'web', name: 'shop' }, at: '2026-12-18T12:30:00Z' }],
-    cut: ['what kube-state-metrics shows is not read: no metrics source'],
-  }),
-  spend: { state: 'ready', day: '2026-12-18', aiUSD: 1.25, aiAsked: 4, jobsUSD: 0.5, jobs: 2 },
-})
-
-const section = (id: string) => screen.getAllByTestId('home-section').find((s) => s.getAttribute('data-section') === id)
-
-describe('the home page (MX-59)', () => {
-  it('asks for the sections in the one answer', async () => {
-    answer = { clusters: [cluster({})], attention: full() }
-    render(<HomePage me={me()} now={NOW} />)
-    await screen.findByTestId('home-strip')
-    expect(asked[0]).toBe('/api/v1/home?attention=1')
+describe('Home: what needs attention', () => {
+  it('has a heading, a row for each problem with its one step, and the first row open', async () => {
+    answer = { clusters: [cluster()], attention: attention([engine, crash, request, restarts], { less: [{ what: 'alerts', count: 5 }] }) }
+    show()
+    await screen.findAllByTestId('home-row')
+    expect(calls[0]!.url).toBe('/api/v1/home?attention=1')
+    expect(screen.getByTestId('home-headline').textContent).toBe('2 urgent problems on production')
+    expect(screen.getByTestId('home-newline').textContent).toBe('1 began in the last 24 hours.')
+    expect(rows().map((r) => within(r).getByTestId('home-row-title').textContent)).toEqual([engine.title, crash.title, request.title, restarts.title])
+    expect(rows().map((r) => within(r).getByTestId('home-step').textContent)).toEqual(['Review PC-12', 'Take it', 'Review run', 'Decide'])
+    // Only the first row's button is filled.
+    expect(rows().map((r) => within(r).getByTestId('home-step').getAttribute('data-primary'))).toEqual(['true', null, null, null])
+    expect(openRows()).toEqual(['true', 'false', 'false', 'false'])
+    expect(within(rows()[0]!).getByTestId('home-row-meta').textContent).toContain('C-41 P1, yours')
+    expect(rows()[0]!.textContent).toContain('1 alert, 2 anomalies, 1 early warning and 1 change since 03:54')
+    expect(within(rows()[0]!).getByTestId('home-row-new').textContent).toBe('New')
+    expect(within(rows()[1]!).getByTestId('home-row-why').textContent).toBe('No case yet221B opens one at 07:05')
+    expect(within(rows()[2]!).getByTestId('home-row-meta').textContent).toContain('asked by Dana Reyes, yesterday at 16:40')
+    expect(screen.getByTestId('home-less').textContent).toContain('5 warnings in Alerts')
+    // The clusters stay above the list.
+    expect(screen.getByTestId('home-tile').getAttribute('href')).toBe('#/c/prod/nodes')
   })
 
-  it('shows a strip of one tile per cluster, its tone, environment and the one line why, opening the cluster', async () => {
-    answer = { clusters: [cluster({}), cluster({ id: 'dev', name: 'dev', env: 'development', state: 'disconnected' })], attention: full() }
-    render(<HomePage me={me()} now={NOW} />)
-    const tiles = await screen.findAllByTestId('home-tile')
-    expect(tiles.map((t) => [t.getAttribute('data-cluster'), t.getAttribute('data-health'), t.getAttribute('href')])).toEqual([
-      ['local', 'ok', '#/nodes'],
-      ['dev', 'err', '#/c/dev/nodes'],
+  it('says of a case what happened, its cause and its fix with who says each, and why it is one problem', async () => {
+    answer = { clusters: [cluster()], attention: attention([engine]) }
+    show()
+    const r = (await screen.findAllByTestId('home-row'))[0]!
+    await waitFor(() => expect(within(r).getAllByTestId('home-fact')).toHaveLength(3))
+    await waitFor(() => expect(facts(r)[2]).toContain('approvals'))
+    expect(facts(r)).toEqual([
+      'Likely causeThe engine outgrows its memory limit overnight.Troubleshooter, likely',
+      'What happens nextThe engine slows by 07:13. It did after 4 of the last 5 drops like this one.Lestrade, no AI',
+      'Proposed fixPC-12: raise the memory limit to 24 GiB.Production: needs two approvals, has none',
     ])
-    expect(within(tiles[0]!).queryByTestId('home-tile-why')).toBeNull()
-    expect(within(tiles[1]!).getByTestId('home-tile-why').textContent).not.toBe('')
-    expect(tiles[1]!.textContent).toContain('Development')
-    // The cards with their bars are the cluster page's now.
-    expect(screen.queryByTestId('home-card')).toBeNull()
-    expect(screen.queryByTestId('home-add')).toBeNull()
-    expect(screen.getByTestId('home-manage').getAttribute('href')).toBe('#/admin/clusters')
-  })
-
-  it('counts each section, shows its first items, and links its full page', async () => {
-    answer = { clusters: [cluster({})], attention: full() }
-    render(<HomePage me={me()} now={NOW} />)
-    await screen.findByTestId('home-sections')
-    const alerts = section('alerts')!
-    expect(within(alerts).getByTestId('home-section-count').textContent).toBe('7')
-    expect(within(alerts).getByTestId('home-section-by').textContent).toBe('2 errors · 5 warnings')
-    expect(within(alerts).getAllByTestId('home-item')).toHaveLength(2)
-    expect(alerts.textContent).toContain('and 5 more')
-    expect(within(alerts).getByTestId('home-section-all').getAttribute('href')).toBe('#/observability/alerts')
-    expect(within(section('anomalies')!).getByTestId('home-section-by').textContent).toBe('2 high')
-    expect(within(section('anomalies')!).getByTestId('home-section-all').getAttribute('href')).toBe('#/observability/anomalies?risk=any')
-    expect(within(section('cases')!).getByTestId('home-section-by').textContent).toBe('1 yours')
-    expect(within(section('cases')!).getByTestId('home-section-all').getAttribute('href')).toBe('#/aiops/inbox?kind=case')
-    expect(within(section('changes')!).getByTestId('home-section-all').getAttribute('href')).toBe('#/observability/timeline?show=changes')
-    expect(within(section('changes')!).getByTestId('home-section-cut').textContent).toContain('kube-state-metrics')
-    expect(within(section('spend')!).getByTestId('home-spend').textContent).toBe('$1.25 on AI (4 requests) · $0.50 by jobs (2 jobs)')
-  })
-
-  it('opens each item over the page: an object of this cluster in its pane, a case, an anomaly in its drawer', async () => {
-    answer = { clusters: [cluster({})], attention: full() }
-    render(<HomePage me={me()} now={NOW} />)
-    await screen.findByTestId('home-sections')
-    const [node, pod] = within(section('alerts')!).getAllByTestId('home-item-object')
-    expect(node!.getAttribute('data-peek')).toBe('node:n2')
-    expect(node!.getAttribute('href')).toBe('#/?peek=node%3An2')
-    // Another cluster's object opens over Home too, in its own cluster.
-    expect(pod!.getAttribute('data-peek')).toBe('pod:web/shop-1')
-    expect(pod!.getAttribute('data-peek-cluster')).toBe('dev')
-    expect(pod!.getAttribute('href')).toBe('#/c/dev/home?peek=pod%3Aweb%2Fshop-1')
-    expect(within(section('anomalies')!).getByTestId('home-item-object').getAttribute('data-peek')).toBe('object:Deployment/web/shop')
-    // Each anomaly says Active or Past, as the Anomalies page's State does (MX-70); another section's item says neither.
     expect(
-      within(section('anomalies')!)
-        .getAllByTestId('home-item-phase')
-        .map((t) => t.textContent),
-    ).toEqual(['Active', 'Past'])
-    expect(within(section('cases')!).queryByTestId('home-item-phase')).toBeNull()
-    expect(within(section('anomalies')!).getAllByTestId('home-item-open')[0]!.getAttribute('data-peek')).toBe('anomaly:h9')
-    expect(within(section('cases')!).getByTestId('home-item-open').getAttribute('data-peek')).toBe('case:7')
-    expect(within(section('changes')!).getByTestId('home-item-open').getAttribute('data-peek')).toBe('case:7')
+      within(r)
+        .getAllByTestId('home-moment')
+        .map((m) => m.textContent),
+    ).toEqual(['03:54 AnomalyMemory starts to climb', '06:39 Changeengine restarted through Watson', 'by 07:13 ExpectedThe engine slows'])
+    expect(within(r).getByTestId('home-row-one').textContent).toBe('One problem because C-41 holds PC-12, and the rest are on the workloads they name')
+    expect(within(r).getByTestId('home-same-cause').textContent).toContain('C-38 has the same cause')
+    // The case is read once, when its row opens.
+    expect(asked('/aiops/cases/41')).toHaveLength(1)
   })
 
-  it('says in one line what is empty, and what is not set up, rather than an error', async () => {
-    answer = { clusters: [cluster({})], attention: full() }
-    render(<HomePage me={me()} now={NOW} />)
-    await screen.findByTestId('home-sections')
-    expect(within(section('warnings')!).getByTestId('home-section-none').textContent).toBe('No early warning is active.')
-    expect(within(section('warnings')!).getByTestId('home-section-count').textContent).toBe('0')
-    const off = section('proposals')!
-    expect(off.getAttribute('data-state')).toBe('off')
-    expect(within(off).getByTestId('home-section-off').textContent).toBe('Watson’s proposed changes are not part of this console.')
-    expect(within(off).queryByTestId('home-section-count')).toBeNull()
-    expect(within(off).queryByTestId('home-section-none')).toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
+  it('says of an alert, a request and an anomaly what each has to say, read when the row opens', async () => {
+    answer = { clusters: [cluster()], attention: attention([crash, request, restarts]) }
+    show()
+    await screen.findAllByTestId('home-row')
+    expect(facts(rows()[0]!)).toEqual(['Likely causeNot known yet.', 'What changedNothing on it in the last 24 hours, that 221B saw.'])
+    expect(within(rows()[0]!).getAllByTestId('home-moment')[1]!.textContent).toBe('07:05 Expected221B opens a case for it, if it is still on')
+    expect(asked('approvals')).toHaveLength(0)
+    fireEvent.click(within(rows()[1]!).getByTestId('home-row-title'))
+    await waitFor(() => expect(facts(rows()[1]!)).toEqual(['What runscontainerd-mirror v3 on 12 nodes', 'WhereThe fleet workers, lakehouse-prod']))
+    fireEvent.click(within(rows()[2]!).getByTestId('home-row-title'))
+    await waitFor(() =>
+      expect(facts(rows()[2]!)).toEqual(['Why keep watchingRequests still succeed.Wiggins, medium confidence', 'What changedgateway scaled to 5 through Watson, 04:04.', 'You canOpen a case, have it diagnosed, or dismiss it.']),
+    )
   })
 
-  it('leaves out the sections the person’s role does not open', async () => {
-    const a = full()
-    delete a.cases
-    delete a.proposals
-    delete a.spend
-    answer = { clusters: [cluster({})], attention: a }
-    render(<HomePage me={viewer} now={NOW} />)
-    await screen.findByTestId('home-sections')
-    expect(screen.getAllByTestId('home-section').map((s) => s.getAttribute('data-section'))).toEqual(['alerts', 'anomalies', 'warnings', 'changes'])
-    // Getting started is a SuperAdmin's (GS-06).
-    expect(screen.queryByTestId('home-setup')).toBeNull()
+  it('leaves the cause out with AI off, and says what could not be read', async () => {
+    other['/api/v1/aiops/cases/41'] = new Error('the database is away')
+    answer = { clusters: [cluster()], attention: attention([crash, engine]) }
+    show(me(), false)
+    await screen.findAllByTestId('home-row')
+    expect(facts(rows()[0]!).join()).not.toContain('Likely cause')
+    fireEvent.click(within(rows()[1]!).getByTestId('home-row-title'))
+    expect((await within(rows()[1]!).findByTestId('home-facts-failed')).textContent).toContain('the database is away')
   })
 
-  it('hides the dollars where costs are hidden (CF-40)', async () => {
-    setShowCosts(false)
-    answer = { clusters: [cluster({})], attention: full() }
-    render(<HomePage me={me()} now={NOW} />)
-    await screen.findByTestId('home-sections')
-    expect(within(section('spend')!).getByTestId('home-spend').textContent).not.toContain('$')
+  it('Take it opens a case from the alert, gives it to the person, says so and reads the page again', async () => {
+    const toasts: ToastMessage[] = []
+    const off = onShowToast((m) => toasts.push(m))
+    other['POST /api/v1/aiops/cases'] = { id: 'C-44', number: 44, title: 'x' }
+    other['PUT /api/v1/aiops/cases/C-44'] = { id: 'C-44', number: 44, title: 'x' }
+    answer = { clusters: [cluster()], attention: attention([crash]) }
+    show()
+    const step = await screen.findByTestId('home-step')
+    const before = asked('/api/v1/home').length
+    const taken: HomeProblem = { ...crash, cases: [{ id: 'C-44', number: 44, priority: 0, mine: true }], step: { do: 'open', kind: 'case', id: 'case/C-44', ref: 'C-44', why: 'It is yours' } }
+    other['/api/v1/aiops/cases/44'] = { ...kase, id: 'C-44', number: 44, proposals: [], analysis: undefined }
+    answer = { clusters: [cluster()], attention: attention([taken]) }
+    step.focus()
+    fireEvent.click(step)
+    await waitFor(() => expect(screen.getByTestId('home-step').textContent).toBe('Open C-44'))
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.url, c.body])).toEqual([
+      ['POST', '/api/v1/aiops/cases', { fromAlert: crash.step.alerts![0] }],
+      ['PUT', '/api/v1/aiops/cases/C-44', { assignee: { id: 'me' } }],
+    ])
+    expect(toasts.map((t) => t.text)).toEqual(['Case C-44 opened, and it is yours.'])
+    expect(asked('/api/v1/home').length).toBe(before + 1)
+    // The row is the same one: still open, and the focus is in it.
+    expect(openRows()).toEqual(['true'])
+    expect(document.activeElement).toBe(screen.getByTestId('home-row-title'))
+    off()
   })
 
-  it('keeps Getting started for a SuperAdmin, and with no cluster says where clusters are added', async () => {
-    answer = { clusters: [], attention: full() }
-    render(<HomePage me={me()} now={NOW} />)
-    await screen.findByTestId('home-no-clusters')
-    expect(screen.getByTestId('home-setup')).toBeTruthy()
-    expect(screen.getByTestId('home-no-clusters-add').getAttribute('href')).toBe('#/admin/clusters')
-    cleanup()
-    render(<HomePage me={viewer} now={NOW} />)
-    await waitFor(() => expect(screen.getByTestId('home-no-clusters').textContent).toContain('A SuperAdmin connects clusters on Administration › Clusters.'))
-    expect(screen.queryByTestId('home-no-clusters-add')).toBeNull()
+  it('says so when the case it opened could not be given to them', async () => {
+    other['POST /api/v1/aiops/cases'] = { id: 'C-44', number: 44, title: 'x' }
+    other['PUT /api/v1/aiops/cases/C-44'] = new Error('no such person')
+    answer = { clusters: [cluster()], attention: attention([crash]) }
+    show()
+    fireEvent.click(await screen.findByTestId('home-step'))
+    expect((await screen.findByRole('alert')).textContent).toBe('C-44 is opened, but it could not be given to you: no such person')
+  })
+
+  it('a refresh closes no row and moves no focus, and a new urgent row is said once (HM-15)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    answer = { clusters: [cluster()], attention: attention([crash, restarts]) }
+    show()
+    await screen.findAllByTestId('home-row')
+    fireEvent.click(within(rows()[0]!).getByTestId('home-row-title'))
+    fireEvent.click(within(rows()[1]!).getByTestId('home-row-title'))
+    const kept = within(rows()[1]!).getByTestId('home-row-title')
+    kept.focus()
+    expect(openRows()).toEqual(['false', 'true'])
+    expect(screen.getByTestId('home-said').textContent).toBe('')
+    for (const list of [
+      [engine, crash, restarts],
+      [engine, crash, restarts],
+      [restarts, engine, crash],
+    ]) {
+      answer = { clusters: [cluster()], attention: attention(list) }
+      await act(() => vi.advanceTimersByTimeAsync(15_100))
+      await waitFor(() => expect(rows()).toHaveLength(3))
+    }
+    expect(rows()[0]!.getAttribute('data-key')).toBe(restarts.key)
+    expect(openRows()).toEqual(['true', 'false', 'false'])
+    expect(document.activeElement).toBe(kept)
+    expect(kept.isConnected).toBe(true)
+    expect(screen.getByTestId('home-said').textContent).toBe(`New: ${engine.title}`)
+  })
+
+  it('shows ten rows, and opens the rest in place', async () => {
+    const many = Array.from({ length: 14 }, (_, i) => ({ ...restarts, key: `anomaly/x${i}`, title: `Row ${i}` }))
+    answer = { clusters: [cluster()], attention: attention(many) }
+    show()
+    await waitFor(() => expect(rows()).toHaveLength(10))
+    expect(screen.getByTestId('home-more').textContent).toBe('Show 4 more')
+    fireEvent.click(screen.getByTestId('home-more'))
+    expect(rows()).toHaveLength(14)
+    expect(screen.queryByTestId('home-more')).toBeNull()
+  })
+
+  it('names what could not be read, and then never says that all is quiet', async () => {
+    answer = { clusters: [cluster()], attention: attention([], { unread: [{ what: 'cases', why: 'it did not answer in time' }], noWatch: 'No cluster has a metrics source yet.' }) }
+    show()
+    expect((await screen.findByTestId('home-unread')).textContent).toBe('The cases could not be read: it did not answer in time.')
+    expect(screen.getByTestId('home-headline').textContent).toBe('Nothing found, but not everything could be read')
+    expect(screen.getByTestId('home-nowatch').textContent).toContain('No cluster has a metrics source yet.')
+  })
+
+  it('offers who only reads no deed', async () => {
+    const read: HomeProblem = { ...restarts, step: { ...restarts.step, do: 'open' } }
+    answer = { clusters: [cluster()], attention: attention([read], { reads: true }) }
+    show(viewer)
+    expect((await screen.findByTestId('home-step')).textContent).toBe('Open A-109')
+    await waitFor(() => expect(facts(rows()[0]!)).toHaveLength(2))
+    expect(facts(rows()[0]!).join()).not.toContain('You can')
+  })
+
+  it('says how to connect a cluster when there is none, to who may', async () => {
+    answer = { clusters: [], attention: attention([]) }
+    const { unmount } = show()
+    expect((await screen.findByTestId('home-no-clusters-add')).getAttribute('href')).toBe('#/admin/clusters')
+    expect(screen.queryByTestId('home-needs')).toBeNull()
+    unmount()
+    show(viewer)
+    expect((await screen.findByTestId('home-no-clusters')).textContent).toBe('A SuperAdmin connects clusters on Administration › Clusters.')
   })
 })

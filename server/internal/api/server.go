@@ -179,7 +179,10 @@ type Options struct {
 	// question is refused. AlertHistoryDays says how many days it keeps.
 	AlertHistory     AlertHistory
 	AlertHistoryDays func(ctx context.Context) (int, error)
-	Auth             Auth
+	// HomeWait is how long Home waits for what it reads (HM-11); 0 is the
+	// built-in 3 seconds.
+	HomeWait time.Duration
+	Auth     Auth
 	// Audit records the settings changes; nil records nothing.
 	Audit *audit.Log
 	// Anomalies are the early warnings Lestrade raised (Phase 14 M2,
@@ -489,6 +492,8 @@ type Server struct {
 	monitoring monitoringState
 	// star is the star banner's (CU-21).
 	star starState
+	// days keeps the changes of the last day that Home read (HM-20).
+	days homeDays
 }
 
 type reqKey struct {

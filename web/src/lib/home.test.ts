@@ -1,6 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import type { HomeCluster } from '../api/home'
-import { activeAlerts, alertTone, byText, healthOf, itemObjectLink, itemPhase, nodeTone, peekOfObject, podLine, podsReady, podTone, resourceLine, spendText, storageTone, stripReason } from './home'
+import type { HomeAttention, HomeCluster, HomeProblem, HomeStep } from '../api/home'
+import {
+  activeAlerts,
+  alertTone,
+  caseWords,
+  countsText,
+  headline,
+  healthOf,
+  itemObjectLink,
+  lessLinks,
+  markOf,
+  momentText,
+  newLine,
+  nodeTone,
+  peekOfObject,
+  podLine,
+  podsReady,
+  podTone,
+  resourceLine,
+  spanText,
+  stepLabel,
+  stepWhen,
+  storageTone,
+  stripReason,
+  thingLink,
+  whyOne,
+} from './home'
 
 const GI = 1024 * 1024 * 1024
 
@@ -93,8 +118,8 @@ describe('home', () => {
   })
 })
 
-describe('the dashboard (MX-59)', () => {
-  it('says why on a tile in one line, and nothing for a healthy cluster', () => {
+describe('a cluster’s line', () => {
+  it('says why in one line, and nothing for a healthy cluster', () => {
     expect(stripReason(cluster())).toBe('')
     expect(stripReason(cluster({ state: 'disconnected', message: 'connection refused' }))).toBe('Can’t connect: connection refused')
     expect(stripReason(cluster({ state: 'failed' }))).toBe('Can’t start')
@@ -111,21 +136,136 @@ describe('the dashboard (MX-59)', () => {
     expect(itemObjectLink('dev', { kind: 'Node', name: 'n1' })).toEqual({ href: '#/c/dev/home?peek=node%3An1', 'data-peek': 'node:n1', 'data-peek-cluster': 'dev' })
     expect(itemObjectLink('local', { kind: 'HelmRelease', namespace: 'web', name: 'shop' })).toEqual({ href: '#/helm/web/shop' })
   })
+})
 
-  it('words a section’s count by tone, risk or whose, and today’s spend', () => {
-    expect(byText('alerts', { state: 'ready', count: 3, items: [], by: { err: 1, warn: 2 } })).toBe('1 error · 2 warnings')
-    expect(byText('anomalies', { state: 'ready', count: 4, items: [], by: { medium: 3, none: 1 } })).toBe('3 medium · 1 not rated')
-    expect(byText('cases', { state: 'ready', count: 4, items: [], by: { mine: 0 } })).toBe('')
-    expect(spendText({ state: 'ready', day: '2026-12-18', jobsUSD: 0 }, true)).toBe('$0.00 by jobs')
-    expect(spendText({ state: 'ready', day: '2026-12-18', aiUSD: 2, aiAsked: 1 }, true)).toBe('$2.00 on AI (1 request)')
-    expect(spendText({ state: 'ready', day: '2026-12-18', aiUSD: 2 }, false)).toBe('')
+const at = (hm: string, day = 30) => new Date(2026, 11, day, Number(hm.slice(0, 2)), Number(hm.slice(3))).toISOString()
+const NOW = Date.parse(at('07:00'))
+const answer = (over: Partial<HomeAttention> = {}): HomeAttention => ({ view: 'clusters', problems: [], less: [], urgent: 0, production: 0, new: 0, total: 0, more: 0, unread: [], ...over })
+const row = (over: Partial<HomeProblem> = {}): HomeProblem => ({
+  key: 'case/C-41',
+  severity: 'high',
+  title: 'Executors lose the fabric at night',
+  lead: 'case',
+  objects: [{ kind: 'StatefulSet', namespace: 'analytics', name: 'engine' }],
+  counts: {},
+  began: at('03:54'),
+  step: { do: 'open', kind: 'case', id: 'case/C-41', ref: 'C-41' },
+  moments: [],
+  ...over,
+})
+
+describe('the heading (HM-12)', () => {
+  it('says each line of its table', () => {
+    expect(headline(answer({ total: 2, urgent: 2, production: 2 }))).toBe('2 urgent problems on production')
+    expect(headline(answer({ total: 1, urgent: 1, production: 1 }))).toBe('1 urgent problem on production')
+    expect(headline(answer({ total: 5, urgent: 3, production: 1 }))).toBe('3 urgent problems, 1 on production')
+    expect(headline(answer({ total: 5, urgent: 3 }))).toBe('3 urgent problems')
+    expect(headline(answer({ total: 3 }))).toBe('3 things need attention')
+    expect(headline(answer({ total: 1 }))).toBe('1 thing needs attention')
+    expect(headline(answer())).toBe('All quiet')
+    expect(headline(answer({ unread: [{ what: 'history', why: 'late' }] }))).toBe('Nothing found, but not everything could be read')
   })
 
-  // MX-70: an anomaly's or a warning's item says Active or Past, as the Anomalies page's State does.
-  it('tags an anomaly Active or Past', () => {
-    expect(itemPhase('anomalies', {})).toEqual({ label: 'Active', tone: 'info' })
-    expect(itemPhase('anomalies', { past: true })).toEqual({ label: 'Past', tone: 'mut' })
-    expect(itemPhase('warnings', {})?.label).toBe('Active')
-    expect(itemPhase('cases', { past: true })).toBeNull()
+  it('says under it what is new since the person was last here', () => {
+    expect(newLine(answer({ new: 3 }), Date.parse(at('17:52', 29)), NOW)).toBe('3 new since you were last here, yesterday at 17:52.')
+    expect(newLine(answer(), Date.parse(at('05:10')), NOW)).toBe('Nothing new since you were last here, 05:10.')
+    expect(newLine(answer({ new: 3 }), 0, NOW)).toBe('3 began in the last 24 hours.')
+  })
+
+  it('says a moment beside now, and a span, in words', () => {
+    expect([at('05:04'), at('16:40', 29), at('09:00', 26), at('09:00', 4)].map((t) => momentText(t, NOW))).toEqual(['05:04', 'yesterday at 16:40', 'Sat 09:00', 'Dec 4, 09:00'])
+    expect([20_000, 60_000, 50 * 60_000, 14 * 3_600_000, 47 * 3_600_000, 49 * 3_600_000].map(spanText)).toEqual(['less than a minute', '1 minute', '50 minutes', '14 hours', '47 hours', '2 days'])
+  })
+})
+
+describe('a row (HM-05, HM-13)', () => {
+  it('counts what it holds', () => {
+    expect(countsText({ counts: { alerts: 1, anomalies: 2, warnings: 1, changes: 1 } })).toBe('1 alert, 2 anomalies, 1 early warning and 1 change')
+    expect(countsText({ counts: { alerts: 35 } })).toBe('35 alerts')
+    expect(countsText({ counts: {} })).toBe('')
+    expect([caseWords({ priority: 1, mine: true }), caseWords({ priority: 2 }), caseWords({ priority: 2, assignee: 'Dana Reyes' })]).toEqual(['P1, yours', 'P2', 'P2, Dana Reyes has it'])
+  })
+
+  it('marks a severity and a request by shape', () => {
+    expect([markOf({ lead: 'case', severity: 'high' }), markOf({ lead: 'alert', severity: 'medium' }), markOf({ lead: 'request', severity: 'medium' })].map((m) => `${m.mark} ${m.label}`)).toEqual(['err High', 'warn Medium', 'req Request'])
+  })
+
+  it('names its one step, and where it leads', () => {
+    const step = (over: Partial<HomeStep>): HomeStep => ({ do: 'open', kind: 'case', id: 'case/C-41', ref: 'C-41', ...over })
+    const all: [Partial<HomeStep>, string, string][] = [
+      [{ do: 'review', kind: 'proposal', id: 'proposal/PC-12', ref: 'PC-12', what: 'change' }, 'Review PC-12', '#/aiops/inbox/proposal/PC-12'],
+      [{ do: 'review', kind: 'request', id: 'approval/run-local-7', ref: undefined, what: 'run' }, 'Review run', '#/aiops/inbox/approval/run-local-7'],
+      [{ do: 'check', kind: 'connection', id: 'cluster/dev', ref: undefined }, 'Check connection', '#/c/dev/cluster'],
+      [{ do: 'reply' }, 'Reply', 'case:41'],
+      [{ do: 'take' }, 'Take it', 'case:41'],
+      [{ do: 'fix' }, 'See the fix', 'case:41'],
+      [{}, 'Open C-41', 'case:41'],
+      [{ do: 'decide', kind: 'anomaly', id: 'anomaly/h9', ref: 'A-109' }, 'Decide', 'anomaly:h9'],
+      [{ kind: 'warning', id: 'warning/w1', ref: 'A-122' }, 'Open A-122', 'warning:w1'],
+      [{ kind: 'alert', id: 'alert/dev/pod:web/shop', ref: undefined }, 'Open alert', '#/observability/alerts?cluster=dev&open=dev%2Fpod%3Aweb%2Fshop'],
+    ]
+    for (const [over, label, to] of all) {
+      const s = step(over)
+      expect(stepLabel(s)).toBe(label)
+      const l = thingLink(s)
+      expect(l['data-peek'] ?? l.href).toBe(to)
+    }
+  })
+
+  it('says when a reply or a fix is due or how late it is, when 221B opens a case, and how long it waits', () => {
+    const when = (over: Partial<HomeStep>) => stepWhen({ do: 'open', kind: 'case', id: 'case/C-1', ...over }, NOW)
+    expect(when({ due: at('08:04'), dueWhat: 'reply' })).toEqual({ text: 'A reply is due by 08:04' })
+    expect(when({ due: at('06:00'), dueWhat: 'reply' })).toEqual({ text: 'The reply is 1 hour late', late: true })
+    expect(when({ due: at('04:00'), dueWhat: 'fix' })).toEqual({ text: 'The fix is 3 hours late', late: true })
+    expect(when({ opensAt: at('07:05') })).toEqual({ text: '221B opens one at 07:05' })
+    expect(when({ opensAt: at('06:59') })).toEqual({ text: '221B opens one in a moment' })
+    expect(when({ since: at('06:10') })).toEqual({ text: '50 minutes' })
+    expect(when({})).toBeNull()
+  })
+
+  it('says why it is one problem', () => {
+    const c = [{ id: 'C-41', number: 41, priority: 1 }]
+    expect(whyOne(row({ cases: c, tied: ['case', 'workload'], holds: ['PC-12'] }))).toBe('One problem because C-41 holds PC-12, and the rest are on the workloads they name')
+    expect(whyOne(row({ cases: c, tied: ['case'] }))).toBe('One problem because C-41 covers what is in it')
+    expect(
+      whyOne(
+        row({
+          tied: ['node'],
+          objects: [
+            { kind: 'Node', name: 'a' },
+            { kind: 'Node', name: 'b' },
+          ],
+        }),
+      ),
+    ).toBe('One problem because these nodes went down together, and the rest are on them')
+    expect(whyOne(row({ tied: ['node'], objects: [{ kind: 'Node', name: 'a' }] }))).toBe('One problem because everything in it is on this node')
+    expect(whyOne(row({ tied: ['workload'] }))).toBe('One problem because everything in it is on the same workload')
+    expect(whyOne(row({ tied: ['event'] }))).toBe('One problem because these began together, as one event of the cluster')
+    expect(whyOne(row())).toBe('')
+  })
+
+  it('words what is only counted, each with the page that lists it', () => {
+    const links = lessLinks({
+      less: [
+        { what: 'alerts', count: 5 },
+        { what: 'covered', count: 1 },
+        { what: 'acknowledged', count: 2 },
+        { what: 'anomalies', count: 1 },
+        { what: 'warnings', count: 2 },
+        { what: 'cases', count: 1 },
+        { what: 'requests', count: 1 },
+      ],
+      elsewhere: 4,
+    })
+    expect(links.map((l) => `${l.text} ${l.href}`)).toEqual([
+      '5 warnings in Alerts #/observability/alerts',
+      '1 alert of a case of P3 or P4 #/observability/alerts',
+      '2 acknowledged alerts #/observability/alerts',
+      '1 anomaly of low risk #/observability/anomalies?risk=any',
+      '2 early warnings #/observability/anomalies?type=early-warning&risk=any',
+      '1 P3 or P4 case in the Inbox #/aiops/inbox?kind=case',
+      '1 request of yours waits #/aiops/inbox?kind=approval',
+      '4 cases about other namespaces in the Inbox #/aiops/inbox?kind=case',
+    ])
   })
 })

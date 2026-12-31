@@ -405,9 +405,15 @@ type Brief struct {
 	Assignee     *issues.Person `json:"assignee,omitempty"`
 	Late         *Late          `json:"late,omitempty"`
 	// SLAApplies says it has an SLA clock (CF-02): "no SLA" otherwise.
-	SLAApplies bool   `json:"slaApplies"`
-	Service    string `json:"service,omitempty"`
-	Analyzing  bool   `json:"analyzing,omitempty"`
+	SLAApplies bool `json:"slaApplies"`
+	// ReplyDue is when the first response is due while nobody gave one,
+	// FixDue when the case is to be resolved while it is not (HM-07); in
+	// the past for a target it missed. Replied says somebody responded.
+	ReplyDue  *time.Time `json:"replyDue,omitempty"`
+	FixDue    *time.Time `json:"fixDue,omitempty"`
+	Replied   bool       `json:"replied,omitempty"`
+	Service   string     `json:"service,omitempty"`
+	Analyzing bool       `json:"analyzing,omitempty"`
 	// FixProposed says an analysis suggested a fix or proposed changes.
 	FixProposed bool `json:"fixProposed,omitempty"`
 	// The links to other cases, by id ("C-12").
@@ -531,6 +537,15 @@ func brief(v issues.ReportView, analyzing bool, nofix noFixCounts, change string
 		KnownIssue: r.KnownIssue, Exception: r.Exception, RCA: r.RCA, RCACause: r.RCACause, Explanation: r.Explanation, ClosedAt: r.Closed, Verified: r.Verified,
 		SuggestException: nofix.suggest(&r), AskedReporter: r.Waiting != nil && r.Status.Open(), Verification: r.Verification,
 		MergedInto: idOf(r.MergedInto), SignalCount: len(r.Signals)}
+	b.Replied = r.FirstResponse != nil
+	if v.SLA != nil && r.Status.Open() {
+		if r.FirstResponse == nil {
+			b.ReplyDue = v.SLA.ResponseDue
+		}
+		if r.Resolved == nil {
+			b.FixDue = v.SLA.ResolveDue
+		}
+	}
 	if r.AgentFound() {
 		b.Source = Source{Kind: SourceFinding, Finding: r.Finding, Run: r.Run, Job: r.Job, Severity: r.Severity}
 		if r.Key != nil {

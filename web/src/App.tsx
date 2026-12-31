@@ -46,6 +46,7 @@ import { SherlockContext, SherlockPane } from './components/Sherlock'
 import { Dock, PoppedOutFab, type DockMode } from './components/Dock'
 import { autoRunReads, WatsonContext, watsonOff, WatsonPane } from './components/Watson'
 import { askContext, useUIControl, withAbout } from './lib/uiWindow'
+import { useVisits } from './lib/visit'
 import { followUp, setToolOpener, useAnswering, WINDOW_ID } from './lib/uiControl'
 import type { ToolName } from './api/toolbox'
 import { ViewAnnouncer } from './components/ViewAnnouncer'
@@ -179,6 +180,7 @@ function Shell() {
   const route = useRoute()
   const now = useNow()
   const me = useMe()
+  useVisits(me?.user?.username)
   // Sherlock's view_admin opens only the pages this person's role opens (SR-13).
   useEffect(() => setUIMe(me), [me])
   const { clusters, loaded: clustersLoaded } = useClusters()
@@ -356,7 +358,7 @@ function Shell() {
   const [sherlockFill, setSherlockFill] = useState('')
   const sherlockApi = {
     // Sherlock in Cases (IB-10): its pages may ask too.
-    available: !!sherlock.status?.available && (view === 'tabs' || view === 'aiops' || view === 'observability'),
+    available: !!sherlock.status?.available && (view === 'tabs' || view === 'aiops' || view === 'observability' || view === 'home'),
     ask: (q: string, over?: boolean, about?: Record<string, string>) => {
       const away = popped
       if (!away && (over || dock.mode === 'min')) setDock({ ...dock, mode: over ? 'max' : 'open', pane: 'sherlock' })
@@ -631,7 +633,7 @@ function Shell() {
               />
             )}
             {view === 'home' ? (
-              <HomePage me={me} now={now} />
+              <HomePage me={me} now={now} ai={sherlockOn} />
             ) : view === 'admin' ? (
               <AdminPageView route={route} me={me} now={now} cluster={live.cluster} onToast={setToast} settings={live.settings} refreshedAt={live.refreshedAt} onEditCluster={setEditing} />
             ) : view === 'observability' ? (

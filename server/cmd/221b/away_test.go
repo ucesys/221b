@@ -248,6 +248,13 @@ func TestARunningConsoleDoesNotWaitForADatabaseThatIsAway(t *testing.T) {
 					t.Errorf("/api/v1/home during the outage: %d in %s: %.300s", code, took, body)
 				}
 				slowestHome = max(slowestHome, took)
+				// The page itself, with what needs attention: it answers, and
+				// names what could not be read (HM-11).
+				code, body, took = con.get(b, "/api/v1/home?attention=1")
+				seen.search("/api/v1/home?attention=1", code, body)
+				if code != http.StatusOK || !strings.Contains(body, `"id":"local"`) || !strings.Contains(body, `"unread":[{"what":"`) || took > 5*time.Second {
+					t.Errorf("Home during the outage: %d in %s: %.600s", code, took, body)
+				}
 				for _, path := range needs {
 					code, body, took := con.get(b, path)
 					seen.search(path, code, body)

@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { dismissSteps, leftText, nextStep, progressText, shortWhere, useSetup, type SetupStep, type SetupView } from '../api/setup'
+import { dismissSteps, progressText, shortWhere, useSetup, type SetupStep } from '../api/setup'
 import { Loading } from './Loading'
-import { settingsHref } from '../lib/router'
 import { serverTimes } from '../lib/format'
 
 // Getting started (Phase 12, GS-01 to GS-06): the checklist of setting the
@@ -117,39 +116,5 @@ export function GettingStartedSection({ onToast }: { onToast?: (msg: string) => 
         </p>
       )}
     </div>
-  )
-}
-
-/** The home page's card for a SuperAdmin, until every step is done or dismissed. */
-export function GettingStartedCard() {
-  const { view } = useSetup(true)
-  if (!view || view.complete) return null
-  return <SetupCard view={view} />
-}
-
-function SetupCard({ view }: { view: SetupView }) {
-  const next = nextStep(view)
-  return (
-    <section className="rk-card" style={{ padding: '12px 16px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 14px' }} aria-labelledby="home-setup" data-testid="home-setup">
-      <h2 id="home-setup" style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
-        Getting started
-      </h2>
-      <span className="rk-pill" data-tone="info">
-        {progressText(view)}
-      </span>
-      {next && (
-        <span style={{ flex: '1 1 260px', minWidth: 0, fontSize: 13 }} data-testid="home-setup-next">
-          Next: <strong>{next.title}</strong>
-        </span>
-      )}
-      {next && (
-        <a className="rk-btn" data-primary="true" href={next.link} data-testid="home-setup-open">
-          Open {shortWhere(next.where)}
-        </a>
-      )}
-      <a className="rk-btn" href={settingsHref('start')} data-testid="home-setup-all">
-        {leftText(view)}
-      </a>
-    </section>
   )
 }

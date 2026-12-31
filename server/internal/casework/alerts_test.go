@@ -242,3 +242,69 @@ func TestTheSafetyNetsSettingCF78(t *testing.T) {
 		t.Fatalf("0 is read as off, not as none: %+v %v", in, err)
 	}
 }
+
+// When the safety net opens a case by itself, from its own clock (HM-09):
+// none when the option is 0, when a case covers the alert, when a diagnosis
+// concluded on it, for a warning, and for a pod that waits for its node.
+func TestWhenTheSafetyNetOpensACase(t *testing.T) {
+	w := setup(t)
+	ctx := context.Background()
+	pod := func(name string) jobs.Alert {
+		return jobs.Alert{Cluster: "prod", Key: "pod:shop/" + name, Kind: "pod", Severity: jobs.SeverityError, Name: name, Namespace: "shop", Status: "CrashLoopBackOff"}
+	}
+	covered, concluded, warning, onNode, other := pod("api-1"), pod("job-1"), pod("web-2"), pod("web-3"), pod("web-4")
+	concluded.JobAck = true
+	warning.Severity = jobs.SeverityWarning
+	onNode.Node = "n1"
+	other.Cluster = "local"
+	node := jobs.Alert{Cluster: "prod", Key: "node:n1", Kind: "node", Severity: jobs.SeverityError, Name: "n1", Status: "Unknown"}
+	alerts := []jobs.Alert{pod("web-1"), covered, concluded, warning, onNode, other, node}
+	if _, err := w.svc.Create(ctx, NewCase{Title: "api is down", Cluster: "prod", Resource: "shop/Pod/api-1"}, olivia); err != nil {
+		t.Fatal(err)
+	}
+	opens := func() map[string]time.Time {
+		t.Helper()
+		cov, err := w.svc.AlertCovers(ctx, "prod")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w.svc.OpensCaseAt(ctx, "prod", cov)
+	}
+	if got := opens(); len(got) != 0 {
+		t.Errorf("before the net looked: %v", got)
+	}
+	look := w.now
+	w.svc.WatchAlerts(ctx, func() []jobs.Alert { return alerts })
+	after := w.svc.settings(ctx).AlertAfter()
+	got := opens()
+	if len(got) != 2 || !got["pod:shop/web-1"].Equal(look.Add(after)) || !got["node:n1"].Equal(look.Add(after)) || after == 0 {
+		t.Errorf("after the first look: %v, %v after %v", got, after, look)
+	}
+	// Once opened, the case is there and nothing more is said.
+	for range int(after / time.Minute) {
+		w.now = w.now.Add(time.Minute)
+		w.svc.WatchAlerts(ctx, func() []jobs.Alert { return alerts })
+	}
+	if got := opens(); len(got) != 0 {
+		t.Errorf("once opened: %v", got)
+	}
+	// A net that stopped looking knows nothing.
+	w.svc.WatchAlerts(ctx, func() []jobs.Alert { return []jobs.Alert{pod("web-9")} })
+	if got := opens(); len(got) != 1 {
+		t.Errorf("a new alert: %v", got)
+	}
+	w.now = w.now.Add(2 * netForget)
+	if got := opens(); len(got) != 0 {
+		t.Errorf("on a replica that no longer looks: %v", got)
+	}
+	w.svc.WatchAlerts(ctx, func() []jobs.Alert { return []jobs.Alert{pod("web-9")} })
+	zero := 0
+	set := DefaultSettings()
+	set.CriticalAlertMinutes = &zero
+	if _, err := w.svc.SaveSettings(ctx, set, sam); err != nil {
+		t.Fatal(err)
+	}
+	if got := opens(); len(got) != 0 {
+		t.Errorf("with the option at 0: %v", got)
+	}
+}

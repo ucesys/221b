@@ -12,6 +12,13 @@ What changed in each release of 221B, for people who use it and people who insta
 - **More may be found after the upgrade.** A constant metric that a signature watches in one namespace is watched for a change everywhere else again, and a jump of a metric that is nearly always 0 is an anomaly now. The profiles' own changes (a pod's limit, how long a metric has been constant) take effect with the first nightly pass.
 - **A signature whose detector is a profile test no longer takes `applies_to` Job, CronJob or PersistentVolumeClaim**: those have no profile, so it never fired. One saved so says on its row that it is not evaluated, and why; its form is refused when it is next saved.
 
+### Added
+
+- **Home has one row for each problem** ([docs/home.md](docs/home.md)). An anomaly, the alerts it raised, the case about them and the change that fixes them are one row, the most severe first, and each row ends in the one step you may take: *Take it*, *Review*, *Decide*, *Reply* or *Open*. It takes the place of the six sections that listed the same problem up to four times, and of the card *Getting started*, whose checklist stays in Administration.
+- **A row opens in place**: what happened and in what order, the likely cause, the proposed fix, and why it is one problem. A refresh closes no row and moves no focus.
+- **Home says what could not be read**, and never that all is quiet then. No source holds the page up for longer than 3 seconds, and a cluster whose connection was lost no longer shows the nodes and pods it last had.
+- **What began since you were last here is marked new**: the browser keeps the end of your last visit.
+
 ### Changed
 
 - **Acting on an anomaly takes the role that works the cases**: opening a case for it, diagnosing, dismissing and restoring it are for those named by `cases.approverRoles` or `issues.operatorRoles`, an Admin and a SuperAdmin as built in. The drawer offers them to nobody else.

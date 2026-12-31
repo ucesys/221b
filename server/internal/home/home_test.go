@@ -1,6 +1,7 @@
 package home
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
@@ -362,7 +363,7 @@ func TestHowSevereARowIs(t *testing.T) {
 	covered.Cases = []Cover{{1, 3}}
 	r := rows(on("p", Production, aCase(1, 3, "judged", at("04:00"), web), covered), super)
 	eq(t, "a P3 case whose own alert is critical", len(r.Problems), 0)
-	eq(t, "is counted, with its alert", r.Less, []Less{{"alerts", 1}, {"cases", 1}})
+	eq(t, "is counted, with its alert", r.Less, []Less{{"covered", 1}, {"cases", 1}})
 	r = rows(on("p", Production, aCase(1, 3, "judged", at("04:00"), web), covered2(web)), super)
 	if len(r.Problems) != 1 || r.Problems[0].Severity != High || r.Problems[0].Title != "judged" {
 		t.Errorf("an alert that is only on its workload keeps its word: %+v", r.Problems)
@@ -574,5 +575,24 @@ func TestTyingIsFast(t *testing.T) {
 	}
 	if best > limit {
 		t.Errorf("tying 2,000 things took %v, not under %v", best, limit)
+	}
+}
+
+// The page reads a row's lists without asking whether they are there: a
+// problem that names no object says an empty list, never null.
+func TestARowsListsAreNeverNull(t *testing.T) {
+	r := rows(on("lakehouse-prod", Production, anAlert("KubeMemoryOvercommit", Medium, at("05:04"), Object{}), aCase(50, 1, "Something is slow", at("04:00"))), super)
+	if len(r.Problems) == 0 {
+		t.Fatal("no rows")
+	}
+	r.Problems = append(r.Problems, rows(on("lakehouse-prod", Production, Thing{ID: "a", Kind: Anomaly, Title: "a", Began: at("05:00"), Severity: Medium}), super).Problems...)
+	for _, p := range r.Problems {
+		b, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "null") {
+			t.Errorf("%s: %s", p.Title, b)
+		}
 	}
 }

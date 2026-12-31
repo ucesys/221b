@@ -210,6 +210,8 @@ type anomalyRow struct {
 	// tag of its State (MX-70). A past anomaly rated high needs attention
 	// until a person dismisses it.
 	Active bool `json:"active"`
+	// predicts is what an early warning's signature predicts, for Home.
+	predicts string
 }
 
 // anomalySketch is the points of an anomaly's own series, as few and as
@@ -714,7 +716,7 @@ func (sc alertsScope) anomaly(wn lestrade.Warning, at time.Time) (anomalyRow, bo
 		Title: v.Title, Metric: v.Metric, Sentence: lestrade.Sentence(seen, v), Basis: lestrade.Basis(v), Severity: h.Severity,
 		Objects: []anomalyObject{}, Began: h.Began, HoldsUntil: wn.HoldsUntil(), OutcomeDueAt: h.OutcomeDue, Ended: wn.Ended(at),
 		State: wn.State(at), NeedsAttention: wn.Active(at), Told: []anomalyTold{}}
-	row.Active = row.Ended == nil
+	row.Active, row.predicts = row.Ended == nil, v.Predicts
 	if !h.Raised {
 		row.Type, row.Risk = anomalyRecorded, nil
 	}
@@ -942,6 +944,15 @@ func (sc alertsScope) seesObserved(ctx context.Context, o firetest.Object) bool 
 	}
 	if o.Kind != "Cluster" {
 		return sc.seesObject(o)
+	}
+	return sc.seesAll(ctx)
+}
+
+// seesAll says whether the person lists pods in every namespace of the
+// cluster, asked for when it is not known yet.
+func (sc alertsScope) seesAll(ctx context.Context) bool {
+	if sc.filter == nil {
+		return true
 	}
 	if a, ok := sc.filter.(*access.Access); ok {
 		pairs := []access.Pair{{Resource: "pods"}}

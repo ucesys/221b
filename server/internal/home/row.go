@@ -40,7 +40,7 @@ func (g *group) problem(changes []Change, byObject map[string][]int, p Person, n
 	slices.SortFunc(g.cases, better)
 	lead := g.leading()
 	oldest := g.things[0]
-	r := Problem{Key: oldest.ID, Began: oldest.Began, New: oldest.Began.After(since), Lead: lead.Kind, Ref: lead.Ref, Title: g.title(lead),
+	r := Problem{Key: oldest.ID, Began: oldest.Began, New: oldest.Began.After(since), Lead: lead.Kind, Ref: lead.Ref, By: lead.By, Title: g.title(lead),
 		Cluster: lead.Cluster, Env: lead.Env, Objects: g.objects(lead), Moments: []Moment{}}
 	if r.Cluster == "" {
 		for _, t := range g.things {
@@ -159,7 +159,7 @@ func (g *group) objects(lead *Thing) []Object {
 			}
 		}
 	}
-	return slices.Concat([]Object{}, list)
+	return append([]Object{}, list...)
 }
 
 // changes are the day's changes on the row's own objects: the nodes that

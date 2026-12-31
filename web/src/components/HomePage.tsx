@@ -1,27 +1,25 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { envOf } from '../api/clusters'
-import { rowHref, type Anomaly } from '../lib/anomalies'
-import { anomalyLink, stayLink } from '../lib/peek'
-import { proposalHref } from './aiops/ProposalLinks'
-import { Loading } from './Loading'
-import { useHome, type HomeCluster, type HomeItem, type HomeSection, type HomeSpend } from '../api/home'
+import { useHome, type HomeAttention, type HomeCluster, type HomeProblem } from '../api/home'
 import type { Me } from '../api/types'
-import { byText, caseLink, healthOf, itemObjectLink, itemPhase, objectWords, SECTION_WORDS, sectionHref, spendText, stripReason, type HomeSectionId } from '../lib/home'
-import { useShowCosts } from '../lib/costs'
-import { fmtAge, fmtTs, nWord } from '../lib/format'
-import { adminHref, aiHref, aiopsHref, clusterHref, FIRST_TAB } from '../lib/router'
-import { GettingStartedCard } from './GettingStarted'
+import { headline, healthOf, lessLinks, newLine, stripReason, unreadText } from '../lib/home'
+import { adminHref, clusterHref, FIRST_TAB } from '../lib/router'
+import { useLastHere } from '../lib/visit'
+import { HomeRow } from './home/HomeRow'
+import { Loading } from './Loading'
 
 interface Props {
   me: Me | null
   now: number
+  /** AI is on: without it no cause is promised. */
+  ai?: boolean
 }
-
-// Every link is a target of at least 24 px (WCAG 2.2, target size), as the
-// links of the cards were: a small one grows to it, a line of text wraps in it.
-const TARGET = { display: 'inline-flex', alignItems: 'center', minHeight: 24 } as const
 
 /** May this person add and edit clusters: a SuperAdmin, as on Administration › Clusters. */
 const mayManage = (me: Me | null) => !!me?.admin
+
+/** How many rows show; the rest open in place. */
+const SHOWN = 10
 
 /** One cluster's tile in the strip: its health's tone, name and environment, and the one line why when it is not healthy; it opens the cluster. */
 function Tile({ c }: { c: HomeCluster }) {
@@ -40,7 +38,7 @@ function Tile({ c }: { c: HomeCluster }) {
       data-health={health.tone}
     >
       <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-        <span className="rk-pill" data-tone={health.tone} style={{ padding: 0, width: 10, height: 10, minWidth: 10 }} aria-hidden="true" />
+        <span className="rk-hm-mk" data-mark={health.tone} aria-hidden="true" />
         <span className="rk-mono" style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {c.name}
         </span>
@@ -58,214 +56,141 @@ function Tile({ c }: { c: HomeCluster }) {
   )
 }
 
-/** An item's object, a link that opens it over the page where it can. */
-function ObjectLink({ it }: { it: HomeItem }) {
-  if (!it.object) return it.objects ? <span>{nWord(it.objects, 'object', 'objects')}</span> : null
-  return (
-    <a className="rk-mono" {...itemObjectLink(it.cluster, it.object)} title={`Open ${objectWords(it.object)}`} style={{ ...TARGET, color: 'var(--accent)', overflowWrap: 'anywhere' }} data-testid="home-item-object">
-      {it.object.kind} {it.object.namespace ? `${it.object.namespace} / ` : ''}
-      {it.object.name}
-      {it.objects ? ` (${it.objects} objects)` : ''}
-    </a>
-  )
+/**
+ * Which rows are open: the first when the page opens, and then what the
+ * person opens and closes, whatever the next answer brings (HM-15).
+ */
+function useOpenRows(problems: HomeProblem[] | undefined) {
+  const [first, setFirst] = useState<string | null>(null)
+  const [set, setSet] = useState<Record<string, boolean>>({})
+  if (problems && first === null) setFirst(problems[0]?.key ?? '')
+  const isOpen = (key: string) => set[key] ?? key === first
+  return { isOpen, toggle: (key: string) => setSet((s) => ({ ...s, [key]: !(s[key] ?? key === first) })) }
 }
 
-/** What an item leads with: its ref and words, a link where the item opens on its own. */
-function Lead({ id, it }: { id: HomeSectionId; it: HomeItem }) {
-  const text = <span style={{ fontWeight: 500 }}>{it.text}</span>
-  switch (id) {
-    case 'cases':
-      return it.number ? (
-        <a {...caseLink(it.number)} style={{ minHeight: 24, display: 'inline-block', lineHeight: '24px', color: 'inherit' }} data-testid="home-item-open">
-          <span className="rk-mono" style={{ color: 'var(--accent)' }}>
-            {it.ref}
-          </span>{' '}
-          {text}
-        </a>
-      ) : (
-        text
-      )
-    case 'anomalies':
-    case 'warnings':
-      return it.id ? (
-        <span>
-          <a {...anomalyLink(it.type ?? '', it.id, rowHref({ type: it.type as Anomaly['type'], anomalyId: it.id, earlyWarningId: it.id }))} className="rk-mono" style={{ ...TARGET, color: 'var(--accent)' }} data-testid="home-item-open">
-            {it.ref || 'Open'}
-          </a>{' '}
-          {text}
-        </span>
-      ) : (
-        text
-      )
-    case 'proposals':
-      return it.id ? (
-        <a href={proposalHref(it.id)} style={{ minHeight: 24, display: 'inline-block', lineHeight: '24px', color: 'inherit' }} data-testid="home-item-open">
-          <span className="rk-mono" style={{ color: 'var(--accent)' }}>
-            {it.ref}
-          </span>{' '}
-          {text}
-        </a>
-      ) : (
-        text
-      )
-    case 'changes':
-      return it.link ? (
-        <a {...stayLink(it.link)} style={{ minHeight: 24, display: 'inline-block', lineHeight: '24px', color: 'inherit' }} title="Open its record" data-testid="home-item-open">
-          {text}
-        </a>
-      ) : (
-        text
-      )
+/** Says a new urgent row once, to who cannot see it come. */
+function useAnnounced(problems: HomeProblem[] | undefined): string {
+  const known = useRef<Set<string> | null>(null)
+  const [said, setSaid] = useState('')
+  useEffect(() => {
+    if (!problems) return
+    const before = known.current
+    const fresh = before ? problems.filter((p) => p.severity === 'high' && !before.has(p.key)) : []
+    known.current = new Set([...(before ?? []), ...problems.map((p) => p.key)])
+    if (fresh.length) setSaid(`New: ${fresh.map((p) => p.title).join('. ')}`)
+  }, [problems])
+  return said
+}
+
+/** Keeps the focus where it was when an answer moves the rows: a node that is moved loses it. */
+function useKeptFocus(problems: HomeProblem[] | undefined) {
+  const list = useRef<HTMLDivElement>(null)
+  const last = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const el = last.current
+    if (el?.isConnected && document.activeElement === document.body && list.current?.contains(el)) el.focus({ preventScroll: true })
+  }, [problems])
+  return {
+    ref: list,
+    onFocus: (e: React.FocusEvent) => {
+      last.current = e.target as HTMLElement
+    },
+    onBlur: (e: React.FocusEvent) => {
+      // A focus that goes somewhere is the person's; one that goes nowhere may be the row's move.
+      if (e.relatedTarget) last.current = null
+    },
+    onPointerDown: () => {
+      last.current = null
+    },
   }
-  return text
 }
 
-function Item({ id, it, now }: { id: HomeSectionId; it: HomeItem; now: number }) {
-  const phase = itemPhase(id, it)
-  const meta = [it.clusterName || it.cluster, it.level, it.mine ? 'yours' : '', id === 'proposals' || id === 'changes' ? it.detail : '', it.at ? fmtAge(it.at, now) + ' ago' : ''].filter(Boolean).join(' · ')
+/** Needs attention: a row for each problem, and what is only counted. */
+function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai: boolean; now: number; reload: () => void }) {
+  const { isOpen, toggle } = useOpenRows(a.problems)
+  const [all, setAll] = useState(false)
+  const said = useAnnounced(a.problems)
+  const focus = useKeptFocus(a.problems)
+  const rows = all ? a.problems : a.problems.slice(0, SHOWN)
+  const hidden = a.problems.length - rows.length
+  const less = lessLinks(a)
+  // What of a cluster could not be read is said on its line; the rest here.
+  const unread = a.unread.filter((u) => !u.cluster)
   return (
-    <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 0', borderTop: '1px solid var(--line)', minWidth: 0 }} data-testid="home-item" data-tone={it.tone}>
-      {it.tone && <span className="rk-pill" data-tone={it.tone} style={{ padding: 0, width: 8, height: 8, minWidth: 8, marginTop: 6 }} aria-label={it.tone === 'err' ? 'Error' : 'Warning'} role="img" />}
-      <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, fontSize: 12.5 }}>
-        <span style={{ overflowWrap: 'anywhere' }}>
-          {phase && (
-            <>
-              <span className="rk-tag" data-tone={phase.tone} style={{ fontSize: 11, padding: '1px 6px' }} data-testid="home-item-phase">
-                {phase.label}
-              </span>{' '}
-            </>
-          )}
-          <Lead id={id} it={it} />
+    <section className="rk-card" aria-labelledby="home-needs" style={{ flex: '999 1 640px', minWidth: 0 }} data-testid="home-needs">
+      <div className="rk-hm-head">
+        <h2 id="home-needs">Needs attention</h2>
+        <span className="rk-hm-count rk-num" data-testid="home-count">
+          {a.total}
         </span>
-        {id === 'alerts' && it.detail && <span style={{ color: 'var(--fg2)', overflowWrap: 'anywhere' }}>{it.detail}</span>}
-        <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', color: 'var(--fg3)', fontSize: 12 }}>
-          <ObjectLink it={it} />
-          <span title={it.at ? fmtTs(it.at) : undefined}>{meta}</span>
+        <span className="rk-hm-small" style={{ marginLeft: 'auto' }}>
+          Most severe first, then production, then the longest waiting
         </span>
+      </div>
+      <span className="rk-sr" role="status" data-testid="home-said">
+        {said}
       </span>
-    </li>
-  )
-}
-
-/** One section: its count, what it counts by, its first items, and the page that lists them all. */
-function Section({ id, s, now }: { id: HomeSectionId; s: HomeSection; now: number }) {
-  const w = SECTION_WORDS[id]
-  const by = byText(id, s)
-  const more = s.count - s.items.length
-  return (
-    <section className="rk-card" aria-labelledby={`home-s-${id}`} style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }} data-testid="home-section" data-section={id} data-state={s.state}>
-      <header style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 10px' }}>
-        <h2 id={`home-s-${id}`} style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
-          {w.title}
-        </h2>
-        {s.state === 'ready' && (
-          <span className="rk-num" style={{ fontSize: 18, fontWeight: 600 }} data-testid="home-section-count">
-            {s.count}
-          </span>
-        )}
-        {by && (
-          <span style={{ fontSize: 12, color: 'var(--fg2)' }} data-testid="home-section-by">
-            {by}
-          </span>
-        )}
-        <span style={{ flex: '1 1 auto' }} />
-        <a href={sectionHref(id)} style={{ ...TARGET, fontSize: 12, color: 'var(--accent)' }} data-testid="home-section-all">
-          {w.all} →
-        </a>
-      </header>
-      {s.state === 'off' && (
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="home-section-off">
-          {s.message}
+      {unread.map((u) => (
+        <p key={u.what + u.why} className="rk-hm-line" role="status" data-testid="home-unread" data-what={u.what}>
+          {unreadText(u)}
+        </p>
+      ))}
+      <div {...focus}>
+        {rows.map((p, i) => (
+          <HomeRow key={p.key} p={p} open={isOpen(p.key)} onToggle={() => toggle(p.key)} first={i === 0} ai={ai} mayAct={!a.reads} now={now} onChanged={reload} />
+        ))}
+      </div>
+      {a.problems.length === 0 && (
+        <p className="rk-hm-line" data-testid="home-none">
+          {a.unread.length ? 'Nothing in what could be read needs anyone.' : 'Nothing needs anyone now.'}
         </p>
       )}
-      {s.state === 'failed' && (
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--err)' }} role="status" data-testid="home-section-failed">
-          {s.message}
-        </p>
+      {(hidden > 0 || a.more > 0) && (
+        <div className="rk-hm-line">
+          {hidden > 0 && (
+            <button type="button" className="rk-link" onClick={() => setAll(true)} data-testid="home-more">
+              Show {hidden} more
+            </button>
+          )}
+          {a.more > 0 && (all || hidden === 0) && <span>{a.more} more are not shown here.</span>}
+        </div>
       )}
-      {s.state !== 'off' && s.items.length === 0 && s.state !== 'failed' && (
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg3)' }} data-testid="home-section-none">
-          {(s.cut?.length ?? 0) > 0 ? 'Nothing in what could be read.' : w.none}
-        </p>
-      )}
-      {s.items.length > 0 && (
-        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
-          {s.items.map((it, i) => (
-            <Item key={`${it.cluster}/${it.id ?? it.ref ?? it.text}/${i}`} id={id} it={it} now={now} />
+      {less.length > 0 && (
+        <div className="rk-hm-line rk-hm-meta" style={{ gap: '1px 16px' }} data-testid="home-less">
+          <span>Less urgent:</span>
+          {less.map((l) => (
+            <a key={l.key} href={l.href} data-testid="home-less-link" data-what={l.key}>
+              {l.text}
+            </a>
           ))}
-        </ul>
+        </div>
       )}
-      {more > 0 && (
-        <a href={sectionHref(id)} style={{ ...TARGET, alignSelf: 'flex-start', fontSize: 12, color: 'var(--fg2)' }}>
-          and {more} more
-        </a>
-      )}
-      {(s.cut?.length ?? 0) > 0 && (
-        <p style={{ margin: 0, fontSize: 11.5, color: 'var(--fg3)' }} data-testid="home-section-cut" title={s.cut!.join('\n')}>
-          Not read: {s.cut!.join('; ')}
+      {a.noWatch && (
+        <p className="rk-hm-line" data-testid="home-nowatch">
+          {a.noWatch} {mayManage(me) && <a href={adminHref('observability')}>Metrics sources</a>}
         </p>
       )}
-    </section>
-  )
-}
-
-/** Today's spend, in dollars where costs show (CF-40). */
-function Spend({ s, me }: { s: HomeSpend; me: Me | null }) {
-  const costs = useShowCosts()
-  const text = spendText(s, costs)
-  return (
-    <section className="rk-card" aria-labelledby="home-s-spend" style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }} data-testid="home-section" data-section="spend" data-state={s.state}>
-      <header style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 10px' }}>
-        <h2 id="home-s-spend" style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
-          Spent today
-        </h2>
-        <span style={{ fontSize: 12, color: 'var(--fg3)' }}>{s.day} UTC</span>
-        <span style={{ flex: '1 1 auto' }} />
-        <a href={s.aiUSD !== undefined && me?.admin ? aiHref('limits') : aiopsHref('jobs')} style={{ ...TARGET, fontSize: 12, color: 'var(--accent)' }} data-testid="home-section-all">
-          {s.aiUSD !== undefined && me?.admin ? 'Limits' : 'Jobs'} →
-        </a>
-      </header>
-      <p style={{ margin: 0, fontSize: 12.5, color: s.state === 'failed' ? 'var(--err)' : s.state === 'off' ? 'var(--fg3)' : undefined }} data-testid="home-spend">
-        {s.state === 'ready' ? (costs ? text : 'Costs are hidden (Administration › AI).') : s.message}
-      </p>
-      {s.state === 'ready' && s.message && <p style={{ margin: 0, fontSize: 12, color: 'var(--err)' }}>{s.message}</p>}
     </section>
   )
 }
 
 /**
- * The home page and landing page: since MX-59 (the owner, December 18,
- * 2026) a dashboard of what needs attention across the clusters, for the
- * person looking and as their role lets them see it, read in one answer
- * (GET /api/v1/home?attention=1): a strip of one tile per cluster, then
- * the alerts firing, the anomalies and early warnings, the cases and the
- * proposed changes waiting, the recent changes and today's spend, each
- * with its count, its first few and the page that lists them all. Adding
- * and editing clusters is Administration › Clusters'; each cluster's card,
- * with its bars, is on its connection page.
+ * The home page and landing page (docs/home.md, ADR-184): what needs the
+ * person, one row for each problem, then the clusters. Everything is read
+ * in one answer (GET /api/v1/home?attention=1), as the person may see it.
+ * Adding and editing clusters is Administration › Clusters'.
  */
-export function HomePage({ me, now }: Props) {
-  const { clusters, attention, loaded, error } = useHome(true)
-  const up = clusters.filter((c) => c.state === 'connected')
-  const bad = clusters.filter((c) => healthOf(c).tone === 'err').length
-  const warn = clusters.filter((c) => healthOf(c).tone === 'warn').length
-  const a = attention
+export function HomePage({ me, now, ai = false }: Props) {
+  const since = useLastHere(me?.user?.username, now)
+  const { clusters, attention: a, loaded, error, reload } = useHome(true, since ? new Date(since).toISOString() : '')
   return (
-    <main className="rk-main" style={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', gap: 16, padding: '20px 24px 40px', background: 'var(--bg)', minWidth: 0 }} data-testid="home">
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Home</h1>
-        {loaded && (
-          <span style={{ fontSize: 12.5, color: 'var(--fg3)' }} data-testid="home-summary">
-            {[nWord(clusters.length, 'cluster', 'clusters'), `${up.length} connected`, bad ? `${bad} need${bad === 1 ? 's' : ''} attention` : '', warn ? `${warn} with warnings` : ''].filter(Boolean).join(' · ')}
-          </span>
-        )}
-        <span style={{ flex: '1 1 auto' }} />
-        <a href={adminHref('clusters')} style={{ ...TARGET, fontSize: 12.5, color: 'var(--accent)' }} data-testid="home-manage">
-          {mayManage(me) ? 'Add or edit clusters' : 'Every connection'} →
-        </a>
+    <main className="rk-main rk-hm" data-testid="home">
+      <div className="rk-hm-hero">
+        <div style={{ flex: '1 1 420px', minWidth: 0 }}>
+          <h1 data-testid="home-headline">{!loaded || !a ? 'Home' : clusters.length === 0 ? 'No cluster yet' : headline(a)}</h1>
+          {a && clusters.length > 0 && <p data-testid="home-newline">{newLine(a, since, now)}</p>}
+        </div>
       </div>
-      {/* Getting started (Phase 12, GS-06): a SuperAdmin's, until every step is done or dismissed. */}
-      {me?.admin && <GettingStartedCard />}
       {error && (
         <div className="rk-card" data-tone="err" style={{ padding: '10px 14px', fontSize: 13, color: 'var(--err)' }} role="alert">
           {error}
@@ -273,40 +198,27 @@ export function HomePage({ me, now }: Props) {
       )}
       {!loaded ? (
         <Loading />
+      ) : clusters.length === 0 ? (
+        <section className="rk-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }} data-testid="home-no-clusters">
+          {mayManage(me) ? (
+            <>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }}>Connect the clusters to manage on Administration › Clusters, with a token or a kubeconfig.</p>
+              <a className="rk-btn" data-primary="true" href={adminHref('clusters')} data-testid="home-no-clusters-add">
+                Open Administration › Clusters
+              </a>
+            </>
+          ) : (
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }}>A SuperAdmin connects clusters on Administration › Clusters.</p>
+          )}
+        </section>
       ) : (
         <>
-          {clusters.length === 0 ? (
-            <section className="rk-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }} data-testid="home-no-clusters">
-              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>No cluster yet</h2>
-              {mayManage(me) ? (
-                <>
-                  <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }}>Connect the clusters to manage on Administration › Clusters, with a token or a kubeconfig.</p>
-                  <a className="rk-btn" data-primary="true" href={adminHref('clusters')} data-testid="home-no-clusters-add">
-                    Open Administration › Clusters
-                  </a>
-                </>
-              ) : (
-                <p style={{ margin: 0, fontSize: 13, color: 'var(--fg2)' }}>A SuperAdmin connects clusters on Administration › Clusters.</p>
-              )}
-            </section>
-          ) : (
-            <nav aria-label="Clusters" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: 8 }} data-testid="home-strip">
-              {clusters.map((c) => (
-                <Tile key={c.id} c={c} />
-              ))}
-            </nav>
-          )}
-          {a && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))', gap: 14, alignItems: 'start' }} data-testid="home-sections">
-              <Section id="alerts" s={a.alerts} now={now} />
-              <Section id="anomalies" s={a.anomalies} now={now} />
-              <Section id="warnings" s={a.warnings} now={now} />
-              {a.cases && <Section id="cases" s={a.cases} now={now} />}
-              {a.proposals && <Section id="proposals" s={a.proposals} now={now} />}
-              <Section id="changes" s={a.changes} now={now} />
-              {a.spend && <Spend s={a.spend} me={me} />}
-            </div>
-          )}
+          <nav aria-label="Clusters" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(220px, 100%), 1fr))', gap: 8 }} data-testid="home-strip">
+            {clusters.map((c) => (
+              <Tile key={c.id} c={c} />
+            ))}
+          </nav>
+          {a && <Needs a={a} me={me} ai={ai} now={now} reload={reload} />}
         </>
       )}
     </main>

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { leftText, shortWhere, type SetupStep, type SetupView } from '../api/setup'
-import { GettingStartedCard, GettingStartedSection } from './GettingStarted'
+import { GettingStartedSection } from './GettingStarted'
 
 const ids = ['signin', 'clusters', 'metrics', 'provider', 'agents', 'knowledge', 'jobs', 'fleets', 'hosts', 'backup']
 const where: Record<string, [string, string]> = {
@@ -100,19 +100,6 @@ describe('Getting started', () => {
     await waitFor(() => expect(calls.at(-1)?.body).toEqual({ steps: ['jobs', 'fleets'], dismiss: true }))
     await waitFor(() => expect(screen.queryByTestId('setup-dismiss-rest')).toBeNull())
     expect(calls.filter((c) => c.method === 'POST').every((c) => c.url === '/api/v1/setup/dismiss')).toBe(true)
-  })
-
-  it('puts a card on the home page until every step is done or dismissed', async () => {
-    render(<GettingStartedCard />)
-    expect((await screen.findByTestId('home-setup-next')).textContent).toBe('Next: Step knowledge')
-    expect(screen.getByTestId('home-setup-open').getAttribute('href')).toBe('#/admin/ai/knowledge')
-    expect(screen.getByTestId('home-setup-all').getAttribute('href')).toBe('#/admin/settings/start')
-    expect(screen.getByTestId('home-setup-all').textContent).toBe('2 steps left')
-    cleanup()
-    current = viewOf({ knowledge: 'dismissed' })
-    render(<GettingStartedCard />)
-    await waitFor(() => expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2))
-    expect(screen.queryByTestId('home-setup')).toBeNull()
   })
 
   it('words what is left and where a step is done', () => {

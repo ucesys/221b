@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,8 +63,8 @@ func heldStore(t *testing.T, now time.Time) *lestrade.Memory {
 // anomaly rated high at any look needs attention after it ended, however
 // long ago, and after Wiggins dismissed it, until a person dismisses it;
 // one rated medium leaves Needs attention when it ends. Each row says
-// whether it is active or past, and its highest risk; the home page lists
-// the active ones first, each item saying whether it is past.
+// whether it is active or past, and its highest risk; Home has a row for
+// each.
 func TestAHighAnomalyNeedsAttentionUntilAPersonDismissesItMX70(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	srv, ops, _, _, _, _ := multiSetupWith(t, "ops@corp.example", nil, func(o *Options) {
@@ -122,15 +123,16 @@ func TestAHighAnomalyNeedsAttentionUntilAPersonDismissesItMX70(t *testing.T) {
 		}
 	}
 
-	// The home page: the active one first, then the past ones; each says
-	// whether it is past.
-	a, _ := askAttention(t, ops, srv.URL)
+	// Home has a row for each of the same ones: a high one that ended waits
+	// only for a person's word, and is medium.
+	a, _ := askHome(t, ops, srv.URL)
 	var got []string
-	for _, it := range a.Anomalies.Items {
-		got = append(got, fmt.Sprintf("%s:%v", it.ID, it.Past))
+	for _, p := range a.Problems {
+		got = append(got, p.Key+":"+p.Severity)
 	}
-	if a.Anomalies.Count != 4 || len(got) != 4 || got[0] != "active:false" || got[1] != "high-past:true" && got[1] != "high-wiggins:true" && got[1] != "marked:true" {
-		t.Fatalf("the home page's anomalies: %d %v", a.Anomalies.Count, got)
+	slices.Sort(got)
+	if want := "[anomaly/active:medium anomaly/high-past:medium anomaly/high-wiggins:medium anomaly/marked:medium]"; fmt.Sprint(got) != want {
+		t.Fatalf("the rows of Home: %v, want %s", got, want)
 	}
 }
 

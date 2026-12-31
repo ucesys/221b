@@ -95,16 +95,11 @@ test('the checklist is the console as it is, and a step ticks itself once done (
   }
 })
 
-test('the home page shows what is next, and a step leads to its screen (GS-02, GS-06)', async ({ page }) => {
-  await page.goto('/#/')
+test('the checklist leads with the next step, which leads to its screen (GS-02, GS-06)', async ({ page }) => {
+  await page.goto('/#/admin/settings/start')
   const view = await checklist(page)
   test.skip(view.complete, 'every step is done or dismissed here')
   const next = view.steps.find((s) => s.id === view.next)!
-  const card = page.getByTestId('home-setup')
-  await expect(card).toBeVisible()
-  await expect(card.getByTestId('home-setup-next')).toHaveText(`Next: ${next.title}`)
-  await card.getByTestId('home-setup-all').click()
-  await expect(page).toHaveURL(/#\/admin\/settings\/start$/)
   await expect(page.getByTestId('setup-section')).toBeVisible()
   // The next step leads, and its Open goes where the step is done.
   await expect(step(page, next.id)).toHaveAttribute('aria-current', 'step')

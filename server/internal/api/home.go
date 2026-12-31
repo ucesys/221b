@@ -1,8 +1,11 @@
 package api
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/clusters"
@@ -114,29 +117,55 @@ type homeAlerts struct {
 // connection's state, its nodes, what is requested and used of their CPU
 // and memory, its pods and its alerts, worked out from the views the
 // console already keeps and filtered, like everything else, by what the
-// person may see. With ?attention=1 it adds the dashboard's sections
-// (homeattention.go, MX-59): the home page's strip shows the clusters, and
-// its sections what needs attention across them.
+// person may see. With ?attention=1 it adds what needs attention across
+// them, a row for each problem (homeproblems.go, ADR-184).
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
-	out := []homeCluster{}
-	for _, sum := range s.opts.Clusters.List() {
-		h := homeOf(sum)
-		if s.opts.Sherlock != nil {
-			h.Sherlock = s.sherlockStatusFor(r, sum.ID).Available
-		}
-		st, client, ok := s.opts.Clusters.Lookup(sum.ID)
-		cl, _ := client.(Cluster)
-		if ok && st != nil && cl != nil {
-			s.fillHome(r, &h, st, cl)
-		}
-		out = append(out, h)
+	// The rows, when asked: the home page asks for them, and anything that
+	// wants the clusters alone does not pay for them.
+	attention := yes(r, "attention")
+	list := s.opts.Clusters.List()
+	out := make([]homeCluster, len(list))
+	var wg sync.WaitGroup
+	for i, sum := range list {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fill := func(ctx context.Context) (homeCluster, error) {
+				r := r.WithContext(ctx)
+				h := homeOf(sum)
+				if s.opts.Sherlock != nil {
+					h.Sherlock = s.sherlockStatusFor(r, sum.ID).Available
+				}
+				st, client, ok := s.opts.Clusters.Lookup(sum.ID)
+				cl, _ := client.(Cluster)
+				if ok && st != nil && cl != nil {
+					s.fillHome(r, &h, st, cl)
+				}
+				return h, nil
+			}
+			if !attention {
+				out[i], _ = fill(r.Context())
+				return
+			}
+			// One cluster that does not answer does not hold the page up
+			// (HM-11): its line is then what the console knows itself.
+			ctx, cancel := context.WithTimeout(r.Context(), cmp.Or(s.opts.HomeWait, homeWait))
+			defer cancel()
+			h, err := within(ctx, fill)
+			if err != nil {
+				h = homeOf(sum)
+			}
+			out[i] = h
+		}()
 	}
+	var att homeAnswer
+	if attention {
+		att = s.homeProblems(r, homeSince(r, s.opts.Now()))
+	}
+	wg.Wait()
 	answer := map[string]any{"clusters": out, "at": s.opts.Now().UTC()}
-	// The dashboard's sections (MX-59), when asked: the home page asks for
-	// them, and anything that wants the clusters alone does not pay for
-	// them.
-	if yes(r, "attention") {
-		answer["attention"] = s.attention(r)
+	if attention {
+		answer["attention"] = att
 	}
 	b, _ := json.Marshal(answer)
 	w.Header().Set("Cache-Control", "no-store")

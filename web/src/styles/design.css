@@ -31,6 +31,10 @@ a:hover {
   --err: #b52c22;
   --err-weak: #fbe6e3;
   --info: #1f5dbd;
+  /* The bars and the marks of Home alone (docs/home.md): told apart by who does not see red and green apart. */
+  --bar-err: #b52c22;
+  --bar-warn: #c98500;
+  --bar-idle: #d3d8de;
   --info-weak: #e4edfb;
   --muted: #5b636e;
   --muted-weak: #eceef1;
@@ -68,6 +72,9 @@ a:hover {
   --err: #ff7b70;
   --err-weak: #3e1a17;
   --info: #7aaeff;
+  --bar-err: #f0574b;
+  --bar-warn: #e5a43c;
+  --bar-idle: #343c46;
   --info-weak: #15274a;
   --muted: #8e97a3;
   --muted-weak: #222830;
@@ -4067,3 +4074,285 @@ button.rk-gr:hover .rk-pname {
   overflow: hidden;
 }
 /* --- end top bar and dock --- */
+/* --- Home (docs/home.md): one row for each problem, drawn in docs/design/home. --- */
+.rk-hm {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  min-width: 0;
+}
+/* A plain link's own color is the light theme's. */
+.rk-hm a:not(.rk-btn, .rk-hometile),
+.rk-hm a:not(.rk-btn, .rk-hometile):hover {
+  color: var(--accent);
+}
+.rk-hm-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+.rk-hm-hero h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.rk-hm-hero p {
+  margin: 2px 0 0;
+  color: var(--fg2);
+}
+.rk-hm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 12px 16px 10px;
+}
+.rk-hm-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.rk-hm-small,
+.rk-hm-count {
+  font-size: 12px;
+  color: var(--fg3);
+}
+.rk-hm-count {
+  background: var(--sunken);
+  border-radius: 9px;
+  padding: 0 7px;
+  line-height: 18px;
+}
+.rk-hm-dim {
+  color: var(--fg3);
+}
+/* A mark is a shape as well as a color: a diamond is high, a ring medium, a disc healthy, a square a change, a half-filled ring a request. */
+.rk-hm-mk {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  color: var(--fg3);
+}
+.rk-hm-mk::before {
+  content: '';
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.rk-hm-mk[data-mark='ok'] {
+  color: var(--ok);
+}
+.rk-hm-mk[data-mark='warn'] {
+  color: var(--bar-warn);
+}
+.rk-hm-mk[data-mark='warn']::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 2.5px currentColor;
+}
+.rk-hm-mk[data-mark='err'] {
+  color: var(--bar-err);
+}
+.rk-hm-mk[data-mark='err']::before {
+  width: 8px;
+  height: 8px;
+  margin: 1px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.rk-hm-mk[data-mark='chg'],
+.rk-hm-mk[data-mark='req'] {
+  color: var(--info);
+}
+.rk-hm-mk[data-mark='chg']::before {
+  width: 8px;
+  height: 8px;
+  margin: 1px;
+  border-radius: 1px;
+}
+.rk-hm-mk[data-mark='req']::before {
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.rk-hm-mk[data-mark='next']::before {
+  background: transparent;
+  border: 1.5px dashed currentColor;
+}
+.rk-hm-prob {
+  border-top: 1px solid var(--line);
+  padding: 11px 16px;
+}
+.rk-hm-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+.rk-hm-what {
+  flex: 1 1 380px;
+  min-width: 0;
+  display: flex;
+  gap: 10px;
+}
+.rk-hm-what h3 {
+  margin: 0;
+  line-height: 20px;
+}
+.rk-hm-ttl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.rk-hm-ttl svg {
+  flex: none;
+  color: var(--fg3);
+}
+.rk-hm-ttl[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.rk-hm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 10px;
+  color: var(--fg3);
+  font-size: 12px;
+}
+.rk-hm-meta a,
+.rk-hm-meta .rk-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.rk-hm-one {
+  margin-left: auto;
+}
+.rk-hm-why {
+  flex: 0 1 204px;
+  padding-top: 2px;
+  color: var(--fg2);
+  overflow-wrap: anywhere;
+}
+.rk-hm-when {
+  display: block;
+  font-size: 12px;
+  color: var(--fg3);
+}
+.rk-hm-when[data-late] {
+  color: var(--err);
+}
+.rk-btn.rk-hm-step {
+  flex: 0 0 128px;
+  justify-content: center;
+  min-height: 32px;
+  text-decoration: none;
+}
+.rk-hm-more {
+  margin: 12px 0 4px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.rk-hm-chain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  row-gap: 14px;
+}
+.rk-hm-chain li {
+  position: relative;
+  padding: 18px 14px 0 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--fg2);
+  overflow-wrap: anywhere;
+}
+.rk-hm-chain b {
+  font-weight: 600;
+  color: var(--fg);
+}
+.rk-hm-chain li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 2px;
+  background: var(--line2);
+}
+.rk-hm-chain li:last-child::before {
+  display: none;
+}
+.rk-hm-chain li[data-now]::before {
+  height: 0;
+  border-top: 2px dashed var(--line2);
+  background: none;
+}
+.rk-hm-chain .rk-hm-mk {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+.rk-hm-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px 24px;
+  padding: 11px 14px;
+  border-radius: 8px;
+  background: var(--surface2);
+  overflow-wrap: anywhere;
+}
+.rk-hm-facts dt,
+.rk-hm-facts .rk-hm-by {
+  font-size: 12px;
+  color: var(--fg3);
+}
+.rk-hm-facts dd {
+  margin: 1px 0 0;
+  text-wrap: pretty;
+}
+.rk-hm-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--fg2);
+}
+.rk-hm-line {
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--fg2);
+}
+/* --- end Home --- */

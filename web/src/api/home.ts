@@ -1,9 +1,11 @@
 // The home page's data (asked at the Phase 4 review): every cluster at a
 // glance, from GET /api/v1/home, filtered by what the person may see; and
-// since MX-59 what needs attention across them, with ?attention=1.
+// with ?attention=1 what needs attention across them, a row for each
+// problem (docs/home.md).
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { jsonHeaders, unauthorized } from './auth'
+import type { CaseAlertInput } from './casework'
 import type { ClusterSummary, Env } from './clusters'
 
 export interface HomeUse {
@@ -49,81 +51,106 @@ export interface HomeCluster {
   alerts: { failed: number; unknown: number; pending: number; nodesDown: number; nodeErrors: number; nodeWarnings: number; volumes: number; acknowledged: number; recovered: number }
 }
 
-// --- The dashboard (MX-59): what needs attention across the clusters, for
-// the person looking, counted on the server (?attention=1). ---
+// --- What needs attention (docs/home.md, ADR-184): one row for each
+// problem, made on the server as the person may see it (?attention=1). ---
 
-/** A section's state: read, not part of the console or not set up (off), or not read (failed). */
-export type HomeSectionState = 'ready' | 'off' | 'failed'
-
-/** An object an item is about. */
+/** An object a row is about. */
 export interface HomeObject {
   kind: string
   namespace?: string
   name: string
 }
 
-/** One line of a section. */
-export interface HomeItem {
-  cluster: string
-  clusterName?: string
-  /** An anomaly's or a warning's alert_history_id, a proposed change's id, an alert's key. */
-  id?: string
-  /** What people call it: A-12, C-7, PC-3. */
+export type HomeSeverity = 'high' | 'medium' | 'low'
+
+/** What a row starts from, or a step is about. */
+export type HomeKind = 'case' | 'proposal' | 'request' | 'alert' | 'anomaly' | 'warning' | 'connection'
+
+/** What the person may do now: the row's one button. */
+export interface HomeStep {
+  do: 'review' | 'check' | 'reply' | 'take' | 'decide' | 'fix' | 'open'
+  /** For a review: run, script, command or change. */
+  what?: string
+  kind: HomeKind
+  /** The thing's id: case/C-41, proposal/PC-12, approval/…, alert/<cluster>/<key>, anomaly/…, cluster/…. */
+  id: string
   ref?: string
-  /** A case's number. */
-  number?: number
-  /** An anomaly's type (anomaly, trend, early-warning), or an alert's source (kubernetes, prometheus). */
-  type?: string
-  tone?: 'err' | 'warn'
-  /** A risk (high, medium, low), or a case's priority (P1). */
-  level?: string
+  why?: string
+  since?: string
+  /** The next target of the case's clock, and which: reply or fix. */
+  due?: string
+  dueWhat?: string
+  /** When the safety net opens a case for the alert by itself. */
+  opensAt?: string
+  /** What *Take it* takes: cases that are open, or alerts to open one from each. */
+  cases?: string[]
+  alerts?: CaseAlertInput[]
+}
+
+export interface HomeMoment {
+  at: string
+  kind: 'report' | 'case' | 'alert' | 'anomaly' | 'warning' | 'change' | 'proposal' | 'request' | string
+  severity?: HomeSeverity
   text: string
-  detail?: string
-  object?: HomeObject
-  /** How many objects it is about, where more than one. */
-  objects?: number
-  at?: string
-  /** Where a change's record opens. */
+  /** The whole of what was done, where the text is a short form of it. */
+  full?: string
   link?: string
-  /** A case assigned to the person. */
-  mine?: boolean
-  /** An anomaly that ended and still needs attention, rated high, until a person dismisses it (MX-70); an anomaly's or a warning's item without it holds now. */
-  past?: boolean
 }
 
-export interface HomeSection {
-  state: HomeSectionState
-  message?: string
-  count: number
-  /** The count by tone (err, warn), risk (high, medium, low, none) or whose (mine). */
-  by?: Record<string, number>
-  /** The first few; count says how many there are. */
-  items: HomeItem[]
-  /** What could not be read: what it would add is not known, and is not none. */
-  cut?: string[]
+/** One row: one problem. */
+export interface HomeProblem {
+  /** Its first thing's id: a row keeps its place when a case is opened for it. */
+  key: string
+  severity: HomeSeverity
+  title: string
+  lead: HomeKind
+  ref?: string
+  cluster?: string
+  clusterName?: string
+  env?: Env
+  objects: HomeObject[]
+  cases?: { id: string; number: number; priority: number; mine?: boolean; assignee?: string; reporter?: string }[]
+  counts: { alerts?: number; anomalies?: number; warnings?: number; changes?: number }
+  began: string
+  new?: boolean
+  step: HomeStep
+  moments: HomeMoment[]
+  next?: { by: string; text: string; basis?: string }
+  /** By what its things belong together. */
+  tied?: ('node' | 'case' | 'workload' | 'event')[]
+  /** The changes its case holds: PC-12. */
+  holds?: string[]
+  /** Who asked, for a request that starts the row. */
+  by?: string
+  /** How many pods ran on the nodes that are down. */
+  pods?: number
 }
 
-/** Today's spend: the agents' for a SuperAdmin, the jobs' for who sees AIOps › Jobs. */
-export interface HomeSpend {
-  state: HomeSectionState
-  message?: string
-  /** The day counted, in UTC. */
-  day: string
-  aiUSD?: number
-  aiAsked?: number
-  jobsUSD?: number
-  jobs?: number
+/** What could not be read, of a cluster or of the console. */
+export interface HomeUnread {
+  what: 'cluster' | 'alerts' | 'prometheus' | 'anomalies' | 'changes' | 'history' | 'cases' | 'approvals' | string
+  cluster?: string
+  why: string
 }
 
-/** The dashboard's sections; one left out is one the person may not see. */
 export interface HomeAttention {
-  alerts: HomeSection
-  anomalies: HomeSection
-  warnings: HomeSection
-  cases?: HomeSection
-  proposals?: HomeSection
-  changes: HomeSection
-  spend?: HomeSpend
+  view: 'clusters' | 'namespaces' | 'apps'
+  problems: HomeProblem[]
+  /** What is on and in no row, counted. */
+  less: { what: string; count: number }[]
+  urgent: number
+  production: number
+  new: number
+  /** How many rows there are, and how many of them the answer leaves out. */
+  total: number
+  more: number
+  /** Open cases about other people's namespaces, which the Inbox lists. */
+  elsewhere?: number
+  unread: HomeUnread[]
+  /** Why nothing watches for anomalies. */
+  noWatch?: string
+  /** The person only reads: every step is Open. */
+  reads?: boolean
 }
 
 export interface HomeAnswer {
@@ -131,8 +158,9 @@ export interface HomeAnswer {
   attention?: HomeAttention
 }
 
-export async function fetchHome(attention = false): Promise<HomeAnswer> {
-  const res = await fetch('/api/v1/home' + (attention ? '?attention=1' : ''), { headers: jsonHeaders(true) })
+export async function fetchHome(attention = false, since = ''): Promise<HomeAnswer> {
+  const q = attention ? '?attention=1' + (since ? '&since=' + encodeURIComponent(since) : '') : ''
+  const res = await fetch('/api/v1/home' + q, { headers: jsonHeaders(true) })
   if (unauthorized(res)) throw new Error('Your session has ended; sign in again.')
   if (!res.ok) throw new Error(`The console answered ${res.status}.`)
   const body = (await res.json()) as Partial<HomeAnswer>
@@ -144,32 +172,44 @@ export interface HomeState {
   attention?: HomeAttention
   loaded: boolean
   error: string
+  /** Reads it again now: after a person did something on the page. */
+  reload: () => void
 }
 
 /**
  * Every cluster at a glance, asked again while the page is open: every few
- * seconds for the clusters alone, every 15 s with the dashboard's sections,
- * which read more (as often as Observability › Alerts reads its alerts).
+ * seconds for the clusters alone, every 15 s with what needs attention. A
+ * hidden tab asks nothing, and asks at once when it is seen again.
  */
-export function useHome(attention = false, every = attention ? 15_000 : 5_000): HomeState {
-  const [state, setState] = useState<HomeState>({ clusters: [], loaded: false, error: '' })
+export function useHome(attention = false, since = '', every = attention ? 15_000 : 5_000): HomeState {
+  const [state, setState] = useState<Omit<HomeState, 'reload'>>({ clusters: [], loaded: false, error: '' })
+  const [turn, setTurn] = useState(0)
+  const reload = useCallback(() => setTurn((t) => t + 1), [])
   useEffect(() => {
     let stop = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let asking = false
     const load = async () => {
+      clearTimeout(timer)
+      if (asking || document.visibilityState === 'hidden') return
+      asking = true
       try {
-        const answer = await fetchHome(attention)
+        const answer = await fetchHome(attention, since)
         if (!stop) setState({ clusters: answer.clusters, attention: answer.attention, loaded: true, error: '' })
       } catch (e) {
         if (!stop) setState((s) => ({ ...s, loaded: true, error: e instanceof Error ? e.message : String(e) }))
       }
+      asking = false
       if (!stop) timer = setTimeout(() => void load(), every)
     }
+    const seen = () => void load()
     void load()
+    document.addEventListener('visibilitychange', seen)
     return () => {
       stop = true
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', seen)
     }
-  }, [attention, every])
-  return state
+  }, [attention, since, every, turn])
+  return { ...state, reload }
 }

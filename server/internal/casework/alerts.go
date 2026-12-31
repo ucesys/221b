@@ -157,6 +157,8 @@ type alertNet struct {
 	since  map[string]time.Time
 	opened map[string]string
 	looked time.Time
+	// crit are the critical alerts of the last look, for OpensCaseAt.
+	crit map[string]jobs.Alert
 }
 
 // netForget is how long without a look the memory is let go: this
@@ -199,6 +201,7 @@ func (s *Service) WatchAlerts(ctx context.Context, read func() []jobs.Alert) {
 	}
 	var due []string
 	s.mu.Lock()
+	s.net.crit = crit
 	for k := range s.net.since {
 		if _, ok := crit[k]; !ok {
 			delete(s.net.since, k)
@@ -263,6 +266,50 @@ func (s *Service) WatchAlerts(ctx context.Context, read func() []jobs.Alert) {
 		// The case covers it from now on, for the rest of this look too.
 		delete(covers, a.Cluster)
 	}
+}
+
+// OpensCaseAt says when the safety net opens a case for each critical alert
+// of a cluster by itself (HM-09), by the alert's key, from its own clock:
+// that starts at its first look, and with a new leader again, so it is not
+// when the alert began. An alert is left out when the option is 0, when a
+// case covers it (cov, the cluster's AlertCovers), when the net handled it
+// in this occurrence or a diagnosis concluded on it, and when it waits for
+// its node's case (CF-117). On a replica that does not lead nothing is
+// known, and nothing is said.
+func (s *Service) OpensCaseAt(ctx context.Context, cluster string, cov AlertCovers) map[string]time.Time {
+	after := s.settings(ctx).AlertAfter()
+	if after == 0 {
+		return nil
+	}
+	type waiting struct {
+		a  jobs.Alert
+		at time.Time
+	}
+	var list []waiting
+	s.mu.Lock()
+	if now := s.now(); now.Sub(s.net.looked) <= netForget && !now.Before(s.net.looked) {
+		down := map[string]bool{}
+		for _, a := range s.net.crit {
+			if a.Cluster == cluster && a.Kind == "node" && NodeDownStatus(a.Status) {
+				down[a.Name] = true
+			}
+		}
+		for k, a := range s.net.crit {
+			since, ok := s.net.since[k]
+			if _, opened := s.net.opened[k]; a.Cluster != cluster || !ok || opened || a.Kind == "pod" && down[a.Node] {
+				continue
+			}
+			list = append(list, waiting{a, since.Add(after)})
+		}
+	}
+	s.mu.Unlock()
+	out := map[string]time.Time{}
+	for _, w := range list {
+		if len(cov.For(w.a.Key, w.a.CaseObject())) == 0 && !s.concluded(ctx, w.a) {
+			out[w.a.Key] = w.at
+		}
+	}
+	return out
 }
 
 // concluded says whether a diagnosis concluded on an alert as it is now

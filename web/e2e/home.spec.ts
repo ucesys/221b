@@ -1,12 +1,13 @@
-// The home page (asked at the Phase 4 review; a dashboard since MX-59): the
-// landing page, reached from the logo, with what needs attention across
-// the clusters and a strip of their health. Each cluster's card with its
+// Home (docs/home.md): the landing page, reached from the logo, with one
+// row for each problem, ending in the one step this person may take, and
+// the clusters. Each cluster's card with its
 // figures is on its connection page; adding and editing clusters is
 // Administration › Clusters'.
 import AxeBuilder from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { APIRequestContext, Page } from '@playwright/test'
 import { expect, test } from './test'
-import { cluster, consoleNode, healthyWorkers, nodeRows, snapshot } from './cluster'
+import type { AlertCovers } from '../src/api/casework'
+import { cluster, consoleNode, healthyWorkers, inKind, nodeRows, podCrashing, podRows, snapshot } from './cluster'
 import { E2E_PASSWORD, E2E_VIEWER, signInAs } from './accounts'
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
@@ -24,38 +25,49 @@ async function violations(page: Page): Promise<string[]> {
   )
 }
 
-const section = (page: Page, id: string) => page.locator(`[data-testid=home-section][data-section=${id}]`)
+const SAME = { 'Sec-Fetch-Site': 'same-origin' }
+const HOME = /\/api\/v1\/home\?attention=1(&|$)/
+const rows = (page: Page) => page.getByTestId('home-row')
 
-test('the console opens on the home page, with what needs attention and a strip of the clusters (MX-59)', async ({ page }) => {
+interface Row {
+  key: string
+  title: string
+  objects: { kind: string; namespace?: string; name: string }[]
+  counts: { alerts?: number }
+  step: { do: string; alerts?: { key: string }[] }
+}
+interface Attention {
+  problems: Row[]
+  unread: { what: string }[]
+  total: number
+}
+
+async function attentionOf(request: APIRequestContext): Promise<Attention> {
+  const res = await request.get('/api/v1/home?attention=1')
+  expect(res.status(), await res.text()).toBe(200)
+  return ((await res.json()) as { attention: Attention }).attention
+}
+
+/** Closes the open cases that cover an alert, so it starts with none. */
+async function closeCovering(request: APIRequestContext, key: string, object: string) {
+  const covers = (await (await request.get('/api/v1/aiops/alert-cases?cluster=local')).json()) as AlertCovers
+  const ids = new Set([...(covers.alerts[key] ?? []), ...(covers.objects[object.toLowerCase()] ?? [])].map((c) => c.id))
+  for (const id of ids) await request.post(`/api/v1/aiops/cases/${id}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })
+}
+
+test('the console opens on the home page, headed by what needs attention, with the clusters (HM-12)', async ({ page, request }) => {
   await page.goto('/')
   await expect(page.getByTestId('home')).toBeVisible()
   await expect(page).toHaveTitle(/^Home · 221B/)
-  const tile = page.locator('[data-testid=home-tile][data-cluster=local]')
-  await expect(tile).toBeVisible()
-  await expect(tile).toHaveAttribute('data-health', /^(ok|warn|err)$/)
-  // The cards and bars are the cluster page's now.
-  await expect(page.getByTestId('home-card')).toHaveCount(0)
-  await expect(page.getByTestId('home-add')).toHaveCount(0)
-
-  // The sections everyone has, each counted or saying why not, and linking its page.
-  for (const [id, href] of [
-    ['alerts', '#/observability/alerts'],
-    ['anomalies', '#/observability/anomalies?risk=any'],
-    ['warnings', '#/observability/anomalies?type=early-warning&risk=any'],
-    ['changes', '#/observability/timeline?show=changes'],
-  ] as const) {
-    const s = section(page, id)
-    await expect(s).toBeVisible({ timeout: 30_000 })
-    await expect(s).toHaveAttribute('data-state', /^(ready|off|failed)$/)
-    await expect(s.getByTestId('home-section-all')).toHaveAttribute('href', href)
-    if ((await s.getAttribute('data-state')) === 'ready') await expect(s.getByTestId('home-section-count')).toHaveText(/^\d+$/)
-  }
-  // A SuperAdmin's: cases waiting, the proposed changes for their approval, today's spend.
-  for (const id of ['cases', 'proposals', 'spend']) await expect(section(page, id)).toBeVisible()
-  await expect(page.getByTestId('home-manage')).toHaveAttribute('href', '#/admin/clusters')
-
-  // A tile opens its cluster on its first tab: Nodes, since Alerts moved.
-  await tile.click()
+  await expect(page.getByTestId('home-headline')).toHaveText(/^(\d+ urgent problems?( on production|, \d+ on production)?|\d+ things? needs? attention|All quiet|Nothing found, but not everything could be read)$/, { timeout: 30_000 })
+  await expect(page.getByTestId('home-newline')).toHaveText(/ in the last 24 hours\.$| since you were last here, .*\.$/)
+  const a = await attentionOf(request)
+  await expect(page.getByTestId('home-count')).toHaveText(String(a.total))
+  const line = page.locator('[data-testid=home-tile][data-cluster=local]')
+  await expect(line).toBeVisible()
+  await expect(line).toHaveAttribute('data-health', /^(ok|warn|err)$/)
+  // A cluster opens on its first tab: Nodes, since Alerts moved.
+  await line.click()
   await expect(page).toHaveURL(/#\/nodes$/)
 
   // The logo leads back home from any tab; #/home is the same page.
@@ -66,64 +78,163 @@ test('the console opens on the home page, with what needs attention and a strip 
   await expect(page.getByTestId('home')).toBeVisible()
   await expect(page.getByTestId('home-link')).toHaveAttribute('aria-current', 'page')
   await page.goto('/#/home')
-  await expect(page.getByTestId('home-strip')).toBeVisible()
+  await expect(page.getByTestId('home-needs')).toBeVisible()
 })
 
-test('an item’s object opens over the home page, which stays (MX-59)', async ({ page, request }) => {
-  // The simulated cluster has a pod crash-looping and a node or two in
-  // trouble; a kind cluster has nothing wrong, so a worker is cordoned: a
-  // node warning, which the history of alerts records within its 30 s and
-  // the home page reads every 15 s.
+test('a node that stops reporting is one row with the pods on it, and its object opens over Home (HM-01)', async ({ page, request }) => {
+  test.setTimeout(inKind ? 300_000 : 120_000)
   const skip = await consoleNode()
-  const node = healthyWorkers(await snapshot(request)).find((r) => r.name !== skip)?.name
-  if (node) await cluster.cordon(node, true)
+  const node = healthyWorkers(await snapshot(request)).find((r) => r.name !== skip)!.name
+  await cluster.stopKubelet(node)
   try {
+    const mine = async () => (await attentionOf(request)).problems.filter((p) => p.objects.some((o) => o.kind === 'Node' && o.name === node))
+    await expect.poll(async () => (await mine())[0]?.counts.alerts ?? 0, { timeout: inKind ? 180_000 : 60_000 }).toBeGreaterThan(1)
+    expect(await mine()).toHaveLength(1)
+    // No pod of that node has a row of its own.
     await page.goto('/')
-    const alerts = section(page, 'alerts')
-    await expect(alerts).toHaveAttribute('data-state', 'ready', { timeout: 30_000 })
-    const object = alerts.locator('[data-testid=home-item-object][data-peek]').first()
-    await expect(object).toBeVisible({ timeout: 60_000 })
-    const peek = (await object.getAttribute('data-peek'))!
-    await object.click()
-    await expect(page).toHaveURL(new RegExp(`#/\\?peek=${encodeURIComponent(peek).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))
+    const row = rows(page).filter({ has: page.getByTestId('home-row-object').filter({ hasText: `Node ${node}` }) })
+    if (await page.getByTestId('home-more').isVisible()) await page.getByTestId('home-more').click()
+    await expect(row).toHaveCount(1, { timeout: 30_000 })
+    await expect(row.getByTestId('home-row-meta')).toContainText(/\d+ alerts/)
+    await row.getByTestId('home-row-object').filter({ hasText: node }).click()
+    await expect(page).toHaveURL(new RegExp(`#/\\?peek=node%3A${node}$`))
     await expect(page.locator('[data-peek-pane] [role=dialog]')).toBeVisible()
     await expect(page.getByTestId('home')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page).toHaveURL(/#\/$/)
-    await expect(page.getByTestId('home-strip')).toBeVisible()
+    await expect(row).toBeVisible()
   } finally {
-    if (node) await cluster.cordon(node, false)
+    await cluster.startKubelet(node)
+    const covers = (await (await request.get('/api/v1/aiops/alert-cases?cluster=local')).json()) as AlertCovers
+    for (const c of covers.alerts[`node:${node}`] ?? []) await request.post(`/api/v1/aiops/cases/${c.id}/close`, { headers: SAME, data: { outcome: 'noAction', explanation: 'e2e: done' } })
   }
-  if (node) await expect.poll(async () => healthyWorkers(await snapshot(request)).some((r) => r.name === node), { timeout: 45_000 }).toBe(true)
+  await expect.poll(async () => healthyWorkers(await snapshot(request)).some((r) => r.name === node), { timeout: 90_000 }).toBe(true)
 })
 
-// MX-70: the home page's anomalies say Active or Past, as the Anomalies
-// page's State does; the server's answer, with its anomalies the API's
-// contract: an active one first, then a past one rated high.
-test('the home page tags each anomaly Active or Past (MX-70)', async ({ page }) => {
-  const at = new Date().toISOString()
-  await page.route(/\/api\/v1\/home\?attention=1$/, async (route) => {
-    const body = (await (await route.fetch()).json()) as { attention?: Record<string, unknown> }
-    body.attention = {
-      ...body.attention,
-      anomalies: {
-        state: 'ready',
-        count: 2,
-        by: { high: 1, medium: 1 },
-        items: [
-          { cluster: 'local', id: 'e2e-active', ref: 'A-401', type: 'anomaly', level: 'medium', tone: 'warn', text: 'Active connections flat at 200', at },
-          { cluster: 'local', id: 'e2e-past', ref: 'A-402', type: 'anomaly', level: 'high', tone: 'warn', text: 'Memory at its ceiling of 8 GiB', at, past: true },
-        ],
-      },
-    }
+test('Take it opens a case from the alert and gives it to the person, and the row stays open (HM-14)', async ({ page, request }) => {
+  test.setTimeout(inKind ? 300_000 : 120_000)
+  let pod: string
+  let cleanup = async () => {}
+  if (inKind) {
+    const crash = await cluster.crashLoop(await consoleNode())
+    pod = crash.pod
+    cleanup = crash.cleanup
+    await expect.poll(() => podCrashing(pod), { timeout: 120_000, intervals: [1000] }).toBe(true)
+  } else pod = podRows(await snapshot(request, ['pods'])).find((p) => p.status === 'CrashLoopBackOff')!.key
+  const [ns, name] = pod.split('/') as [string, string]
+  const key = `pod:${pod}`
+  try {
+    await closeCovering(request, key, `${ns}/Pod/${name}`)
+    let at: Row | undefined
+    await expect.poll(async () => (at = (await attentionOf(request)).problems.find((p) => p.step.do === 'take' && p.step.alerts?.some((x) => x.key === key)))?.key ?? '', { timeout: 60_000 }).not.toBe('')
+    await page.goto('/')
+    const row = page.locator(`[data-testid=home-row][data-key=${JSON.stringify(at!.key)}]`)
+    await expect(page.getByTestId('home-needs')).toBeVisible({ timeout: 30_000 })
+    if (await page.getByTestId('home-more').isVisible()) await page.getByTestId('home-more').click()
+    const title = row.getByTestId('home-row-title')
+    if ((await title.getAttribute('aria-expanded')) === 'false') await title.click()
+    await expect(row.getByTestId('home-step')).toHaveText('Take it')
+    await row.getByTestId('home-step').click()
+    const link = row.getByTestId('home-row-case').first()
+    await expect(link).toHaveText(/^C-\d+$/, { timeout: 20_000 })
+    const id = (await link.textContent())!
+    await expect(title).toHaveAttribute('aria-expanded', 'true')
+    await expect(row.getByTestId('home-row-meta')).toContainText('yours')
+    await expect(row.getByTestId('home-step')).toHaveText(`Open ${id}`)
+    const made = (await (await request.get(`/api/v1/aiops/cases/${id}`)).json()) as { assignee?: { id: string } }
+    const me = (await (await request.get('/api/v1/me')).json()) as { user?: { username: string } }
+    if (me.user?.username) expect(made.assignee?.id).toBe(me.user.username)
+    // It opens over Home, which stays.
+    await link.click()
+    await expect(page.getByTestId('case-drawer')).toContainText(id)
+    await expect(page.getByTestId('home')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('case-drawer')).toHaveCount(0)
+  } finally {
+    await closeCovering(request, key, `${ns}/Pod/${name}`)
+    await cleanup()
+  }
+})
+
+test('a refresh closes no row, moves no focus and scrolls nothing, and reads a case once (HM-13, HM-15)', async ({ page }) => {
+  const at = new Date(Date.now() - 3_600_000).toISOString()
+  const row = (key: string, severity: string, title: string, more: object = {}) => ({
+    key,
+    severity,
+    title,
+    lead: 'alert',
+    cluster: 'local',
+    clusterName: 'sim',
+    env: 'other',
+    objects: [{ kind: 'Pod', namespace: 'web', name: 'e2e-shop' }],
+    counts: { alerts: 1 },
+    began: at,
+    step: { do: 'open', kind: 'alert', id: key, why: 'No case yet' },
+    moments: [{ at, kind: 'alert', severity, text: title }],
+    ...more,
+  })
+  const kase = row('case/C-4001', 'medium', 'e2e: a case', { lead: 'case', ref: 'C-4001', cases: [{ id: 'C-4001', number: 4001, priority: 2 }], step: { do: 'open', kind: 'case', id: 'case/C-4001', ref: 'C-4001', why: 'Nobody has it' } })
+  const list = [...Array.from({ length: 7 }, (_, i) => row(`alert/local/e2e-${i}`, 'medium', `e2e row ${i}`)), kase]
+  let answers = 0
+  let cases = 0
+  await page.route(HOME, async (route) => {
+    const body = (await (await route.fetch()).json()) as { attention: object }
+    // A new urgent row comes above with the third answer.
+    if (++answers === 3) list.unshift(row('alert/local/e2e-new', 'high', 'e2e: the new one'))
+    body.attention = { ...body.attention, problems: list, total: list.length, urgent: answers >= 3 ? 1 : 0, production: 0, unread: [] }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
+  await page.route(/\/api\/v1\/aiops\/cases\/4001$/, async (route) => {
+    cases++
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ id: 'C-4001', number: 4001, title: 'e2e: a case', created: at, proposals: [], messages: [], analysis: { at, cause: 'e2e: the cause', confidence: 'likely', fix: { summary: 'e2e: the fix' } } }),
+    })
+  })
+  // Every 15 s, made quicker.
+  await page.clock.install()
   await page.goto('/')
-  const anomalies = section(page, 'anomalies')
-  await expect(anomalies.getByTestId('home-item')).toHaveCount(2, { timeout: 30_000 })
-  await expect(anomalies.getByTestId('home-item-phase')).toHaveText(['Active', 'Past'])
-  await expect(section(page, 'alerts').getByTestId('home-item-phase')).toHaveCount(0)
+  await expect(rows(page)).toHaveCount(8, { timeout: 30_000 })
+  await expect(rows(page).first().getByTestId('home-row-title')).toHaveAttribute('aria-expanded', 'true')
+  expect(cases).toBe(0)
+  const mine = page.locator('[data-testid=home-row][data-key="case/C-4001"]')
+  await mine.getByTestId('home-row-title').click()
+  await expect(mine.getByTestId('home-facts')).toContainText('e2e: the cause')
+  await expect(mine.getByTestId('home-facts')).toContainText('Troubleshooter, likely')
+  await mine.getByRole('link', { name: 'See its Timeline' }).focus()
+  const top = await page.evaluate(() => window.scrollY)
+  for (let i = 0; i < 3; i++) {
+    const was = answers
+    await page.clock.runFor(15_500)
+    await expect.poll(() => answers).toBeGreaterThan(was)
+  }
+  await expect(rows(page)).toHaveCount(9)
+  await expect(rows(page).first()).toContainText('e2e: the new one')
+  await expect(rows(page).first().getByTestId('home-row-title')).toHaveAttribute('aria-expanded', 'false')
+  await expect(mine.getByTestId('home-row-title')).toHaveAttribute('aria-expanded', 'true')
+  await expect(mine.getByRole('link', { name: 'See its Timeline' })).toBeFocused()
+  await expect(page.getByTestId('home-said')).toHaveText('New: e2e: the new one')
+  expect(cases).toBe(1)
+  // The page did not move what the person looks at: the browser may anchor
+  // the scroll to it, and nothing else scrolls.
+  const moved = (await page.evaluate(() => window.scrollY)) - top
+  expect(moved).toBeGreaterThanOrEqual(0)
   expect(await violations(page)).toEqual([])
+})
+
+test('Home at 390 pixels has no sideways scroll, and works by keyboard (HM-16)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expect(page.getByTestId('home-needs')).toBeVisible({ timeout: 30_000 })
+  const title = page.getByTestId('home-row-title').first()
+  await title.focus()
+  const was = await title.getAttribute('aria-expanded')
+  await page.keyboard.press('Enter')
+  await expect(title).toHaveAttribute('aria-expanded', was === 'true' ? 'false' : 'true')
+  await page.keyboard.press('Space')
+  await expect(title).toHaveAttribute('aria-expanded', was!)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
 })
 
 test('each cluster’s page has its card, with the figures the Nodes tab has (MX-59)', async ({ page, request }) => {
@@ -185,22 +296,11 @@ test('someone who may not change clusters reads them on Administration › Clust
     await expect(page.getByTestId('admin-refusal')).toHaveCount(0)
     await expect(page.getByTestId('home-add')).toHaveCount(0)
     await expect(page.getByTestId('home-edit')).toHaveCount(0)
-    // Home leaves out what their role does not open.
+    // Home offers them no deed: who only reads opens things, and no more.
     await page.goto('/#/')
-    await expect(section(page, 'alerts')).toBeVisible({ timeout: 30_000 })
-    await expect(section(page, 'proposals')).toHaveCount(0)
-    // Today's spend: the agents' is a SuperAdmin's, never theirs; the jobs'
-    // shows to whoever may read AIOps › Jobs: a SuperViewer may (kind's
-    // viewer), the simulator's viewer, of no role, may not.
-    if ((await page.request.get('/api/v1/jobs')).ok()) {
-      await expect(section(page, 'spend')).toBeVisible()
-      const home = (await (await page.request.get('/api/v1/home?attention=1')).json()) as { attention?: { spend?: { aiUSD?: number; jobsUSD?: number } } }
-      expect(home.attention?.spend?.aiUSD).toBeUndefined()
-      expect(home.attention?.spend?.jobsUSD).toBeDefined()
-    } else {
-      await expect(section(page, 'spend')).toHaveCount(0)
-    }
-    await expect(page.getByTestId('home-setup')).toHaveCount(0)
+    await expect(page.getByTestId('home-needs')).toBeVisible({ timeout: 30_000 })
+    for (const step of await page.getByTestId('home-step').all()) await expect(step).toHaveAttribute('data-do', 'open')
+    await expect(page.getByTestId('home-needs')).not.toContainText('approval')
   } finally {
     await page.context().close()
   }
@@ -211,7 +311,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript((t) => window.localStorage.setItem('221b.theme', JSON.stringify(t)), theme)
     await page.goto('/')
     await expect(page.locator('.rk')).toHaveAttribute('data-theme', theme)
-    await expect(section(page, 'alerts')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('home-needs')).toBeVisible({ timeout: 30_000 })
     expect(await violations(page)).toEqual([])
     await page.goto('/#/admin/clusters')
     await expect(page.locator('[data-testid=admin-cluster][data-cluster=local]')).toBeVisible()

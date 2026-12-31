@@ -1,14 +1,14 @@
 // What the home page says about each cluster: its health in a word, and
-// how much of its vCPU, memory and pod room is taken; and since MX-59 how
-// its dashboard words and links what needs attention.
+// how much of its vCPU, memory and pod room is taken; and how Home words
+// and links what needs attention (docs/home.md).
 
-import type { HomeCluster, HomeItem, HomeObject, HomeSection, HomeSpend, HomeUse } from '../api/home'
+import type { HomeAttention, HomeCluster, HomeObject, HomeProblem, HomeStep, HomeUse } from '../api/home'
 import type { Tone } from '../api/types'
 import { stateOf } from '../api/clusters'
-import { usd } from '../api/sherlock'
-import { fMem, fVCPU, nWord, pct, pctTxt } from './format'
-import { clusterObjectLink, type Peek, type PeekAttrs } from './peek'
-import { aiopsHref, clusterHref, LOCAL, observabilityHref } from './router'
+import { rowHref } from './anomalies'
+import { fMem, fmtHM, fmtShortDay, fmtWeekday, fVCPU, nWord, pct, pctTxt, sameDay } from './format'
+import { anomalyLink, caseLink, clusterObjectLink, type Peek, type PeekAttrs } from './peek'
+import { aiopsHref, clusterHref, clusterPageHref, LOCAL, observabilityHref, timelineHref } from './router'
 
 export interface Health {
   tone: Tone
@@ -139,9 +139,9 @@ export function podLine(c: HomeCluster): UseLine {
   return { label: 'Pods', reqPct: 0, usePct: p, useTone: tone(p), text: `${held} of ${c.pods.capacity} (${pctTxt(p)})`, tip: `Pods: ${held} on nodes that take ${c.pods.capacity}; ${c.pods.running} running${done}` }
 }
 
-// ---- The dashboard (MX-59) ----
+// ---- A cluster's line ----
 
-/** The one line a cluster's tile says when it is not healthy: a connection's state and why, or its first reason. */
+/** The one line a cluster's line says when it is not healthy: a connection's state and why, or its first reason. */
 export function stripReason(c: HomeCluster): string {
   const h = healthOf(c)
   if (h.tone === 'ok') return ''
@@ -183,7 +183,7 @@ function objectTabHref(cluster: string, o: HomeObject): string {
 }
 
 /**
- * The link of an item's object (MX-58, MX-59): over Home, in the object's
+ * The link of an item's object (MX-58): over Home, in the object's
  * own cluster, which Home's address then carries (#/c/<id>/home); on its
  * tab in its cluster for what has no pane.
  */
@@ -200,75 +200,195 @@ export function objectWords(o: HomeObject): string {
   return `${o.kind} ${o.namespace ? o.namespace + '/' : ''}${o.name}`
 }
 
-/** The sections, as the page names them, and what each says when it has nothing. */
-export type HomeSectionId = 'alerts' | 'anomalies' | 'warnings' | 'cases' | 'proposals' | 'changes'
+// ---- The heading ----
 
-export const SECTION_WORDS: Record<HomeSectionId, { title: string; none: string; all: string }> = {
-  alerts: { title: 'Alerts firing', none: 'Nothing is firing.', all: 'All alerts' },
-  anomalies: { title: 'Anomalies', none: 'No anomaly or trend needs attention.', all: 'All anomalies' },
-  warnings: { title: 'Early warnings', none: 'No early warning is active.', all: 'All early warnings' },
-  cases: { title: 'Cases waiting', none: 'No case waits.', all: 'The Inbox' },
-  proposals: { title: 'Waiting for your approval', none: 'No proposed change waits for you.', all: 'All proposed changes' },
-  changes: { title: 'Recent changes', none: 'Nothing changed in the last 6 hours.', all: 'The Timeline' },
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+
+/** A moment beside now: "17:52" today, "yesterday at 17:52", "Thu 17:52" within a week, "Dec 4, 17:52" else. */
+export function momentText(at: string | number, now: number): string {
+  const t = typeof at === 'number' ? at : Date.parse(at)
+  if (!Number.isFinite(t)) return ''
+  if (sameDay(t, now)) return fmtHM(t)
+  if (sameDay(t, now - DAY)) return `yesterday at ${fmtHM(t)}`
+  if (Math.abs(now - t) < 6 * DAY) return `${fmtWeekday(t)} ${fmtHM(t)}`
+  return `${fmtShortDay(t)}, ${fmtHM(t)}`
 }
 
-/** An anomaly's or an early warning's tag, as the Anomalies page's State column says it (MX-70): Active, or Past for one that ended and waits for a person's dismissal; none for another section's item. */
-export function itemPhase(id: HomeSectionId, it: Pick<HomeItem, 'past'>): { label: 'Active' | 'Past'; tone: string } | null {
-  if (id !== 'anomalies' && id !== 'warnings') return null
-  return it.past ? { label: 'Past', tone: 'mut' } : { label: 'Active', tone: 'info' }
+/** How long, in words: "50 minutes", "14 hours", "2 days". */
+export function spanText(ms: number): string {
+  const min = Math.max(0, Math.round(ms / MINUTE))
+  if (min < 1) return 'less than a minute'
+  if (min < 60) return nWord(min, 'minute', 'minutes')
+  if (min < 48 * 60) return nWord(Math.round(min / 60), 'hour', 'hours')
+  return nWord(Math.round(min / 60 / 24), 'day', 'days')
 }
 
-/** A section's count by tone, risk or whose, in words: "2 errors · 1 warning", "1 high · 3 medium", "1 yours". */
-export function byText(id: HomeSectionId, s: HomeSection): string {
-  const by = s.by ?? {}
+/** What the page is headed by, worked out from the rows and from what could not be read. */
+export function headline(a: HomeAttention): string {
+  if (a.urgent > 0) {
+    const what = nWord(a.urgent, 'urgent problem', 'urgent problems')
+    if (a.production === a.urgent) return `${what} on production`
+    return a.production > 0 ? `${what}, ${a.production} on production` : what
+  }
+  if (a.total > 0) return `${nWord(a.total, 'thing needs', 'things need')} attention`
+  return a.unread.length > 0 ? 'Nothing found, but not everything could be read' : 'All quiet'
+}
+
+/** The line under it: what is new since the person was last here; since is 0 on a first visit. */
+export function newLine(a: HomeAttention, since: number, now: number): string {
+  if (!since) return a.new > 0 ? `${a.new} began in the last 24 hours.` : 'Nothing began in the last 24 hours.'
+  const here = `since you were last here, ${momentText(since, now)}.`
+  return a.new > 0 ? `${a.new} new ${here}` : `Nothing new ${here}`
+}
+
+// ---- A row ----
+
+/** The shape before a row: a diamond is high, a ring medium, a half-filled ring a request. */
+export function markOf(p: Pick<HomeProblem, 'lead' | 'severity'>): { mark: 'err' | 'warn' | 'req'; label: string } {
+  if (p.lead === 'request' || p.lead === 'proposal') return { mark: 'req', label: 'Request' }
+  return p.severity === 'high' ? { mark: 'err', label: 'High' } : { mark: 'warn', label: 'Medium' }
+}
+
+const join = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : (parts[0] ?? ''))
+
+/** What a row holds, counted: "1 alert, 2 anomalies, 1 early warning and 1 change". */
+export function countsText(p: Pick<HomeProblem, 'counts'>): string {
+  const c = p.counts
   const parts: string[] = []
-  const say = (key: string, one: string, many = one) => {
-    const k = by[key] ?? 0
-    if (k > 0) parts.push(nWord(k, one, many))
-  }
-  switch (id) {
-    case 'alerts':
-    case 'warnings':
-      say('err', 'error', 'errors')
-      say('warn', 'warning', 'warnings')
-      break
-    case 'anomalies':
-      say('high', 'high')
-      say('medium', 'medium')
-      say('low', 'low')
-      say('none', 'not rated')
-      break
-    case 'cases':
-      say('mine', 'yours')
-      break
-  }
-  return parts.join(' · ')
+  if (c.alerts) parts.push(nWord(c.alerts, 'alert', 'alerts'))
+  if (c.anomalies) parts.push(nWord(c.anomalies, 'anomaly', 'anomalies'))
+  if (c.warnings) parts.push(nWord(c.warnings, 'early warning', 'early warnings'))
+  if (c.changes) parts.push(nWord(c.changes, 'change', 'changes'))
+  return join(parts)
 }
 
-/** Where a section's link leads: the page that lists all of it, as the count counts it. */
-export function sectionHref(id: HomeSectionId): string {
-  switch (id) {
-    case 'alerts':
-      return observabilityHref('alerts', [], {}, LOCAL)
-    case 'anomalies':
-      // Every risk, as the count counts them; the page hides the low ones by default.
-      return observabilityHref('anomalies', [], { risk: 'any' }, LOCAL)
-    case 'warnings':
-      return observabilityHref('anomalies', [], { type: 'early-warning', risk: 'any' }, LOCAL)
-    case 'cases':
-      return aiopsHref('inbox', [], { kind: 'case' })
-    case 'proposals':
-      return aiopsHref('inbox', [], { kind: 'proposal' })
-    case 'changes':
-      return observabilityHref('timeline', [], { show: 'changes' }, LOCAL)
+/** A case beside its number: "P1, yours", "P2, Dana Reyes has it", "P2". */
+export function caseWords(c: { priority: number; mine?: boolean; assignee?: string }): string {
+  return `P${c.priority}${c.mine ? ', yours' : c.assignee ? `, ${c.assignee} has it` : ''}`
+}
+
+/** What the button says. */
+export function stepLabel(s: HomeStep): string {
+  switch (s.do) {
+    case 'review':
+      return `Review ${s.kind === 'proposal' && s.ref ? s.ref : (s.what ?? 'it')}`
+    case 'check':
+      return 'Check connection'
+    case 'reply':
+      return 'Reply'
+    case 'take':
+      return 'Take it'
+    case 'decide':
+      return 'Decide'
+    case 'fix':
+      return 'See the fix'
+  }
+  return s.ref ? `Open ${s.ref}` : s.kind === 'connection' ? 'Open cluster' : s.kind === 'alert' ? 'Open alert' : 'Open'
+}
+
+/** The line under why: since when it waits, when it is due, or when 221B opens a case. */
+export function stepWhen(s: HomeStep, now: number): { text: string; late?: boolean } | null {
+  if (s.due) {
+    const left = Date.parse(s.due) - now
+    const what = s.dueWhat === 'reply' ? 'reply' : 'fix'
+    if (left < 0) return { text: `The ${what} is ${spanText(-left)} late`, late: true }
+    return { text: `A ${what} is due by ${momentText(s.due, now)}` }
+  }
+  if (s.opensAt) {
+    const at = Date.parse(s.opensAt)
+    return { text: at > now ? `221B opens one at ${momentText(s.opensAt, now)}` : '221B opens one in a moment' }
+  }
+  return s.since ? { text: spanText(now - Date.parse(s.since)) } : null
+}
+
+const rest = (id: string) => id.slice(id.indexOf('/') + 1)
+
+/** Where a thing opens: over the page what has a drawer, its page else. */
+export function thingLink(s: Pick<HomeStep, 'kind' | 'id' | 'ref'>): PeekAttrs {
+  const id = rest(s.id)
+  switch (s.kind) {
+    case 'case':
+      return caseLink(s.ref || id)
+    case 'proposal':
+      return { href: aiopsHref('inbox', ['proposal', id]) }
+    case 'request':
+      return { href: aiopsHref('inbox', ['approval', id]) }
+    case 'anomaly':
+      return anomalyLink('anomaly', id, rowHref({ type: 'anomaly', anomalyId: id, earlyWarningId: '' }))
+    case 'warning':
+      return anomalyLink('early-warning', id, rowHref({ type: 'early-warning', earlyWarningId: id }))
+    case 'connection':
+      return { href: clusterPageHref(id) }
+    case 'alert':
+      // Its drawer on Alerts, whose address knows a row as cluster/key.
+      return { href: observabilityHref('alerts', [], { cluster: id.slice(0, id.indexOf('/')), open: id }) }
   }
 }
 
-/** Today's spend in words, as far as the person sees it; '' while costs are hidden (CF-40). */
-export function spendText(s: HomeSpend, costs: boolean): string {
-  if (!costs) return ''
+/** The Timeline of a row's object, from an hour before the row began. */
+export function rowTimeline(p: Pick<HomeProblem, 'cluster' | 'objects' | 'began'>, now: number): string {
+  return timelineHref({ cluster: p.cluster ?? LOCAL, object: p.objects[0], from: Date.parse(p.began) - 60 * MINUTE, to: now })
+}
+
+/** Why a row is one: "One problem because C-41 holds PC-12, and the rest are on the workloads they name." '' for a row of one thing. */
+export function whyOne(p: Pick<HomeProblem, 'tied' | 'cases' | 'holds' | 'objects'>): string {
+  const tied = p.tied ?? []
+  if (!tied.length) return ''
+  const c = p.cases?.[0]?.id
   const parts: string[] = []
-  if (s.aiUSD !== undefined) parts.push(`${usd(s.aiUSD)} on AI` + (s.aiAsked ? ` (${nWord(s.aiAsked, 'request', 'requests')})` : ''))
-  if (s.jobsUSD !== undefined) parts.push(`${usd(s.jobsUSD)} by jobs` + (s.jobs ? ` (${nWord(s.jobs, 'job', 'jobs')})` : ''))
-  return parts.join(' · ')
+  if (tied.includes('node')) parts.push(p.objects.filter((o) => o.kind === 'Node').length > 1 ? 'these nodes went down together, and the rest are on them' : 'everything in it is on this node')
+  if (tied.includes('case') && c) parts.push(p.holds?.length ? `${c} holds ${join(p.holds)}` : `${c} covers what is in it`)
+  if (tied.includes('workload')) parts.push(parts.length ? 'the rest are on the workloads they name' : 'everything in it is on the same workload')
+  if (tied.includes('event')) parts.push(parts.length ? 'some began together, as one event of the cluster' : 'these began together, as one event of the cluster')
+  return parts.length ? `One problem because ${parts.join(', and ')}` : ''
+}
+
+/** What is only counted, each with the page that lists it. */
+export function lessLinks(a: Pick<HomeAttention, 'less' | 'elsewhere'>): { key: string; text: string; href: string }[] {
+  const out: { key: string; text: string; href: string }[] = []
+  for (const { what, count: k } of a.less) {
+    const add = (text: string, href: string) => out.push({ key: what, text, href })
+    switch (what) {
+      case 'alerts':
+        add(`${nWord(k, 'warning', 'warnings')} in Alerts`, observabilityHref('alerts', [], {}, LOCAL))
+        break
+      case 'covered':
+        add(`${nWord(k, 'alert', 'alerts')} of a case of P3 or P4`, observabilityHref('alerts', [], {}, LOCAL))
+        break
+      case 'acknowledged':
+        add(nWord(k, 'acknowledged alert', 'acknowledged alerts'), observabilityHref('alerts', [], {}, LOCAL))
+        break
+      case 'anomalies':
+        add(nWord(k, 'anomaly of low risk', 'anomalies of low risk'), observabilityHref('anomalies', [], { risk: 'any' }, LOCAL))
+        break
+      case 'warnings':
+        add(nWord(k, 'early warning', 'early warnings'), observabilityHref('anomalies', [], { type: 'early-warning', risk: 'any' }, LOCAL))
+        break
+      case 'cases':
+        add(`${nWord(k, 'P3 or P4 case', 'P3 or P4 cases')} in the Inbox`, aiopsHref('inbox', [], { kind: 'case' }))
+        break
+      case 'requests':
+        add(`${nWord(k, 'request', 'requests')} of yours ${k === 1 ? 'waits' : 'wait'}`, aiopsHref('inbox', [], { kind: 'approval' }))
+        break
+    }
+  }
+  if (a.elsewhere) out.push({ key: 'elsewhere', text: `${nWord(a.elsewhere, 'case', 'cases')} about other namespaces in the Inbox`, href: aiopsHref('inbox', [], { kind: 'case' }) })
+  return out
+}
+
+const UNREAD: Record<string, string> = {
+  cluster: 'It cannot be reached, so nothing of it is here',
+  alerts: 'Its alerts could not be read',
+  prometheus: 'Prometheus does not answer, so its alerts and anomalies are not here',
+  anomalies: 'Its anomalies could not be read',
+  changes: 'Its changes could not be read',
+  cases: 'The cases could not be read',
+  approvals: 'What waits for your approval could not be read',
+  history: 'The history of alerts could not be read, so when each began is not known',
+}
+
+/** What could not be read, in words, with why. */
+export function unreadText(u: { what: string; why: string }): string {
+  return `${UNREAD[u.what] ?? `Not read: ${u.what}`}: ${u.why.replace(/\.$/, '')}.`
 }

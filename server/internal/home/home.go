@@ -111,6 +111,8 @@ type Thing struct {
 	Waits bool
 	Own   bool
 	Does  string
+	// By is who asked for a request.
+	By string
 	// OpensAt is when the safety net opens a case for an alert (CF-78).
 	OpensAt time.Time
 	// Expect is what an early warning predicts.
@@ -186,6 +188,8 @@ type Problem struct {
 	// workload, event; Holds the changes that its case holds.
 	Tied  []string `json:"tied,omitempty"`
 	Holds []string `json:"holds,omitempty"`
+	// By is who asked for a request that starts the row.
+	By string `json:"by,omitempty"`
 	// SameCause are the cases an analysis says have the same cause.
 	SameCause []string `json:"sameCause,omitempty"`
 	// Pods is how many pods ran on the nodes that are down.
@@ -281,7 +285,7 @@ func Rows(things []Thing, changes []Change, p Person, now, since time.Time) Resu
 			out.New++
 		}
 	}
-	for _, what := range []string{"alerts", "acknowledged", "anomalies", "warnings", "cases", "requests"} {
+	for _, what := range []string{"alerts", "covered", "acknowledged", "anomalies", "warnings", "cases", "requests"} {
 		if less[what] > 0 {
 			out.Less = append(out.Less, Less{What: what, Count: less[what]})
 		}
@@ -290,7 +294,8 @@ func Rows(things []Thing, changes []Change, p Person, now, since time.Time) Resu
 }
 
 // countedAs is what a thing in no row is counted as; "" for a cluster that
-// cannot be reached, whose own line says it.
+// cannot be reached, whose own line says it, and for a change that waits
+// for others, which is not this person's news.
 func countedAs(t *Thing) string {
 	switch t.Kind {
 	case Case:
@@ -299,13 +304,20 @@ func countedAs(t *Thing) string {
 		if t.Acked {
 			return "acknowledged"
 		}
+		if t.Severity == High {
+			// Critical, but a case of P3 or P4 covers it.
+			return "covered"
+		}
 		return "alerts"
 	case Anomaly:
 		return "anomalies"
 	case Warning:
 		return "warnings"
 	case Proposal, Request:
-		return "requests"
+		// What they asked for; one that waits for others only ties.
+		if t.Own {
+			return "requests"
+		}
 	}
 	return ""
 }

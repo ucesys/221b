@@ -183,6 +183,12 @@ export function fmtShortDay(at: string | number | Date | null | undefined): stri
   return `${MONTHS[w.month - 1]} ${w.day}`
 }
 
+/** The day of the week, short: "Thu". */
+export function fmtWeekday(at: string | number | Date | null | undefined): string {
+  const d = parse(at)
+  return d ? WEEKDAYS[wallOf(d).weekday]!.slice(0, 3) : ''
+}
+
 /** A day in words: "Tuesday, December 1, 2026". */
 export function fmtLongDay(at: string | number | Date | null | undefined): string {
   const d = parse(at)

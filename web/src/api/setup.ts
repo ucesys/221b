@@ -67,11 +67,6 @@ export function shortWhere(where: string): string {
   return (parts[parts.length - 1] ?? first).trim()
 }
 
-/** The step to do next, if any. */
-export function nextStep(v: SetupView): SetupStep | undefined {
-  return v.steps.find((s) => s.id === v.next)
-}
-
 /**
  * The checklist for a SuperAdmin (enabled), read again every minute and
  * whenever another view changes it.

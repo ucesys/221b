@@ -239,6 +239,16 @@ func targetPlace(t string) (place, bool) {
 	return place{kind: kind, name: rest}, true
 }
 
+// Target reads what a plan says it acts on ("deployment shop/web", "node
+// worker-7") as an object; false for what is no object of a cluster's.
+func Target(t string) (firetest.Object, bool) {
+	p, ok := targetPlace(t)
+	if !ok || p.kind == kindRelease {
+		return firetest.Object{}, false
+	}
+	return firetest.Object{Kind: p.kind, Namespace: p.ns, Name: p.name}, true
+}
+
 // caseObjectPlace reads a case's object as the console writes it:
 // "shop/Pod/web-1", "Node/worker-002", "shop/StatefulSet/engine"; false
 // for an object in words.

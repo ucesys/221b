@@ -53,6 +53,8 @@ type approvalRow struct {
 	// Request is what a console change asks for, for its drawer to show
 	// (AI-35).
 	Request *adminRequest `json:"request,omitempty"`
+	// targets are the objects a Watson command acts on, for Home's rows.
+	targets []string
 }
 
 // adminRequest is what a console change that waits for a second
@@ -137,8 +139,46 @@ func (s *Server) getApprovals(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusForbidden, "Only a SuperAdmin sees what waits for approval.")
 		return
 	}
+	pending, decided, err := s.approvals(r)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	at := func(t *time.Time) time.Time {
+		if t == nil {
+			return time.Time{}
+		}
+		return *t
+	}
+	sort.SliceStable(pending, func(i, j int) bool { return at(pending[i].RequestedAt).Before(at(pending[j].RequestedAt)) })
+	// The decisions newest first, then by kind and id, one order every
+	// time, so their pages never overlap (owner-4).
+	sort.SliceStable(decided, func(i, j int) bool {
+		a, b := at(decided[i].ApprovedAt), at(decided[j].ApprovedAt)
+		if !a.Equal(b) {
+			return a.After(b)
+		}
+		if decided[i].Kind != decided[j].Kind {
+			return decided[i].Kind < decided[j].Kind
+		}
+		return decided[i].ID+decided[i].What > decided[j].ID+decided[j].What
+	})
+	total := len(decided)
+	limit, offset := pageArgs(r.URL.Query(), approvalsKept, approvalsMaxPage)
+	decided = pageSlice(decided, limit, offset)
+	// What waits is listed whole on every page; Total counts the decided
+	// rows, which the pages are of.
+	answerJSON(w, r, struct {
+		Items []approvalRow `json:"items"`
+		Total int           `json:"total"`
+	}{Items: append(append([]approvalRow{}, pending...), decided...), Total: total})
+}
+
+// approvals are the rows of the approvals, those that wait and those that
+// were decided, for a SuperAdmin: the Inbox lists them, and Home has those
+// that wait for the person.
+func (s *Server) approvals(r *http.Request) (pending, decided []approvalRow, err error) {
 	me := s.automationWho(r)
-	var pending, decided []approvalRow
 	names := map[string]string{}
 	wc := s.watsonClusters()
 	for _, c := range wc {
@@ -148,16 +188,14 @@ func (s *Server) getApprovals(w http.ResponseWriter, r *http.Request) {
 		mayApprove := map[string]bool{}
 		waiting, err := st.ToApprove(r.Context(), me)
 		if err != nil {
-			jsonError(w, http.StatusInternalServerError, err.Error())
-			return
+			return nil, nil, err
 		}
 		for _, p := range waiting {
 			mayApprove[fmt.Sprintf("%s/%d", p.Script, p.Version)] = true
 		}
 		scripts, err := st.Scripts(r.Context())
 		if err != nil {
-			jsonError(w, http.StatusInternalServerError, err.Error())
-			return
+			return nil, nil, err
 		}
 		for _, sc := range scripts {
 			for _, v := range sc.Versions {
@@ -203,8 +241,7 @@ func (s *Server) getApprovals(w http.ResponseWriter, r *http.Request) {
 		}
 		changes, err := st.AllChanges(r.Context())
 		if err != nil {
-			jsonError(w, http.StatusInternalServerError, err.Error())
-			return
+			return nil, nil, err
 		}
 		for _, c := range changes {
 			fleet := c.FleetName
@@ -246,8 +283,7 @@ func (s *Server) getApprovals(w http.ResponseWriter, r *http.Request) {
 		s.expireWaitingRuns(r)
 		runs, err := st.WaitingRuns(r.Context(), "")
 		if err != nil {
-			jsonError(w, http.StatusInternalServerError, err.Error())
-			return
+			return nil, nil, err
 		}
 		for _, q := range runs {
 			row := approvalRow{Kind: approvalRun, What: q.What(), Cluster: q.Cluster, ClusterName: names[q.Cluster], RequestedBy: q.By.Name, RequestedAt: timeRef(q.At), Script: q.Script, Version: q.Version, Fleet: q.Fleet, ID: strconv.Itoa(q.ID), Run: q.Run}
@@ -285,6 +321,9 @@ func (s *Server) getApprovals(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				row := approvalRow{Kind: approvalCommand, What: it.Line, Cluster: c.ID, ClusterName: c.Name, RequestedBy: it.Requester.Name, RequestedAt: timeRef(it.Created), ID: it.ID}
+				if it.Plan != nil {
+					row.targets = it.Plan.Targets
+				}
 				mine := who.User != "" && it.Requester.User == who.User
 				switch {
 				case it.Status == watson.StatusPending:
@@ -310,36 +349,7 @@ func (s *Server) getApprovals(w http.ResponseWriter, r *http.Request) {
 	sess, _ := auth.SessionFrom(r.Context())
 	reqPending, reqDecided, err := s.twoPersonRows(r.Context(), sess)
 	if err != nil {
-		jsonError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, nil, err
 	}
-	pending, decided = append(pending, reqPending...), append(decided, reqDecided...)
-	at := func(t *time.Time) time.Time {
-		if t == nil {
-			return time.Time{}
-		}
-		return *t
-	}
-	sort.SliceStable(pending, func(i, j int) bool { return at(pending[i].RequestedAt).Before(at(pending[j].RequestedAt)) })
-	// The decisions newest first, then by kind and id, one order every
-	// time, so their pages never overlap (owner-4).
-	sort.SliceStable(decided, func(i, j int) bool {
-		a, b := at(decided[i].ApprovedAt), at(decided[j].ApprovedAt)
-		if !a.Equal(b) {
-			return a.After(b)
-		}
-		if decided[i].Kind != decided[j].Kind {
-			return decided[i].Kind < decided[j].Kind
-		}
-		return decided[i].ID+decided[i].What > decided[j].ID+decided[j].What
-	})
-	total := len(decided)
-	limit, offset := pageArgs(r.URL.Query(), approvalsKept, approvalsMaxPage)
-	decided = pageSlice(decided, limit, offset)
-	// What waits is listed whole on every page; Total counts the decided
-	// rows, which the pages are of.
-	answerJSON(w, r, struct {
-		Items []approvalRow `json:"items"`
-		Total int           `json:"total"`
-	}{Items: append(append([]approvalRow{}, pending...), decided...), Total: total})
+	return append(pending, reqPending...), append(decided, reqDecided...), nil
 }

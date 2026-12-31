@@ -204,7 +204,7 @@ for (const width of WIDTHS) {
       await expect(page.getByTestId('home-strip')).toBeVisible()
       await expectHidden(page)
       const go = await hold(page, /\/api\/v1\/home(\?|$)/)
-      // The home page is read again every 15 seconds, with its sections (MX-59).
+      // The home page is read again every 15 seconds, with what needs attention.
       await page.waitForRequest(/\/api\/v1\/home(\?|$)/, { timeout: 25_000 })
       await page.waitForTimeout(2500)
       await expectHidden(page)
