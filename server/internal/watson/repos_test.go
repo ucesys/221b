@@ -32,8 +32,8 @@ spec:
 
 func chartRegistry(t *testing.T) (*repotest.Registry, *apps.Repos) {
 	t.Helper()
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	f := repotest.New()
 	t.Cleanup(f.Close)
 	f.Add("shop", "1.0.0", map[string]string{"values.yaml": "replicas: 1\nimage: nginx:1.25\n", "templates/deployment.yaml": repoDeployment})

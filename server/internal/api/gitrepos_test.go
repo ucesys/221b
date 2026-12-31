@@ -28,8 +28,8 @@ import (
 // while used, which the audit log keeps; a Viewer neither reads nor
 // changes the list.
 func TestGitRepositoriesInSettingsRepositories(t *testing.T) {
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	raw := appstest.Store(t)
 	creds := credentials.New(credentials.Options{})
 	repos := apps.NewRepos(apps.RepoOptions{Credentials: creds})

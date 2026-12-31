@@ -56,8 +56,8 @@ func serveCommits(t *testing.T, dir string) {
 
 func pinSetup(t *testing.T, o Options) (*Service, Cluster, apps.Store) {
 	t.Helper()
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	store := appstest.Store(t)
 	o.Apps = store
 	svc, cl, _, _, _ := setup(t, o)
@@ -314,8 +314,8 @@ func TestACordonCardSaysItCouldNotReadThePodsAndStaysValid(t *testing.T) {
 }
 
 func TestADeployCardStillPinsWhenTheReleaseCannotBeRead(t *testing.T) {
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	svc, cl, _, _, _ := setup(t, Options{Apps: appstest.Store(t)})
 	forbidding(t, &cl, func(r *http.Request) bool { return strings.Contains(r.URL.Path, "/secrets") })
 	repo := gitChart(t)

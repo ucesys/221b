@@ -78,8 +78,8 @@ func TestTrustingACertificateThroughTheAPI(t *testing.T) {
 // The same for a repository of Administration › Settings › Repositories:
 // the list shows the pin to a SuperAdmin.
 func TestTrustingARepositorysCertificateThroughTheAPI(t *testing.T) {
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	f := repotest.New()
 	t.Cleanup(f.Close)
 	f.Add("shop", "1.0.0", map[string]string{"templates/cm.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n"})

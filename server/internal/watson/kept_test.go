@@ -19,8 +19,8 @@ import (
 // masked parameters it takes (check-27).
 func TestALineUncoversNothingTheApplicationKeeps(t *testing.T) {
 	debugPanics = true
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	tg, _ := simTarget(t)
 	store := appstest.Store(t)
 	tg.Cluster, tg.Apps = "local", store

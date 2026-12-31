@@ -64,7 +64,7 @@ func (r *Repos) Known(ctx context.Context, src Source, saved *Source) (Source, b
 
 func (r *Repos) known(ctx context.Context, src Source, saved *Source) (bool, error) {
 	u, err := url.Parse(strings.Replace(src.Repo, "oci://", "https://", 1))
-	if err != nil || checkAllowed(u) != nil || u.Hostname() != "" && refusedName(u.Hostname()) && !AllowLocalRepos {
+	if err != nil || checkAllowed(u) != nil || u.Hostname() != "" && refusedName(u.Hostname()) && !AllowLocalRepos.Load() {
 		return false, nil
 	}
 	if saved != nil && src.Kind != KindHelm && SameRepo(src, *saved) && (src.Kind != KindOCI || src.ChartRef() == saved.ChartRef()) {

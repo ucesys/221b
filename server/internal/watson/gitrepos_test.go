@@ -19,8 +19,8 @@ import (
 // --credential other than the repository's.
 func TestHelmGitTakesARepositoryByName(t *testing.T) {
 	debugPanics = true
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	ctx := context.Background()
 	tg, _ := simTarget(t)
 	creds := credentials.New(credentials.Options{})

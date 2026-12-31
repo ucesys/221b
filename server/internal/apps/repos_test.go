@@ -18,8 +18,8 @@ const cmTemplate = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Rele
 
 func newRepos(t *testing.T, f *repotest.Registry) *Repos {
 	t.Helper()
-	AllowLocalRepos = true
-	t.Cleanup(func() { AllowLocalRepos = false })
+	AllowLocalRepos.Store(true)
+	t.Cleanup(func() { AllowLocalRepos.Store(false) })
 	return NewRepos(RepoOptions{Client: f.Client(), Credentials: credentials.New(credentials.Options{})})
 }
 

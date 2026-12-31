@@ -19,8 +19,8 @@ import (
 
 func allowLocal(t *testing.T) {
 	t.Helper()
-	AllowLocalRepos = true
-	t.Cleanup(func() { AllowLocalRepos = false })
+	AllowLocalRepos.Store(true)
+	t.Cleanup(func() { AllowLocalRepos.Store(false) })
 }
 
 func allowHosts(t *testing.T, hosts ...string) {

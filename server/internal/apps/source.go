@@ -17,6 +17,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -107,7 +108,7 @@ var chartPath = regexp.MustCompile(`^[A-Za-z0-9._+@][A-Za-z0-9._+@-]*(/[A-Za-z0-
 // AllowLocalRepos lets a repository be a directory on the server's own
 // disk: for tests, which clone a repository they made. Never set by the
 // server.
-var AllowLocalRepos bool
+var AllowLocalRepos atomic.Bool
 
 // Normalize cleans a source as typed and says what is wrong with it: the
 // repository must be an HTTPS URL (github.com/org/app is completed) on a
@@ -146,7 +147,7 @@ func GitAddress(raw string) (string, error) {
 	if repo == "" {
 		return "", errors.New("name the repository, as https://github.com/org/app")
 	}
-	if AllowLocalRepos && strings.HasPrefix(repo, "/") {
+	if AllowLocalRepos.Load() && strings.HasPrefix(repo, "/") {
 		return path.Clean(repo), nil
 	}
 	if !strings.Contains(repo, "://") {
@@ -247,10 +248,10 @@ func RepoURL(kind, raw string) (string, error) {
 			raw = "https://" + raw
 		}
 		u, err := url.Parse(raw)
-		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !(u.Scheme == "https" || AllowLocalRepos && u.Scheme == "http") {
+		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !(u.Scheme == "https" || AllowLocalRepos.Load() && u.Scheme == "http") {
 			return "", errors.New("a Helm repository's address is an https:// URL without a user, query or fragment")
 		}
-		if refusedName(u.Hostname()) && !AllowLocalRepos {
+		if refusedName(u.Hostname()) && !AllowLocalRepos.Load() {
 			return "", errHostRefused
 		}
 		u.Path = strings.TrimSuffix(strings.TrimSuffix(u.Path, "/index.yaml"), "/")
@@ -265,7 +266,7 @@ func RepoURL(kind, raw string) (string, error) {
 		if err != nil || u.Host == "" || u.User != nil || u.Path != "" || host == "" {
 			return "", errors.New("an OCI registry's address is oci://host[:port]/path")
 		}
-		if refusedName(u.Hostname()) && !AllowLocalRepos {
+		if refusedName(u.Hostname()) && !AllowLocalRepos.Load() {
 			return "", errHostRefused
 		}
 		if p != "" && !ociPath.MatchString(p) {

@@ -1025,10 +1025,10 @@ func (r *Repos) fetchIndex(ctx context.Context, repo Repository, secret string) 
 // › Credentials only under its endpoint (CR-04).
 func (r *Repos) helmGet(ctx context.Context, repo Repository, secret, target string, limit int64) ([]byte, error) {
 	u, err := url.Parse(target)
-	if err != nil || u.Host == "" || !(u.Scheme == "https" || AllowLocalRepos && u.Scheme == "http") {
+	if err != nil || u.Host == "" || !(u.Scheme == "https" || AllowLocalRepos.Load() && u.Scheme == "http") {
 		return nil, fmt.Errorf("%q is not an https:// address", target)
 	}
-	if refusedName(u.Hostname()) && !AllowLocalRepos {
+	if refusedName(u.Hostname()) && !AllowLocalRepos.Load() {
 		return nil, errHostRefused
 	}
 	base, _ := url.Parse(repo.URL)
@@ -1320,7 +1320,7 @@ func (r *Repos) ociGet(ctx context.Context, host, p, accept, scope string, repo 
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		name = h
 	}
-	if refusedName(name) && !AllowLocalRepos {
+	if refusedName(name) && !AllowLocalRepos.Load() {
 		return nil, errHostRefused
 	}
 	// Registries are reached over HTTPS only: a registry's credentials
@@ -1396,10 +1396,10 @@ func (r *Repos) signIn(ctx context.Context, challenge, scope string, repo Reposi
 	case "bearer":
 		realm := params["realm"]
 		u, err := url.Parse(realm)
-		if err != nil || u.Host == "" || !(u.Scheme == "https" || AllowLocalRepos && u.Scheme == "http") {
+		if err != nil || u.Host == "" || !(u.Scheme == "https" || AllowLocalRepos.Load() && u.Scheme == "http") {
 			return "", fmt.Errorf("the registry's token service %q is not an https:// address", realm)
 		}
-		if refusedName(u.Hostname()) && !AllowLocalRepos {
+		if refusedName(u.Hostname()) && !AllowLocalRepos.Load() {
 			return "", errHostRefused
 		}
 		q := u.Query()

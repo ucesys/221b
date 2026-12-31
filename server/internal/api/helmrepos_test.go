@@ -27,8 +27,8 @@ import (
 // from a repository's chart becomes a Watson card naming repo/chart and
 // its version.
 func TestHelmRepositoriesAndAnApplicationFromOne(t *testing.T) {
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	f := repotest.New()
 	t.Cleanup(f.Close)
 	f.User, f.Password = "reader", "hunter2-secret"

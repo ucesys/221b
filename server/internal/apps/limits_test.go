@@ -26,8 +26,8 @@ func withLimits(t *testing.T, set func(*apps.Limits)) {
 
 func localRepo(t *testing.T, files map[string]string) (string, *git.Repository) {
 	t.Helper()
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	dir := t.TempDir()
 	r, err := git.PlainInit(dir, false)
 	if err != nil {

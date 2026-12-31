@@ -28,8 +28,8 @@ import (
 // install when there is no release, and the one a saved source gets, read
 // no schema from outside the chart, and say its address (check-15).
 func TestTheAppsPageReadsNoSchemaFromOutside(t *testing.T) {
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	var read atomic.Int32
 	schemas := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		read.Add(1)

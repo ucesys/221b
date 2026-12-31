@@ -21,8 +21,8 @@ import (
 // nothing, so neither the render nor the diff carries the value; the
 // release's revision is the next one.
 func TestAnUpgradesRenderReadsNoSecretThroughLookup(t *testing.T) {
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	tg, _ := simTarget(t)
 	tg.Cluster = "local"
 	tg.Apps = appstest.Store(t)

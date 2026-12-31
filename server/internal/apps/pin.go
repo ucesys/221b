@@ -37,7 +37,7 @@ func httpsOf(repo Repository) string {
 // probe looks at the certificate a repository presents, with trust.
 func (r *Repos) probe(ctx context.Context, repo Repository, t certpin.Trust) (certpin.Cert, error) {
 	d := &net.Dialer{Timeout: 10 * time.Second, Control: checkConnect}
-	if AllowLocalRepos {
+	if AllowLocalRepos.Load() {
 		d.Control = nil
 	}
 	var base *x509.CertPool

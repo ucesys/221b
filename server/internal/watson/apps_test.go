@@ -88,8 +88,8 @@ spec:
 // removes the release and the record. The lines are what Parse accepts.
 func TestHelmInstallUpgradeAndUninstallFromGitAgainstTheSimulator(t *testing.T) {
 	debugPanics = true
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	tg, _ := simTarget(t)
 	tg.Cluster = "local"
 	store := appstest.Store(t)
@@ -184,8 +184,8 @@ func TestHelmInstallUpgradeAndUninstallFromGitAgainstTheSimulator(t *testing.T) 
 func appLines(t *testing.T, store apps.Store) func(line string) (string, int) {
 	t.Helper()
 	debugPanics = true
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	tg, _ := simTarget(t)
 	tg.Cluster, tg.Apps = "local", store
 	return func(line string) (string, int) {
@@ -332,8 +332,8 @@ func TestADeployOfAChartMissingAnEnabledDependencyIsRefused(t *testing.T) {
 // finds nothing, wherever a template puts it, Secret objects are left out,
 // and values that look like credentials are masked in any kind.
 func TestAHelmDryRunCannotCarrySecretValues(t *testing.T) {
-	apps.AllowLocalRepos = true
-	t.Cleanup(func() { apps.AllowLocalRepos = false })
+	apps.AllowLocalRepos.Store(true)
+	t.Cleanup(func() { apps.AllowLocalRepos.Store(false) })
 	tg, _ := simTarget(t)
 	tg.Cluster = "local"
 	tg.Apps = appstest.Store(t)

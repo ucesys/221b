@@ -311,7 +311,7 @@ func CheckSourceHost(ctx context.Context, address string) error {
 			return err
 		}
 	}
-	if AllowLocalRepos {
+	if AllowLocalRepos.Load() {
 		return nil
 	}
 	return CheckRepoHost(ctx, address)
