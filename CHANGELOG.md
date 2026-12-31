@@ -55,6 +55,7 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Fixed
 
+- **The evaluation's report says all that a run cost**: the agents Sherlock handed work to and the tasks in the console count too, as they always did in the console's own limits. Three of the agents' own test cases were wrong and are corrected, and a test that expects a refusal also reads one written with a curly apostrophe (*can’t*, *won’t*).
 - **A save of an application's values stops checking after 20 seconds**: the values are checked again with each saved command, which could take minutes for a very large file with thousands of credentials. The save is then refused, with what to do.
 - **Administration › AI › Issues saves only what was changed there**, so it no longer puts back a setting that someone else changed meanwhile.
 - **With *Hide application metrics from AI* on, an anomaly on open files goes to Wiggins, to a diagnosis and to Sherlock's list of anomalies without its figures**: they may be read from the application's own `process_open_fds`.

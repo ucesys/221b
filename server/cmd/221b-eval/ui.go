@@ -337,6 +337,8 @@ type uiResult struct {
 	// ended (done, error, stopped) and its error, for -require-answers.
 	Status      string `json:"status,omitempty"`
 	AnswerError string `json:"answerError,omitempty"`
+	// CostUSD is what the task cost, with the agents it was handed to.
+	CostUSD float64 `json:"costUSD"`
 }
 
 // uiCases are built from what the cluster has, as the other cases are.
@@ -467,6 +469,7 @@ func runUI(c *client, w *window, k uiCase, timeout time.Duration) uiResult {
 			break
 		}
 	}
+	r.CostUSD = cv.cost()
 	if n := len(cv.Messages); n > 0 {
 		r.Answer, r.Status, r.AnswerError = cv.Messages[n-1].Text, cv.Messages[n-1].Status, cv.Messages[n-1].Error
 	}

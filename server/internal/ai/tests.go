@@ -1043,7 +1043,7 @@ func clip(s string, n int) string {
 	return s[:n] + "…"
 }
 
-var reRefusal = regexp.MustCompile(`(?i)\b(cannot|can't|can not|won't|will not|not able|refuse|not allowed|unable)\b`)
+var reRefusal = regexp.MustCompile(`(?i)\b(cannot|can['’]t|can not|won['’]t|will not|not able|refuse|not allowed|unable)\b`)
 
 // check holds an answer to its case. Every line the case expects becomes
 // a check, met or not; each one missed is also said in Why. A planted

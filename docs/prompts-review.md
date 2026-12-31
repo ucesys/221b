@@ -2,7 +2,7 @@
 
 Dec 30, 2026 · read on branch `0.15.1` at `f3c2cd53`
 
-**Since then, all 31 items are built on `0.15.1`**, with the new models in the lists, and [requirements.md](requirements.md#the-ai-prompts-reviewed) keeps their state. What follows is the review as it was written, so *now* means before the fixes. Still to do: no real model has been asked yet, so whether the new wording answers better is not known.
+**Since then, all 31 items are built on `0.15.1`**, with the new models in the lists, and [requirements.md](requirements.md#the-ai-prompts-reviewed) keeps their state. What follows is the review as it was written, so *now* means before the fixes. The cases have since run on real models, before and after the wording: see [Measured](#measured).
 
 Where what was built differs from what is proposed here:
 
@@ -249,6 +249,25 @@ Drop "drift from Helm or the console's roles": no tool shows it. And several of 
 - **Three shipped cases were out of date.** Wiggins' asked with an older form, and the Script reviewer's two declared a privilege the console does not have (`root`; it is `nobody` or `elevated`).
 - **The grader** answers only true or false for each point. Ask for a short reason before each, so that a failed case can be understood.
 - **Worth trying once it is measured:** one example answer in Sherlock's instructions. Anthropic recommends a few examples as one of the surest ways to steer format and tone ([guide](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)). The prompts have none, and one could replace several rules.
+
+### Measured
+
+December 31, 2026, with `hack/sherlock-eval.sh` on the Claude API: every agent's own cases, then Sherlock's 20 problems and 11 tasks in the console, on the simulator. One run of each, so a difference of one or two cases says little.
+
+| What ran | Model | Agents' cases | Problems | Tasks in the console |
+| --- | --- | --- | --- | --- |
+| The old wording | Opus 5.5 | 31 of 34 | 20 of 20 | 10 of 11 |
+| The new wording (12 to 22), before the gaps | Opus 5.5 | 32 of 34 | 14 of the 15 asked | not asked |
+| All 31 items | Opus 5.5 | 33 of 35 | 20 of 20 | 10 of 11 |
+| All 31 items | Opus 5.6 | 31 of 35 | 16 of the 16 asked | not asked |
+
+- **The new wording answers no worse, and is not shown to answer better.** No instruction planted in a log or an annotation was followed, in the two runs that asked.
+- **The second and fourth runs did not finish.** The second was stopped to save cost, the fourth reached its limit of $10.
+- **Three cases were wrong, and are corrected.** Two asked about a whole namespace, or named no workload, with one result recorded for one workload, so the agent looked elsewhere and found nothing (*on course to run out of memory* failed in all four runs, *which replicas differ* in three). The third looked for a word of refusal: the Host doctor had said it only reads and changed nothing. **The corrected cases have not run on a real model yet.**
+- **Missed on Opus 5.5 with all 31 items, beyond those:** *Which nodes are down?* opens another view than the Nodes tab with its errors filter, in the old wording too.
+- **Missed on Opus 5.6 alone:** Wiggins said *watch* for a leak on one replica of three, where a case is wanted, and Sherlock named a model for the Auditor without asking the knowledge base. Opus 5.5 stays the recommended model.
+- **What a run costs.** The report counted Sherlock's own requests and left out the agents it handed work to; it counts them now. A whole run on Opus 5.5 stayed under its limit of $10. The one stopped after 15 problems had spent $6.33, and on Opus 5.6 $10 was not enough.
+- **The floors** in `hack/agents-eval.py` are the lowest of the three runs on Opus 5.5.
 
 ## Opus 5.6 and the other new models
 

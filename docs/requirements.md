@@ -1681,13 +1681,13 @@ It replaces the page of MX-59 and the card of GS-06; Getting started stays in th
 
 ## The AI prompts, reviewed
 
-Asked for on December 30, 2026, on `0.15.1` after the Home documents: a review of every prompt an agent or a job is sent, and of what is around them. [prompts-review.md](prompts-review.md) has the 31 items, PT-01 to PT-31 by their number there. All 31 are built on `0.15.1`; what is left is asking a real model, before and after the wording. [prompts-handover.md](prompts-handover.md) is how the work was handed over. The owner agreed the same day to the audit's severities (PT-13), put all six gaps into `0.15.1`, and gives the API key for measuring when it is asked for.
+Asked for on December 30, 2026, on `0.15.1` after the Home documents: a review of every prompt an agent or a job is sent, and of what is around them. [prompts-review.md](prompts-review.md) has the 31 items, PT-01 to PT-31 by their number there. All 31 are built on `0.15.1`, and the cases ran on real models before and after the wording ([what came of it](prompts-review.md#measured)). [prompts-handover.md](prompts-handover.md) is how the work was handed over. The owner agreed the same day to the audit's severities (PT-13), put all six gaps into `0.15.1`, and gives the API key for measuring when it is asked for.
 
 - [x] **1. What an agent is given, and what is done with its answer**: PT-01 to PT-11, PT-22, PT-25, PT-28 and PT-29
-- [ ] **2. Measuring**: the agents' own cases in the evaluation and cases for the jobs are built; the runs with a key are to come
-- [ ] **3. The answers' forms and the wording**: PT-12, PT-14 to PT-21 are built, the script review's verdict in a field of its own with them; the cases are to be run before and after
+- [x] **2. Measuring**: the agents' own cases in the evaluation, cases for the jobs, and the runs with a key on December 31, 2026, which set each agent's floor. Three cases corrected after them have not run on a real model yet
+- [x] **3. The answers' forms and the wording**: PT-12, PT-14 to PT-21, the script review's verdict in a field of its own with them. Before and after, the cases came out level
 - [x] **4. The audit's rules**: PT-13, an object and a usual severity for 33 of the 34, and `sa.token-automount` retired
 - [x] **5. The six gaps**: PT-24 (the guides on demand), PT-23, PT-26, PT-27, PT-31 and PT-30
-- [x] **6. The new models**: Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 in the lists, with their prices and default effort; Opus 5.5 stays the recommended one until the cases have run on 5.6
+- [x] **6. The new models**: Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 in the lists, with their prices and default effort; Opus 5.5 stays the recommended one: on 5.6 the cases came out no better, in a run its limit cut short
 
 They amend PM-C6, PM-J1d, PM-J5 and AU-20, and the order in which Wiggins' packet is cut (MX-46).

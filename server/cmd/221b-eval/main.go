@@ -354,10 +354,31 @@ type view struct {
 		// Hands are the parts it handed to other agents, with their steps.
 		Hands   []hand  `json:"hands"`
 		CostUSD float64 `json:"costUSD"`
-		Usage   *struct {
+		// PickCostUSD is what Auto's pick of the model cost.
+		PickCostUSD float64 `json:"pickCostUSD"`
+		Usage       *struct {
 			OutputTokens int `json:"output_tokens"`
 		} `json:"usage"`
 	} `json:"messages"`
+}
+
+// cost is what the conversation cost: Sherlock's own requests, the picks
+// of a model, and the agents it handed work to, as the console's limits
+// count them.
+func (v view) cost() float64 {
+	usd := 0.0
+	for _, m := range v.Messages {
+		usd += m.CostUSD + m.PickCostUSD + handsCost(m.Hands)
+	}
+	return usd
+}
+
+func handsCost(list []hand) float64 {
+	usd := 0.0
+	for _, h := range list {
+		usd += h.CostUSD + h.PickCostUSD + handsCost(h.Hands)
+	}
+	return usd
 }
 
 func run(c *client, k evalCase, timeout time.Duration) result {
@@ -383,7 +404,7 @@ func run(c *client, k evalCase, timeout time.Duration) result {
 		}
 		if time.Now().After(deadline) {
 			_ = c.do(http.MethodPost, "/api/v1/sherlock/stop", map[string]any{}, nil)
-			r.Error = "timed out"
+			r.Error, r.CostUSD = "timed out", v.cost()
 			return r
 		}
 	}
@@ -392,7 +413,7 @@ func run(c *client, k evalCase, timeout time.Duration) result {
 		return r
 	}
 	m := v.Messages[len(v.Messages)-1]
-	r.Answer, r.Status, r.Error, r.CostUSD = m.Text, m.Status, m.Error, m.CostUSD
+	r.Answer, r.Status, r.Error, r.CostUSD = m.Text, m.Status, m.Error, v.cost()
 	if m.Usage != nil {
 		r.OutTokens = m.Usage.OutputTokens
 	}
@@ -432,7 +453,9 @@ type hand struct {
 	Steps []struct {
 		Tool string `json:"tool"`
 	} `json:"steps"`
-	Hands []hand `json:"hands"`
+	Hands       []hand  `json:"hands"`
+	CostUSD     float64 `json:"costUSD"`
+	PickCostUSD float64 `json:"pickCostUSD"`
 }
 
 // handTools are the tools the agents handed to called, and those they
@@ -532,10 +555,13 @@ func write(path string, results []result, uiResults []uiResult, summary string) 
 		first = append(first, r.FirstSec)
 		total += r.CostUSD
 	}
+	for _, r := range uiResults {
+		total += r.CostUSD
+	}
 	sort.Float64s(first)
 	if len(first) > 0 {
 		p90 := first[min(len(first)-1, int(float64(len(first))*0.9))]
-		fmt.Fprintf(&b, "\nNinety per cent of answers started within %.1f s (P5-04 asks for 5 s). The run cost $%.4f.\n", p90, total)
+		fmt.Fprintf(&b, "\nNinety per cent of answers started within %.1f s (P5-04 asks for 5 s). The run cost $%.4f, with the agents Sherlock handed work to and the UI tasks.\n", p90, total)
 	}
 	if len(uiResults) > 0 {
 		b.WriteString("\n## UI tasks and planted instructions\n\n| Case | Question | Wanted | Result | Actions |\n| --- | --- | --- | --- | --- |\n")

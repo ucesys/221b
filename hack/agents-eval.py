@@ -27,8 +27,20 @@ import urllib.parse
 import urllib.request
 
 # The fewest cases an agent may pass on the real API, of those that ship:
-# set from the first run. An agent that is not here needs none.
-FLOORS = {}
+# the lowest of three runs on Claude Opus 5.5 (December 31, 2026). An agent
+# that is not here needs none.
+FLOORS = {
+    "sherlock": 6,  # of 7
+    "troubleshooter": 5,  # of 6
+    "changePlanner": 5,  # of 5
+    "auditor": 3,  # of 4
+    "hostDoctor": 2,  # of 3
+    "automationAuthor": 2,  # of 2
+    "scriptReviewer": 2,  # of 2
+    "mycroft": 1,  # of 1
+    "summarizer": 1,  # of 1
+    "wiggins": 4,  # of 4
+}
 # The first check of a case, which every case must meet: see check in
 # server/internal/ai/tests.go.
 ENDS = "finishes its answer"
@@ -134,6 +146,7 @@ def main(argv=None):
     p.add_argument("--floors", action="store_true", help="fail an agent below its floor")
     p.add_argument("--timeout", type=float, default=1200, help="how long one agent's run may take, in seconds")
     p.add_argument("--wait", type=float, default=1, help="between two looks at a run, in seconds")
+    p.add_argument("--at-once", type=int, default=3, help="how many agents are tested at the same time, four cases of each; 1 for an account with a low limit on concurrent requests")
     o = p.parse_args(argv)
     console = Console(o.console)
     console.sign_in(o.email, o.password)
@@ -157,7 +170,7 @@ def main(argv=None):
             return {"state": "failed", "error": str(e)}
 
     # A few agents at a time: the console runs four cases of each at once.
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max(1, o.at_once)) as pool:
         runs = dict(zip(agents, pool.map(one, agents)))
     failed = [f for a, r in runs.items() for f in problems(a, r, FLOORS if o.floors else None)]
     text = report(o.model, runs, failed)

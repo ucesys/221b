@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -38,6 +39,34 @@ func TestEveryAnswerFinishesUnderRequireAnswers(t *testing.T) {
 	}
 	if !strings.Contains(got[0], "400") || !strings.Contains(got[2], "400") {
 		t.Errorf("the lines say why: %v", got)
+	}
+}
+
+// A run's cost is all it spent, as the console's limits count it: the
+// agents Sherlock handed work to, theirs in turn, Auto's picks, and the UI
+// tasks, not Sherlock's own requests alone.
+func TestARunsCostHasTheAgentsHandedTo(t *testing.T) {
+	const conv = `{"busy":false,"messages":[{"role":"user","text":"why?"},{"role":"assistant","text":"db","status":"done","costUSD":0.1,"pickCostUSD":0.01,
+		"hands":[{"to":"troubleshooter","costUSD":0.2,"pickCostUSD":0.02,"hands":[{"to":"hostDoctor","costUSD":0.4}]}]}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(conv))
+			return
+		}
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	r := run(&client{base: srv.URL, http: srv.Client()}, evalCase{ID: "crash-loop", Question: "why?"}, 10*time.Second)
+	if r.Error != "" || r.CostUSD < 0.7299 || r.CostUSD > 0.7301 {
+		t.Fatalf("the case cost $%.4f (%s), want $0.7300", r.CostUSD, r.Error)
+	}
+	path := t.TempDir() + "/eval.md"
+	if err := write(path, []result{r}, []uiResult{{ID: "ui-nodes", Pass: true, CostUSD: 0.05}}, "Done."); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(b), "The run cost $0.7800") {
+		t.Errorf("the report's total leaves something out (%v):\n%s", err, b)
 	}
 }
 

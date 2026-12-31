@@ -21,6 +21,8 @@
 # with the console (hack/agents-eval.py, PT step 2): with the key it fails
 # below each agent's floor, without it every case must end with an answer.
 # DAILY_USD (10) is the most a run may spend, all agents together.
+# AT_ONCE (3) is how many agents are tested at the same time: 1 where the
+# API answers that too many requests run at once.
 #
 #   ANTHROPIC_API_KEY=... MODEL=claude-opus-5-5 hack/sherlock-eval.sh
 #   AGENTS=wiggins,auditor SHERLOCK=false hack/sherlock-eval.sh  # these agents' cases alone
@@ -106,7 +108,7 @@ if [ -n "${ANTHROPIC_API_KEY:-}" ]; then floors=(--floors); fi
 endstep
 step "Ask each agent its own test cases"
 python3 hack/agents-eval.py "http://127.0.0.1:$PORT" --model "$MODEL" --daily "${DAILY_USD:-10}" --monthly "${MONTHLY_USD:-100}" \
-  --agents "${AGENTS:-}" --report "$AGENTS_REPORT" "${floors[@]}" || status=$?
+  --at-once "${AT_ONCE:-3}" --agents "${AGENTS:-}" --report "$AGENTS_REPORT" "${floors[@]}" || status=$?
 endstep
 if [ "${SHERLOCK:-true}" = false ]; then
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$AGENTS_REPORT" ]; then cat "$AGENTS_REPORT" >> "$GITHUB_STEP_SUMMARY"; fi

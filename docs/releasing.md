@@ -25,7 +25,7 @@ Releases so far: **0.6.5** (Phase 6.5, `f789452`), **0.6.6** (Phase 6.6, `ad0b56
    AT_ONCE=1 MODEL=claude-opus-5-5 hack/sherlock-eval.sh
    ```
 
-   It asks every agent its own test cases and Sherlock the sample problems, spends at most `DAILY_USD` (10), and fails below an agent's floor (`FLOORS` in `hack/agents-eval.py`). An agent below its floor holds the release up: correct the wording, or the case when the case is wrong, and run its cases again (`AGENTS=<agent> SHERLOCK=false`). `AT_ONCE=1` is for a key whose organization may run few requests at once.
+   It asks every agent its own test cases and Sherlock the sample problems, spends at most `DAILY_USD` (10; a whole run on Opus 5.5 fits in it, one on Opus 5.6 did not), and fails below an agent's floor (`FLOORS` in `hack/agents-eval.py`). An agent below its floor holds the release up: correct the wording, or the case when the case is wrong, and run its cases again (`AGENTS=<agent> SHERLOCK=false`). `AT_ONCE=1` is for a key whose organization may run few requests at once.
 4. **Merge** it through a pull request; CI must pass, including the upgrade tests.
 5. **Tag the merge commit** on main and push the tag:
 
