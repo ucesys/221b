@@ -3223,6 +3223,62 @@ button.rk-gr:hover .rk-pname {
   text-decoration: underline;
   white-space: nowrap;
 }
+/* A request for approval over any page (IN-13): beside the toasts, above the dock. */
+.rk-asks {
+  position: fixed;
+  left: 16px;
+  bottom: calc(var(--dock-space) + 18px);
+  z-index: 70;
+  width: min(420px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+}
+.rk-asks-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rk-asks-text > span {
+  color: var(--fg2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-asks > .rk-btn {
+  flex: none;
+  text-decoration: none;
+}
+.rk-asks-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg2);
+  font-size: 18px;
+  line-height: 1;
+}
+.rk-asks-close:hover {
+  background: var(--surface2);
+}
+/* Where the two would meet, the request goes above a toast. */
+@media (max-width: 1500px) {
+  .rk-asks {
+    bottom: calc(var(--dock-space) + 70px);
+  }
+}
 /* A tab whose name carries a state: the Alerts tab while it has alerts. */
 .rk-tab[data-tone='err'],
 .rk-ddopt[data-tone='err'] {

@@ -1,4 +1,5 @@
 import { areaOf } from '../lib/alertsShown'
+import { NOTIFY_PREF, turnNotifyOn } from '../lib/asks'
 import { getPref, usePref } from '../lib/prefs'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { signOut } from '../api/auth'
@@ -220,6 +221,27 @@ function ThemeChoice({ theme, onTheme }: { theme: Theme; onTheme: (t: Theme) => 
   )
 }
 
+/** Whether this browser tells of a request for approval while the console is not in front (IN-13): off until the person turns it on. */
+function NotifyChoice({ onToast }: { onToast?: (msg: string) => void }) {
+  const [on, setOn] = usePref(NOTIFY_PREF, false)
+  return (
+    <button
+      className="rk-ddopt"
+      role="menuitemcheckbox"
+      aria-checked={on}
+      title="With the console in a tab behind, a notification of the browser says who asks for what kind of approval, never the command. For this browser."
+      onClick={() => {
+        if (on) setOn(false)
+        else void turnNotifyOn().then((why) => onToast?.(why || 'This browser now tells you of a request for approval while the console is in a tab behind.'))
+      }}
+      data-testid="approval-notify"
+    >
+      <input type="checkbox" checked={on} readOnly tabIndex={-1} aria-hidden="true" style={{ pointerEvents: 'none' }} />
+      Browser notification of approvals
+    </button>
+  )
+}
+
 /** The name of the highest role a person holds, for the account menu. */
 export function roleLabel(me: Me): string {
   const top = topRole((me.roles ?? []).map((role) => ({ role })))
@@ -370,6 +392,7 @@ function AccountMenu({ me, theme, onTheme, onToast }: { me: Me; theme: Theme; on
             <ReportItems onDone={() => setOpen(false)} />
             <div className="rk-ddsep" />
             <ThemeChoice theme={theme} onTheme={onTheme} />
+            {(me.admin || !!me.roles?.includes('admin')) && <NotifyChoice onToast={onToast} />}
             <div className="rk-ddsep" />
             <button className="rk-ddopt" role="menuitem" onClick={() => void signOut()} data-testid="signout">
               Sign out

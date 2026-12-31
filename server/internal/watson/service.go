@@ -353,7 +353,8 @@ func Exec(ctx context.Context, c *Command, t Target, out, errOut io.Writer, extr
 	return runKubectl(ctx, c, t, out, errOut, extra...)
 }
 
-// Subscribe follows the changes of a cluster's commands.
+// Subscribe follows the changes of a cluster's commands; of every
+// cluster's with "".
 func (s *Service) Subscribe(cluster string) *Sub {
 	sub := &Sub{Cluster: cluster, C: make(chan string, 256)}
 	s.mu.Lock()
@@ -381,7 +382,7 @@ func (s *Service) changedLocked(it *Item) {
 		s.endedLocked(it)
 	}
 	for sub := range s.subs {
-		if sub.Cluster != it.Cluster {
+		if sub.Cluster != "" && sub.Cluster != it.Cluster {
 			continue
 		}
 		select {
@@ -1337,6 +1338,21 @@ func (s *Service) Listed(cl Cluster, who Who) []Item {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	return out
+}
+
+// Waiting are the ids of the commands that change something and wait for
+// approval, on every cluster.
+func (s *Service) Waiting() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, it := range s.items {
+		if it.Change && it.Status == StatusPending {
+			out = append(out, it.ID)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 

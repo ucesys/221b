@@ -10,6 +10,7 @@
   "anomalies.spec.ts": 4.4,
   "app-values.spec.ts": 0.5,
   "apps.spec.ts": 0.6,
+  "asks.spec.ts": 0.2,
   "auth.spec.ts": 0.2,
   "automation.spec.ts": 3.1,
   "bulk.spec.ts": 0.5,

@@ -110,6 +110,7 @@ func (w *wiring) wireAPI() error {
 		AllowedHosts:            cfg.AllowedHosts,
 		Gauges:                  w.gauges,
 		Database:                w.databaseState,
+		OnNotice:                w.database.Subscribe, // what waits for approval, told at once (IN-13)
 	})
 	w.handler = handler
 	return nil

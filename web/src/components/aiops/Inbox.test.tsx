@@ -166,7 +166,7 @@ const page = (hash: string, me: Me = admin) => {
 describe('the Inbox as one table (IN-01 to IN-04)', () => {
   it('offers the kinds by role; findings are not a kind (wave 6)', () => {
     expect(kindsFor(casesAccess(admin, op))).toEqual(['case', 'proposal', 'approval', 'known', 'knowledge', 'rule'])
-    expect(kindsFor(casesAccess({ ...viewer, roles: ['admin'] }, { ...op, admin: false }))).toEqual(['case', 'known'])
+    expect(kindsFor(casesAccess({ ...viewer, roles: ['admin'] }, { ...op, admin: false }))).toEqual(['case', 'proposal', 'known'])
     expect(kindsFor(casesAccess({ ...viewer, roles: ['superViewer'] }, null))).toEqual(['case', 'proposal', 'knowledge'])
     expect(kindsFor(casesAccess(viewer, { ...op, operator: false, admin: false }))).toEqual(['case'])
   })
