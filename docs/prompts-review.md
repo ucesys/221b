@@ -1,8 +1,16 @@
 # The AI prompts, reviewed
 
-Dec 30, 2026 · branch `0.15.1` at `f3c2cd53` · nothing on the branch has changed
+Dec 30, 2026 · read on branch `0.15.1` at `f3c2cd53`
 
-The fixes for 24 of the 31 items are written and tested, as commits in `prompts-fixes.mbox` and `prompts-wording.mbox`. [prompts-handover.md](prompts-handover.md) says how to take them in and what is left.
+**Since then, all 31 items are built on `0.15.1`**, with the new models in the lists, and [requirements.md](requirements.md#the-ai-prompts-reviewed) keeps their state. What follows is the review as it was written, so *now* means before the fixes. Still to do: no real model has been asked yet, so whether the new wording answers better is not known.
+
+Where what was built differs from what is proposed here:
+
+- **6 and 24.** One tool, `console_guide`, serves both; `setup_status` stays a tool of its own.
+- **10.** A page that did not fit in its batch is asked for again in one of its own, and is never replaced from a part.
+- **17.** The script review's verdict is a column of its own (step `0085`). It is advice: an approval does not ask for it.
+- **30.** Only Sherlock, asked directly, may put a mark in place of a report. An agent that answers another one, or a job, still writes its answer whole.
+- **The new models.** Reading from the prompt cache is counted at their own price, a twentieth of the input's on Opus 5.6 and Sonnet 5.6 and a fortieth on Fable 5.2.
 
 What was read: everything a model is sent, with the code that fills it in and the code that reads the answer. That is the ten agents' instructions, the rules they share, the platform sections, the AIOps and setup guides, the jobs' tasks, Automation's three, the wiki's, the test grader's, the descriptions of all 61 tools, and the questions behind the buttons.
 

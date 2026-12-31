@@ -2,6 +2,8 @@
 
 Written on December 30, 2026, for the session that fixes the AI prompts and what is around them. Read [prompts-review.md](prompts-review.md) first: it says what is wrong, where, and what to write instead, as 31 numbered items. This file says what is done, what is left for you, and what to watch for. Item 7 of the review is PT-07 here, in the commits and in the tests' names.
 
+> **Done on `0.15.1`, but for the runs with a key** (steps 2 and 3) and the owner's two questions at the end. The two files of commits are taken in and removed. [prompts-review.md](prompts-review.md) says where what was built differs.
+
 ## Start here
 
 - **The fixes for 24 of the 31 items are written and tested**, as fifteen commits in two files beside this one. None of them is on the branch.
