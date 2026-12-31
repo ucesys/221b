@@ -4,10 +4,12 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LiveContext, LiveStore } from '../api/live'
 import type { StoragePair } from '../api/storage'
-import type { AlertRow, LimitsRow, NetPolBrief, PDBBrief, PolicyNSBrief, ReleaseResource, ReleaseRow } from '../api/types'
+import type { AlertRow, DrainBrief, LimitsRow, NetPolBrief, PDBBrief, PodView, PolicyNSBrief, ReleaseResource, ReleaseRow, ServiceRow } from '../api/types'
 import { RESOURCE_COLUMNS } from '../columns/objects'
-import { COVERAGE_COLUMNS, ISOLATION_COLUMNS, LIMITS_COLUMNS, NETPOL_COLUMNS } from '../columns/policies'
+import { COVERAGE_COLUMNS, DRAIN_COLUMNS, ISOLATION_COLUMNS, LIMITS_COLUMNS, NETPOL_COLUMNS } from '../columns/policies'
+import { POD_COLUMNS } from '../columns/pods'
 import { RELEASE_COLUMNS } from '../columns/releases'
+import { SERVICE_COLUMNS } from '../columns/services'
 import { storageColumns } from '../columns/storage'
 import { findings, modelOf, openNamespaces, sectionSub } from '../lib/policies'
 import { exportTable, sortRows, type ColumnDef } from '../lib/table'
@@ -151,5 +153,40 @@ describe('other pages', () => {
     const alert = { key: 'pvc:web/data', kind: 'pvc', events: [] } as unknown as AlertRow
     expect(contextOf(alert, now)!.text).toContain('No pod uses it.')
     expect(contextOf({ ...alert, hidden: ['pods'] }, now)!.text).toContain('Your role does not list the pods that use it here.')
+  })
+})
+
+// check-30: the names of other objects in a row.
+describe('names a role does not list', () => {
+  const cell = <R,>(cols: ColumnDef<R>[], id: string, r: R) => {
+    cleanup()
+    render(<>{cols.find((c) => c.id === id)!.cell(r, now)}</>)
+    return document.body.textContent
+  }
+  const value = <R,>(cols: ColumnDef<R>[], id: string, r: R) =>
+    cols
+      .find((c) => c.id === id)!
+      .export(r, now)
+      .map((c) => c.cell)[0]
+
+  it('a pod’s release', () => {
+    const pod = { namespace: 'web', hidden: ['secrets'] } as PodView
+    expect(cell(POD_COLUMNS, 'release', pod)).toBe('—')
+    expect(screen.getByTitle(/does not list Secrets/)).toBeTruthy()
+    expect(value(POD_COLUMNS, 'release', pod)).toBe('hidden')
+    // One without a release has the same dash, and no such tip.
+    cell(POD_COLUMNS, 'release', { ...pod, hidden: undefined })
+    expect(screen.queryByTitle(/does not list/)).toBeNull()
+  })
+  it('a Service’s host names', () => {
+    const svc = { namespace: 'web', hostnames: [] as string[], hidden: ['ingresses'] } as unknown as ServiceRow
+    expect(cell(SERVICE_COLUMNS, 'hostnames', svc)).toBe('—')
+    expect(screen.queryByTitle(/No Ingress publishes/)).toBeNull()
+    expect(value(SERVICE_COLUMNS, 'hostnames', svc)).toBe('hidden')
+  })
+  it('a drain’s budgets', () => {
+    const drain = { node: 'n1', budgets: ['shop/front'], hidden: ['pod disruption budgets'] } as unknown as DrainBrief
+    expect(cell(DRAIN_COLUMNS, 'budgets', drain)).toBe('shop/front, hidden')
+    expect(cell(DRAIN_COLUMNS, 'budgets', { ...drain, budgets: [], hidden: undefined })).toBe('none')
   })
 })

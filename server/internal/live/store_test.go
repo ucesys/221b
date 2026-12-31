@@ -623,6 +623,7 @@ func (f *onlyNamespaces) Allow(view, key string) bool {
 }
 func (f *onlyNamespaces) AllowNamespace(ns string) bool { return f.in[ns] }
 func (f *onlyNamespaces) AllowCluster(string) bool      { return false }
+func (f *onlyNamespaces) AllowOther(_, ns string) bool  { return f.in[ns] }
 
 func TestFilteredSubscribersSeeTheirNamespacesOnly(t *testing.T) {
 	src := fake.New("a")
@@ -993,8 +994,9 @@ func (f *rightsTo) Allow(view, key string) bool {
 	resource, ns, cluster := Scope(view, key)
 	return !cluster && ns == "web" && f.kinds[resource]
 }
-func (f *rightsTo) AllowNamespace(string) bool { return f.kinds["pods"] }
-func (f *rightsTo) AllowCluster(string) bool   { return false }
+func (f *rightsTo) AllowNamespace(string) bool          { return f.kinds["pods"] }
+func (f *rightsTo) AllowCluster(string) bool            { return false }
+func (f *rightsTo) AllowOther(resource, ns string) bool { return ns == "web" && f.kinds[resource] }
 
 // owner-47: the space used of a claim changes only while a pod mounts it,
 // so to someone who may not list pods it is not sent, and nothing is when

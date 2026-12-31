@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ucesys/221b/server/internal/access"
 	"github.com/ucesys/221b/server/internal/alerthistory"
 	"github.com/ucesys/221b/server/internal/clusteralerts"
 	"github.com/ucesys/221b/server/internal/clusters"
@@ -233,16 +232,13 @@ func (s *Server) scopeOf(r *http.Request, id string, namespaces []string) alerts
 		return sc
 	}
 	a := s.opts.Access.For(id, cl, p)
-	pairs := access.Pairs([]string{live.ViewAlerts}, mergeNames(namespaceNames(cl), namespaces))
-	if a.Stale(pairs) {
-		ctx, cancel := context.WithTimeout(r.Context(), prepareTimeout)
-		_, err := a.Prepare(ctx, pairs, 0)
-		cancel()
-		if err != nil {
-			// What could not be asked is not shown; the rest is.
-			s.opts.Logger.Warn("asking what a person may see failed", "cluster", id, "user", p.User, "err", err)
-			sc.cluster.Error = accessState(err)["error"]
-		}
+	ctx, cancel := context.WithTimeout(r.Context(), prepareTimeout)
+	_, err := a.PrepareViews(ctx, []string{live.ViewAlerts}, mergeNames(namespaceNames(cl), namespaces))
+	cancel()
+	if err != nil {
+		// What could not be asked is not shown; the rest is.
+		s.opts.Logger.Warn("asking what a person may see failed", "cluster", id, "user", p.User, "err", err)
+		sc.cluster.Error = accessState(err)["error"]
 	}
 	sc.filter, sc.shown = filterOf(a), true
 	return sc

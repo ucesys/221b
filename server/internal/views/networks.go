@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -104,6 +105,12 @@ type Hop struct {
 	// one that is asleep or shut down, or its mark; live.Redact gives it to
 	// them in its place.
 	Plain *HopPlain `json:"plain,omitempty"`
+	// Of are the namespaces of the ingress controller's pods, which the
+	// controller's step names, and the policy's.
+	Of []string `json:"of,omitempty"`
+	// Egress are the policies of the controller's own namespace that let
+	// it connect, which the route's Policy names before the others.
+	Egress []string `json:"egress,omitempty"`
 }
 
 // Health is a short state with its tone, for the routes table.
@@ -424,11 +431,12 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 		total := len(ctl) - len(away)
 		owner := "pods"
 		if len(ctl) > 0 {
+			link = &HopLink{Kind: "pod", Namespace: ctl[0].Namespace, Name: ctl[0].Name}
 			if o := controllerOf(src, ctl[0].Namespace, ctl[0].OwnerReferences); o != nil {
 				owner = o.Kind + " " + ctl[0].Namespace + "/" + o.Name
-				link = &HopLink{Kind: "pod", Namespace: ctl[0].Namespace, Name: ctl[0].Name}
 			}
 		}
+		of := namespacesOf(ctl)
 		nodeList := make([]string, 0, len(nodes))
 		for n := range nodes {
 			nodeList = append(nodeList, n)
@@ -436,7 +444,7 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 		sort.Strings(nodeList)
 		// The step, and as someone who may not see nodes reads it.
 		step := func(tone, s, d, plain string) {
-			h := Hop{K: "Ingress controller", T: owner, S: s, Tone: tone, Link: link, D: d}
+			h := Hop{K: "Ingress controller", T: owner, S: s, Tone: tone, Link: link, D: d, Of: of}
 			if len(away) > 0 {
 				h.Plain = &HopPlain{T: h.T, S: s, D: plain}
 				h.D = withAsleep(d, away, ready == 0)
@@ -640,7 +648,12 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 			if src0 != nil && dst0 != nil {
 				if tp := resolveTarget(sp, dst0); tp > 0 {
 					c := CheckConnection(src, src0, dst0, netpol.Port{Number: tp, Protocol: corev1.ProtocolTCP})
-					r.Hops = append(r.Hops, policyHop(c, src0, ns, tp))
+					hop := policyHop(c, src0, ns, tp)
+					hop.Of = []string{src0.Namespace}
+					if c.Allowed {
+						hop.Egress = c.Egress.AllowedBy
+					}
+					r.Hops = append(r.Hops, hop)
 					switch {
 					case !c.Allowed:
 						r.Policy = Health{Text: "blocked", Tone: "err"}
@@ -717,6 +730,103 @@ func traceRoute(src Source, key, rest string, now time.Time) (any, bool) {
 
 	r.conclude()
 	return r, true
+}
+
+// namespacesOf are the namespaces pods are in, each once.
+func namespacesOf(pods []*corev1.Pod) []string {
+	var out []string
+	for _, p := range pods {
+		if !slices.Contains(out, p.Namespace) {
+			out = append(out, p.Namespace)
+		}
+	}
+	return out
+}
+
+// TraceCan says what someone who may list a route's Ingress may list of
+// what the route goes through: the pods and the NetworkPolicies of a
+// namespace.
+type TraceCan struct{ Pods, Policies func(namespace string) bool }
+
+// Cut takes out of a route the names of the pods, their owners and the
+// policies the person may not list, in its own namespace and in the
+// ingress controller's (check-30). Each step's state and its counts stay,
+// and so does the verdict. It says whether that changed the row.
+func (r *TraceRow) Cut(can TraceCan) bool {
+	changed := false
+	all := func(namespaces []string, may func(string) bool) bool {
+		return !slices.ContainsFunc(namespaces, func(ns string) bool { return !may(ns) })
+	}
+	for i := range r.Hops {
+		h := &r.Hops[i]
+		// The controller's pods say where they run too.
+		controller := all(h.Of, can.Pods)
+		egress := all(h.Of, can.Policies)
+		if !controller {
+			// Nor is it theirs to know which namespace that is.
+			h.Of, changed = nil, true
+		}
+		switch h.K {
+		case "Ingress controller":
+			if controller {
+				continue
+			}
+			h.plain()
+			h.T, h.D = r.Class, fmt.Sprintf("The pods that serve class %s: %s. They are in a namespace whose pods you may not list.", r.Class, h.S)
+			h.Link = &HopLink{Kind: "ingressclass", Name: r.Class}
+		case "Network policy":
+			if !egress && len(h.Egress) > 0 {
+				r.Policy.Text = strings.TrimPrefix(strings.TrimPrefix(r.Policy.Text, strings.Join(h.Egress, ", ")), ", ")
+				if r.Policy.Text == "" {
+					r.Policy.Text = "allowed"
+				}
+				h.Egress, changed = nil, true
+			}
+			if h.Link == nil {
+				continue
+			}
+			policy := can.Policies(h.Link.Namespace)
+			if policy && controller {
+				continue
+			}
+			if h.Tone == "err" {
+				h.D = "A NetworkPolicy stops the controller’s connection to these pods, so the controller answers 504."
+			} else {
+				h.D = "A NetworkPolicy admits the ingress controller."
+			}
+			if !policy {
+				if h.Tone != "err" {
+					h.T, r.Policy.Text = "a policy admits it", "allowed"
+				}
+				h.Link = nil
+			}
+		case "Endpoints":
+			if h.Plain == nil || can.Pods(r.Namespace) {
+				continue
+			}
+			h.plain()
+		case "Pods":
+			if h.Link == nil || can.Pods(r.Namespace) {
+				continue
+			}
+			h.plain()
+			h.Link, h.D = nil, "You may not list the pods in "+r.Namespace+"."
+		default:
+			continue
+		}
+		changed = true
+	}
+	if changed {
+		r.conclude()
+	}
+	return changed
+}
+
+// plain makes a step what someone who may not see nodes reads.
+func (h *Hop) plain() {
+	if h.Plain != nil {
+		h.T, h.D, h.S, h.Plain = h.Plain.T, h.Plain.D, h.Plain.S, nil
+	}
 }
 
 // conclude gives the route its verdict: the first failing hop names the

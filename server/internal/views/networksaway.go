@@ -36,7 +36,7 @@ func PlainTrace(r *TraceRow) bool {
 		if h.Plain == nil {
 			continue
 		}
-		h.T, h.D, h.S, h.Plain = h.Plain.T, h.Plain.D, h.Plain.S, nil
+		h.plain()
 		changed = true
 	}
 	if changed {

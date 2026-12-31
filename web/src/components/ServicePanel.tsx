@@ -142,7 +142,7 @@ export function ServicePanel({ serviceKey, row, gone, now, onClose, onToast }: P
                   ['DNS name', d.dnsName],
                   ['External IPs', d.pending ? 'pending' : d.externalIPs.join(', ') || '—'],
                   ['Node ports', d.nodePorts.join(', ') || '—'],
-                  ['Hostnames', d.hostnames.join(', ') || 'not published by an Ingress'],
+                  ['Hostnames', d.hostnames.join(', ') || (hides(d, 'ingresses') ? hiddenText('Ingresses') : 'not published by an Ingress')],
                   ['Selector', d.selectorText.length ? d.selectorText.join(', ') : 'none: endpoints are managed by hand'],
                   ['Session affinity', d.sessionAffinity || 'None'],
                   ['Traffic policy', d.trafficPolicy || '—'],

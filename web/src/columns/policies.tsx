@@ -21,6 +21,9 @@ function age<R extends { created?: string }>(): ColumnDef<R> {
   }
 }
 
+/** The kind of budgets, as a cut row says it. */
+const BUDGETS = 'pod disruption budgets'
+
 function Small({ text, tip, tone }: { text: string; tip?: string; tone?: string }) {
   return (
     <span className={tone ? 'rk-t' : undefined} data-tone={tone} title={tip ?? text} style={{ fontSize: 12.5, color: tone ? undefined : 'var(--fg2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
@@ -214,8 +217,8 @@ export const DRAIN_COLUMNS: ColumnDef<DrainBrief>[] = [
     width: 'minmax(150px, 1fr)',
     min: 150,
     sortValue: (r) => r.budgets.join(', '),
-    cell: (r) => <Small text={r.budgets.join(', ') || 'none'} />,
-    export: (r) => [{ head: 'Budgets involved', cell: r.budgets.join(', ') }],
+    cell: (r) => (hides(r, BUDGETS) ? <Small text={[...r.budgets, HIDDEN].join(', ')} tip={hiddenText(BUDGETS)} /> : <Small text={r.budgets.join(', ') || 'none'} />),
+    export: (r) => [{ head: 'Budgets involved', cell: hides(r, BUDGETS) ? [...r.budgets, HIDDEN].join(', ') : r.budgets.join(', '), json: r.budgets }],
   },
   {
     id: 'verdict',

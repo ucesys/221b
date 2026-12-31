@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -174,6 +175,9 @@ type DrainRow struct {
 	Verdict string `json:"verdict"`
 	Why     string `json:"why"`
 	Command string `json:"command"`
+	// Hidden says "pod disruption budgets" where one it depends on is not
+	// the person's to list.
+	Hidden []string `json:"hidden,omitempty"`
 }
 
 func drainRow(src Source, node string, now time.Time) (any, bool) {
@@ -282,6 +286,42 @@ func drainRow(src Source, node string, now time.Time) (any, bool) {
 	_ = now
 	return r, true
 }
+
+// CutBudgets takes out the names of the budgets in namespaces where the
+// person may not list them (check-30). What the drain comes to stays. It
+// says whether that changed the row.
+func (r *DrainRow) CutBudgets(may func(namespace string) bool) bool {
+	kept := make([]string, 0, len(r.Budgets))
+	hidden := map[string]bool{}
+	for _, b := range r.Budgets {
+		if ns, _, _ := strings.Cut(b, "/"); may(ns) {
+			kept = append(kept, b)
+		} else {
+			hidden[b] = true
+		}
+	}
+	if len(hidden) == 0 {
+		return false
+	}
+	r.Budgets, r.Hidden = kept, []string{"pod disruption budgets"}
+	r.Why = objectName.ReplaceAllStringFunc(r.Why, func(name string) string {
+		if hidden[name] {
+			return "a disruption budget"
+		}
+		return name
+	})
+	for _, pods := range [][]DrainPod{r.Evict, r.Blockers} {
+		for i := range pods {
+			if !may(pods[i].Namespace) {
+				pods[i].Budget = ""
+			}
+		}
+	}
+	return true
+}
+
+// objectName finds "namespace/name" in a text.
+var objectName = regexp.MustCompile(`[a-z0-9][a-z0-9-]*/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?`)
 
 func blockedWhy(bs []DrainPod) string {
 	var parts []string

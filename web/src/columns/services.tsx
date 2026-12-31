@@ -1,5 +1,6 @@
 import type { ServiceRow } from '../api/types'
 import { fmtAge, fmtTs, minutesSince } from '../lib/format'
+import { HIDDEN, hiddenText, hides } from '../lib/hidden'
 import { toneRank } from '../lib/nodes'
 import { href } from '../lib/router'
 import type { ColumnDef, Term } from '../lib/table'
@@ -100,8 +101,9 @@ export const SERVICE_COLUMNS: ColumnDef<ServiceRow>[] = [
     width: 'minmax(150px, 1.1fr)',
     min: 150,
     sortValue: (r) => r.hostnames.join(', ') || null,
-    cell: (r) => <Mono text={r.hostnames.join(', ')} tip={r.hostnames.length ? 'Published by an Ingress at ' + r.hostnames.join(', ') : 'No Ingress publishes this Service'} />,
-    export: (r) => [{ head: 'Hostnames', cell: r.hostnames.join('\n') || null, json: r.hostnames }],
+    cell: (r) =>
+      hides(r, 'ingresses') ? <Mono text="—" tip={hiddenText('Ingresses')} /> : <Mono text={r.hostnames.join(', ')} tip={r.hostnames.length ? 'Published by an Ingress at ' + r.hostnames.join(', ') : 'No Ingress publishes this Service'} />,
+    export: (r) => [{ head: 'Hostnames', cell: hides(r, 'ingresses') ? HIDDEN : r.hostnames.join('\n') || null, json: hides(r, 'ingresses') ? null : r.hostnames }],
   },
   {
     id: 'release',

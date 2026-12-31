@@ -39,7 +39,14 @@ type ServiceRow struct {
 	Created     time.Time `json:"created"`
 	Status      string    `json:"status"`
 	Tone        string    `json:"tone"`
+	// Hidden says "ingresses" to someone who may not list them, who give
+	// the Service its host names.
+	Hidden []string `json:"hidden,omitempty"`
 }
+
+// CutHosts takes out the host names of the Ingresses that publish the
+// Service, for someone who may not list those (check-30).
+func (r *ServiceRow) CutHosts() { r.Hostnames, r.Hidden = []string{}, []string{"ingresses"} }
 
 // BuildServiceRow computes a Service's row.
 func BuildServiceRow(src Source, s *corev1.Service, now time.Time) ServiceRow {
@@ -298,6 +305,9 @@ func BuildServiceDetails(src Source, s *corev1.Service, can Can, now time.Time) 
 				}
 			}
 		}
+	}
+	if !can("ingresses", s.Namespace) {
+		d.CutHosts()
 	}
 	d.Events = eventsFor(seen, string(s.UID))
 	for _, kind := range []string{"endpointslices", "pods", "ingresses", "events"} {

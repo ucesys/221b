@@ -99,10 +99,11 @@ type Attachment struct {
 }
 
 // StorageCan says what the person may read beyond the claim itself (ST-11,
-// ST-20): volumes, classes, VolumeAttachments, the pods and events of the
-// claim's namespace, and the events of volumes, which are in default.
+// ST-20): volumes, classes, VolumeAttachments, the pods, events and
+// StatefulSets of the claim's namespace, and the events of volumes, which
+// are in default.
 type StorageCan struct {
-	Volumes, Classes, Attachments, Pods, Events, VolumeEvents bool
+	Volumes, Classes, Attachments, Pods, Events, VolumeEvents, StatefulSets bool
 }
 
 // NoSnapshots is why Snapshot is disabled until snapshots are in scope.
@@ -128,6 +129,9 @@ func ClaimDetails(src Source, namespace, name string, can StorageCan, now time.T
 		pv = ix.volumes[c.Spec.VolumeName]
 	}
 	p.Cut(can.Pods, can.Volumes, can.Attachments)
+	if !can.StatefulSets {
+		p.CutOwner()
+	}
 	var cls *storagev1.StorageClass
 	if can.Classes {
 		cls = ix.classes[p.Class]

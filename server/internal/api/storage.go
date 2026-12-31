@@ -30,11 +30,11 @@ type storageScope struct {
 
 // storageCan asks Kubernetes, as the person, what they may list for the
 // Storage tab: the cluster-scoped kinds, the events of volumes and, with a
-// namespace, its pods and events.
+// namespace, its pods, events and StatefulSets.
 func (s *Server) storageCan(ctx context.Context, r *http.Request, cl Cluster, namespace string) (views.StorageCan, error) {
 	a := s.access(r, cl)
 	if a == nil {
-		return views.StorageCan{Volumes: true, Classes: true, Attachments: true, Pods: true, Events: true, VolumeEvents: true}, nil
+		return views.StorageCan{Volumes: true, Classes: true, Attachments: true, Pods: true, Events: true, VolumeEvents: true, StatefulSets: true}, nil
 	}
 	pairs := []access.Pair{
 		{Group: "storage.k8s.io", Resource: "storageclasses"},
@@ -43,7 +43,7 @@ func (s *Server) storageCan(ctx context.Context, r *http.Request, cl Cluster, na
 		{Resource: "events", Namespace: metav1.NamespaceDefault},
 	}
 	if namespace != "" {
-		pairs = append(pairs, access.Pair{Resource: "pods", Namespace: namespace}, access.Pair{Resource: "events", Namespace: namespace})
+		pairs = append(pairs, access.Pair{Resource: "pods", Namespace: namespace}, access.Pair{Resource: "events", Namespace: namespace}, access.Pair{Group: "apps", Resource: "statefulsets", Namespace: namespace})
 	}
 	if a.Stale(pairs) {
 		ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
@@ -60,6 +60,7 @@ func (s *Server) storageCan(ctx context.Context, r *http.Request, cl Cluster, na
 		Events:      namespace == "" || a.Namespaced("events", namespace),
 
 		VolumeEvents: a.Namespaced("events", metav1.NamespaceDefault),
+		StatefulSets: namespace == "" || a.Namespaced("statefulsets", namespace),
 	}, nil
 }
 

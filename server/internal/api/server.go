@@ -868,13 +868,9 @@ func (s *Server) prepare(ctx context.Context, a *access.Access, cl Cluster, name
 	if a == nil {
 		return false, nil
 	}
-	pairs := access.Pairs(names, namespaceNames(cl))
-	if !a.Stale(pairs) {
-		return false, nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
 	defer cancel()
-	return a.Prepare(ctx, pairs, 0)
+	return a.PrepareViews(ctx, names, namespaceNames(cl))
 }
 
 // refresh asks again, for a page that stays open, about what the person
@@ -885,14 +881,9 @@ func (s *Server) refresh(ctx context.Context, a *access.Access, cl Cluster, name
 	if a == nil {
 		return false, nil
 	}
-	pairs := access.Pairs(names, namespaceNames(cl))
-	if !a.Due(pairs) {
-		return false, nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
 	defer cancel()
-	_, err = a.Refresh(ctx, pairs, 0)
-	return a.Due(pairs), err
+	return a.RefreshViews(ctx, names, namespaceNames(cl))
 }
 
 // spread is a period of about d, from three quarters of it to a quarter

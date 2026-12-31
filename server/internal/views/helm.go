@@ -327,6 +327,14 @@ func resourceNeed(r ReleaseResource) (n Need, ok bool) {
 func (d *ReleaseDetails) Needs() []Need {
 	out := []Need{{Resource: "pods", Namespace: d.Namespace}}
 	seen := map[Need]bool{out[0]: true}
+	for _, p := range d.PodRows {
+		for _, o := range append(p.labelledVia(), p.Via...) {
+			if k, ok := kube.KindOf(o.Kind); ok && !seen[Need{k.Resource, p.Namespace}] {
+				seen[Need{k.Resource, p.Namespace}] = true
+				out = append(out, Need{k.Resource, p.Namespace})
+			}
+		}
+	}
 	for _, r := range d.Resources {
 		if n, ok := resourceNeed(r); ok && !seen[n] {
 			seen[n] = true
@@ -340,11 +348,16 @@ func (d *ReleaseDetails) Needs() []Need {
 // of its namespace, where Helm keeps its record (check-21). That names its
 // resources; of one whose kind they may not list, only its name stays, and
 // whether it exists goes too. The pods and their counts need the right to
-// list pods; a pod's owner and release are the release's own.
+// list pods; a pod's release is this one, and its owners end where the
+// person's rights do.
 func (d *ReleaseDetails) Cut(can Can) {
 	if !can("pods", d.Namespace) {
 		d.PodRows = []PodRow{}
 		d.CutPods()
+	}
+	for i := range d.PodRows {
+		p := &d.PodRows[i]
+		p.CutOwners(func(resource string) bool { return can(resource, p.Namespace) })
 	}
 	for i := range d.Resources {
 		r := &d.Resources[i]

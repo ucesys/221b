@@ -1,5 +1,6 @@
 import type { PodView } from '../api/types'
 import { fMem, fmtAge, fmtTs, fVCPU, minutesSince, round, VCPU_LEGEND } from '../lib/format'
+import { HIDDEN, hiddenText, hides } from '../lib/hidden'
 import { toneRank } from '../lib/nodes'
 import { href } from '../lib/router'
 import type { ColumnDef, Term } from '../lib/table'
@@ -205,8 +206,8 @@ export const POD_COLUMNS: ColumnDef<PodView>[] = [
     wideOnly: true,
     hiddenByDefault: true,
     sortValue: (r) => r.release || null,
-    cell: (r) => (r.release ? <CellLink href={href('helm', [r.namespace, r.release])} text={r.release} tip={`Open release ${r.release}`} /> : <Mono text="" />),
-    export: (r) => [{ head: 'Helm release', cell: r.release ?? null }],
+    cell: (r) => (r.release ? <CellLink href={href('helm', [r.namespace, r.release])} text={r.release} tip={`Open release ${r.release}`} /> : hides(r, 'secrets') ? <Mono text="—" tip={hiddenText('Secrets')} /> : <Mono text="" />),
+    export: (r) => [{ head: 'Helm release', cell: hides(r, 'secrets') ? HIDDEN : (r.release ?? null), json: r.release ?? null }],
   },
   {
     id: 'qos',

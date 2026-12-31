@@ -5,10 +5,13 @@ package views
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -65,9 +68,18 @@ type PodRow struct {
 	OwnerKind string `json:"ownerKind,omitempty"`
 	OwnerName string `json:"ownerName,omitempty"`
 	// Release is the Helm release the pod belongs to, if any.
-	Release string            `json:"release,omitempty"`
-	QoS     string            `json:"qos,omitempty"`
-	Labels  map[string]string `json:"labels"`
+	Release string `json:"release,omitempty"`
+	// ReleaseNeeds is what one must list to know the release, where the pod
+	// does not say it itself (releaseNeeds).
+	ReleaseNeeds string `json:"releaseNeeds,omitempty"`
+	// Via are the owners between the pod and Owner, the pod's own first,
+	// where the pod's labels do not say them (CutOwners).
+	Via    []Owner           `json:"via,omitempty"`
+	QoS    string            `json:"qos,omitempty"`
+	Labels map[string]string `json:"labels"`
+	// Hidden says "secrets" where the pod has a release that the person may
+	// not know.
+	Hidden []string `json:"hidden,omitempty"`
 	// Done is true for pods that finished (Succeeded or Failed).
 	Done bool `json:"done"`
 }
@@ -116,11 +128,93 @@ func BuildPodRow(src Source, p *corev1.Pod, now time.Time) PodRow {
 	if len(chain) > 0 {
 		owner := chain[len(chain)-1]
 		r.OwnerKind, r.OwnerName = owner.Kind, owner.Name
+		if via := chain[:len(chain)-1]; !slices.Equal(via, r.labelledVia()) {
+			r.Via = via
+		}
 	}
 	if r.Release == "" {
 		r.Release = releaseOwning(src, p.Namespace, chain)
+		if r.Release != "" {
+			r.ReleaseNeeds = releaseNeeds(src, p.Namespace, r.Release, chain)
+		}
 	}
 	return r
+}
+
+// labelledVia is what stands between the pod and its owner as the pod's
+// own labels say it: a Deployment's ReplicaSet, a CronJob's Job. Nearly
+// every pod with an owner's owner is one of these, so its row need not say
+// it again.
+func (r *PodRow) labelledVia() []Owner {
+	switch r.OwnerKind {
+	case "Deployment":
+		if h := r.Labels[appsv1.DefaultDeploymentUniqueLabelKey]; h != "" {
+			return []Owner{{Kind: "ReplicaSet", Name: r.OwnerName + "-" + h}}
+		}
+	case "CronJob":
+		if j := r.Labels[batchv1.JobNameLabel]; j != "" {
+			return []Owner{{Kind: "Job", Name: j}}
+		}
+	}
+	return nil
+}
+
+// CutOwners ends the pod's owners where the person's rights do (check-30):
+// the pod names its first owner itself, and each owner names the next, so
+// each needs the right to list the one before it. It says whether that
+// changed the row.
+func (r *PodRow) CutOwners(may func(resource string) bool) bool {
+	via := r.Via
+	if via == nil {
+		via = r.labelledVia()
+	}
+	for i, o := range via {
+		if k, ok := kube.KindOf(o.Kind); ok && may(k.Resource) {
+			continue
+		}
+		r.OwnerKind, r.OwnerName, r.Via = o.Kind, o.Name, nil
+		if i > 0 {
+			r.Via = via[:i]
+		}
+		return true
+	}
+	return false
+}
+
+// CutRelease takes out a release the person may not know (KnowsRelease).
+func (r *PodRow) CutRelease() { r.Release, r.ReleaseNeeds, r.Hidden = "", "", []string{"secrets"} }
+
+// releaseNeeds is what one must list to know the release that Helm's
+// record names for a pod's owners: "secrets", where Helm keeps it, or, of
+// an owner whose own labels or annotation say it too, as Helm sets on all
+// it installs, that owner's kind and those between, "replicasets,deployments".
+func releaseNeeds(src Source, namespace, release string, owners []Owner) string {
+	var kinds []string
+	for _, o := range owners {
+		k, ok := kube.KindOf(o.Kind)
+		if !ok {
+			break
+		}
+		kinds = append(kinds, k.Resource)
+		if m, ok := src.Object(k.Name, namespace, o.Name).(metav1.Object); ok && objectRelease(m) == release {
+			return strings.Join(kinds, ",")
+		}
+	}
+	return "secrets"
+}
+
+// KnowsRelease says whether someone may know a release with those needs:
+// Helm's record names every one (check-30).
+func KnowsRelease(needs string, may func(resource string) bool) bool {
+	if needs == "" || may("secrets") {
+		return true
+	}
+	for _, resource := range strings.Split(needs, ",") {
+		if !may(resource) {
+			return false
+		}
+	}
+	return true
 }
 
 // podDone says whether a pod finished (Succeeded or Failed).
@@ -398,6 +492,20 @@ func controllerOf(src Source, namespace string, refs []metav1.OwnerReference) *O
 		return nil
 	}
 	return &chain[len(chain)-1]
+}
+
+// ownController is the owner an object names itself as its controller. Its
+// owner is named by that object, which has a right of its own (check-30).
+func ownController(refs []metav1.OwnerReference) *Owner {
+	for _, r := range refs {
+		if r.Controller != nil && *r.Controller {
+			return &Owner{Kind: r.Kind, Name: r.Name}
+		}
+	}
+	if len(refs) > 0 {
+		return &Owner{Kind: refs[0].Kind, Name: refs[0].Name}
+	}
+	return nil
 }
 
 // ownerChain lists the controlling owners outward: ReplicaSet, then its

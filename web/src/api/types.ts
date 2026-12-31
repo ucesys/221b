@@ -115,6 +115,8 @@ export interface Usage {
 
 /** One pod as the Pods tab lists it. Usage comes apart from the row. */
 export interface PodRow {
+  /** The kinds it would say something of and the person may not list (check-30). */
+  hidden?: string[]
   key: string
   name: string
   namespace: string
@@ -151,6 +153,8 @@ export interface PodView extends PodRow {
 }
 
 export interface NamespaceRow {
+  /** The kinds it would say something of and the person may not list (check-30). */
+  hidden?: string[]
   name: string
   status: string
   created: string
@@ -266,6 +270,8 @@ export interface ObjectDetails extends ObjectRow {
 }
 
 export interface ServiceRow {
+  /** The kinds it would say something of and the person may not list (check-30). */
+  hidden?: string[]
   key: string
   name: string
   namespace: string
@@ -852,6 +858,7 @@ export interface SARow {
   name: string
   created?: string
   pods: { name: string; status: string; tone: string }[]
+  /** The names are left out for someone who may not list Secrets. */
   tokens: { name: string; created?: string }[]
 }
 
@@ -971,6 +978,8 @@ export interface DrainPod {
 }
 
 export interface DrainRow {
+  /** The kinds it would say something of and the person may not list (check-30). */
+  hidden?: string[]
   key: string
   node: string
   cordoned?: boolean

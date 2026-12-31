@@ -94,6 +94,9 @@ func (a *AlertRow) CutPods() bool {
 	return true
 }
 
+// CutRelease is PodRow's, for a pod's alert.
+func (a *AlertRow) CutRelease() { a.Release, a.ReleaseNeeds, a.Hidden = "", "", []string{"secrets"} }
+
 // claimSeverity is how bad the alert of a claim that is not lost is.
 func claimSeverity(tone string, usersUnwell bool) string {
 	if tone == "ok" && !usersUnwell {
@@ -123,12 +126,14 @@ type AlertRow struct {
 	StatusTone string `json:"statusTone"`
 
 	// A pod's.
-	Node     string     `json:"node,omitempty"`
-	Release  string     `json:"release,omitempty"`
-	Ready    int        `json:"ready,omitempty"`
-	Total    int        `json:"total,omitempty"`
-	Restarts int32      `json:"restarts,omitempty"`
-	Started  *time.Time `json:"started,omitempty"`
+	Node    string `json:"node,omitempty"`
+	Release string `json:"release,omitempty"`
+	// ReleaseNeeds is PodRow's.
+	ReleaseNeeds string     `json:"releaseNeeds,omitempty"`
+	Ready        int        `json:"ready,omitempty"`
+	Total        int        `json:"total,omitempty"`
+	Restarts     int32      `json:"restarts,omitempty"`
+	Started      *time.Time `json:"started,omitempty"`
 	// LastReason, LastExit and LastMessage describe how a container last
 	// stopped; LastAt when.
 	LastReason  string     `json:"lastReason,omitempty"`
@@ -399,7 +404,7 @@ func podAlert(src Source, p *corev1.Pod, now time.Time, grace time.Duration) (Al
 	}
 	a := AlertRow{
 		Key: AlertKey(AlertPod, p.Namespace, p.Name), Kind: AlertPod, Name: p.Name, Namespace: p.Namespace, UID: string(p.UID),
-		Status: row.Status, StatusTone: row.Tone, Node: p.Spec.NodeName, Release: row.Release,
+		Status: row.Status, StatusTone: row.Tone, Node: p.Spec.NodeName, Release: row.Release, ReleaseNeeds: row.ReleaseNeeds,
 		Ready: row.Ready, Total: row.Total, Restarts: row.Restarts, Started: row.Started, Events: events,
 	}
 	if a.Started == nil {

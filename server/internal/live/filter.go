@@ -24,6 +24,36 @@ type Filter interface {
 	// AllowCluster says whether the person may list the cluster-scoped
 	// resource.
 	AllowCluster(resource string) bool
+	// AllowOther says whether the person may list the resource in the
+	// namespace, for what a row says of objects of another kind (Others).
+	AllowOther(resource, namespace string) bool
+}
+
+// Other is a kind that the rows of a view name objects of, beside the kind
+// they stand for. It matters only where the person may list Base, which
+// such a row needs first.
+type Other struct{ Resource, Base string }
+
+// Others lists them for a view (check-30). They are asked about apart from
+// Resources: across the cluster first, and only of someone who may not list
+// them there in each namespace where Base is theirs.
+func Others(view string) []Other {
+	switch view {
+	case ViewNamespaces:
+		return []Other{{"secrets", "pods"}}
+	case ViewServices:
+		return []Other{{"ingresses", "services"}}
+	case ViewPods, ViewAlerts:
+		// Helm keeps its records in Secrets; the others own pods' owners.
+		return []Other{{"secrets", "pods"}, {"replicasets", "pods"}, {"jobs", "pods"}, {"deployments", "pods"}, {"statefulsets", "pods"}, {"daemonsets", "pods"}, {"cronjobs", "pods"}}
+	case ViewAccess:
+		return []Other{{"secrets", "serviceaccounts"}}
+	case ViewNetworks:
+		return []Other{{"networkpolicies", "pods"}}
+	case ViewStorage:
+		return []Other{{"statefulsets", "persistentvolumeclaims"}}
+	}
+	return nil
 }
 
 // Scope says which resource, in which namespace, a row of a view stands
@@ -194,6 +224,12 @@ func Redact(view string, row []byte, f Filter) []byte {
 		return row
 	}
 	switch view {
+	case ViewNamespaces:
+		return redactNamespace(row, f)
+	case ViewServices:
+		return redactService(row, f)
+	case ViewPods:
+		return redactPod(row, f)
 	case ViewNodes:
 		return redactNode(row, f)
 	case ViewStorage:
@@ -203,7 +239,7 @@ func Redact(view string, row []byte, f Filter) []byte {
 		return cutPods(row, f, ns, &views.ReleaseRow{})
 	case ViewAccess:
 		if prefix, _, ns, _, ok := views.SplitAccessKey(rowKey(row)); ok && prefix == views.AccessSA {
-			return cutPods(row, f, ns, &views.SARow{})
+			return redactSA(row, f, ns)
 		}
 	case ViewAlerts:
 		if rowOf(row, views.AlertNode) {
@@ -212,10 +248,11 @@ func Redact(view string, row []byte, f Filter) []byte {
 		if rowOf(row, views.AlertPVC) {
 			return redactClaimAlert(row, f)
 		}
+		return redactPodAlert(row, f)
 	case ViewPolicies:
-		return redactPolicy(row, f, &views.NetPolRow{}, &views.PDBRow{}, &views.PolicyNSRow{})
+		return redactPolicy(row, f, &views.NetPolRow{}, &views.PDBRow{}, &views.DrainRow{}, &views.PolicyNSRow{})
 	case ViewPoliciesBrief:
-		return redactPolicy(row, f, &views.NetPolBrief{}, &views.PDBBrief{}, &views.PolicyNSBrief{})
+		return redactPolicy(row, f, &views.NetPolBrief{}, &views.PDBBrief{}, &views.DrainBrief{}, &views.PolicyNSBrief{})
 	case ViewNetworks:
 		if rowOf(row, views.NetFacts) {
 			return redactNetFacts(row, f)
@@ -243,13 +280,111 @@ func cutPods(row []byte, f Filter, namespace string, r podsRow) []byte {
 	return encoded(r)
 }
 
+// redactNamespace cuts the names of a namespace's Helm releases.
+func redactNamespace(row []byte, f Filter) []byte {
+	name, _, _ := bytes.Cut(bytes.TrimPrefix(row, []byte(`{"name":"`)), []byte{'"'})
+	if f.AllowOther("secrets", string(name)) {
+		return row
+	}
+	var r views.NamespaceRow
+	if err := json.Unmarshal(row, &r); err != nil {
+		return nil
+	}
+	r.CutReleases()
+	return encoded(r)
+}
+
+// redactService cuts the host names of a Service's Ingresses.
+func redactService(row []byte, f Filter) []byte {
+	ns, _, _ := strings.Cut(rowKey(row), "/")
+	if f.AllowOther("ingresses", ns) {
+		return row
+	}
+	var r views.ServiceRow
+	if err := json.Unmarshal(row, &r); err != nil {
+		return nil
+	}
+	r.CutHosts()
+	return encoded(r)
+}
+
+// knowsRelease says whether the person may know the release a pod's row or
+// alert names, from what the row says that takes (views.KnowsRelease).
+func knowsRelease(row []byte, f Filter, ns string) bool {
+	_, rest, ok := bytes.Cut(row, []byte(`"releaseNeeds":"`))
+	if !ok {
+		return true
+	}
+	needs, _, _ := bytes.Cut(rest, []byte{'"'})
+	return views.KnowsRelease(string(needs), func(resource string) bool { return f.AllowOther(resource, ns) })
+}
+
+// redactPod cuts a pod's owners and its release. A page can hold every pod
+// of a cluster, so only a row that may change is decoded.
+func redactPod(row []byte, f Filter) []byte {
+	ns, _, _ := strings.Cut(rowKey(row), "/")
+	release := knowsRelease(row, f, ns)
+	owners := bytes.Contains(row, []byte(`"via":[`)) ||
+		!f.AllowOther("replicasets", ns) && bytes.Contains(row, []byte(`"ownerKind":"Deployment"`)) ||
+		!f.AllowOther("jobs", ns) && bytes.Contains(row, []byte(`"ownerKind":"CronJob"`))
+	if release && !owners {
+		return row
+	}
+	var r views.PodRow
+	if err := json.Unmarshal(row, &r); err != nil {
+		return nil
+	}
+	cut := r.CutOwners(func(resource string) bool { return f.AllowOther(resource, ns) })
+	if !release {
+		r.CutRelease()
+	} else if !cut {
+		return row
+	}
+	return encoded(r)
+}
+
+// redactPodAlert cuts the release of a pod's alert.
+func redactPodAlert(row []byte, f Filter) []byte {
+	_, ns, _, ok := views.SplitAlertKey(rowKey(row))
+	if ok && knowsRelease(row, f, ns) {
+		return row
+	}
+	var r views.AlertRow
+	if err := json.Unmarshal(row, &r); err != nil {
+		return nil
+	}
+	r.CutRelease()
+	return encoded(r)
+}
+
+// redactSA cuts a ServiceAccount's pods and the names of its tokens.
+func redactSA(row []byte, f Filter, ns string) []byte {
+	pods, secrets := f.AllowNamespace(ns), f.AllowOther("secrets", ns)
+	if pods && secrets {
+		return row
+	}
+	var r views.SARow
+	if err := json.Unmarshal(row, &r); err != nil {
+		return nil
+	}
+	if !pods {
+		r.CutPods()
+	}
+	if !secrets {
+		r.CutTokens()
+	}
+	return encoded(r)
+}
+
 // podsRow is a row that says something of pods.
 type podsRow interface{ CutPods() }
 
 // redactPolicy cuts a row of Policies, given an empty row of each kind of
 // the view whose names may go. What each needs is asked about for the view
 // already.
-func redactPolicy(row []byte, f Filter, netpol, pdb podsRow, namespace interface {
+func redactPolicy(row []byte, f Filter, netpol, pdb podsRow, drain interface {
+	CutBudgets(func(namespace string) bool) bool
+}, namespace interface {
 	Cut(func(resource string) bool) bool
 }) []byte {
 	prefix, rest, _ := views.SplitPolicyKey(rowKey(row))
@@ -260,6 +395,17 @@ func redactPolicy(row []byte, f Filter, netpol, pdb podsRow, namespace interface
 		return redactHook(row, f)
 	case views.PolPriority:
 		return redactPriority(row, f)
+	case views.PolDrain:
+		if bytes.Contains(row, []byte(`"budgets":[]`)) {
+			return row
+		}
+		if err := json.Unmarshal(row, drain); err != nil {
+			return nil
+		}
+		if !drain.CutBudgets(func(ns string) bool { return f.Allow(ViewPolicies, views.PolPDB+":"+ns+"/") }) {
+			return row
+		}
+		return encoded(drain)
 	case views.PolNetPol:
 		return cutPods(row, f, ns, netpol)
 	case views.PolPDB:
@@ -439,17 +585,18 @@ func redactPriority(row []byte, f Filter) []byte {
 }
 
 // redactRoute gives someone who may not see nodes a route's steps with no
-// sleeping node or its mark named (owner-55); the verdict is the same.
-// Only a row with such a step is decoded.
+// sleeping node or its mark named (owner-55), and cuts the pods and the
+// policies the filter hides (TraceRow.Cut); the verdict is the same.
 func redactRoute(row []byte, f Filter) []byte {
-	if !bytes.Contains(row, []byte(`"plain":{`)) || f.AllowCluster("nodes") {
-		return row
-	}
 	var r views.TraceRow
 	if err := json.Unmarshal(row, &r); err != nil {
 		return nil
 	}
-	if !views.PlainTrace(&r) {
+	changed := !f.AllowCluster("nodes") && views.PlainTrace(&r)
+	if r.Cut(views.TraceCan{Pods: f.AllowNamespace, Policies: func(ns string) bool { return f.AllowOther("networkpolicies", ns) }}) {
+		changed = true
+	}
+	if !changed {
 		return row
 	}
 	return encoded(r)
@@ -499,7 +646,8 @@ func redactStorage(row []byte, f Filter) []byte {
 	}
 	pods := kind == views.StVolume || f.AllowNamespace(ns)
 	volumes, attachments := f.AllowCluster("persistentvolumes"), f.AllowCluster("volumeattachments")
-	if ok && pods && volumes && attachments && !bytes.Contains(row, []byte(`"cuts":[`)) {
+	owner := !bytes.Contains(row, []byte(`"found":true`)) || f.AllowOther("statefulsets", ns)
+	if ok && pods && volumes && attachments && owner && !bytes.Contains(row, []byte(`"cuts":[`)) {
 		return row
 	}
 	var r views.StorageRow
@@ -507,6 +655,9 @@ func redactStorage(row []byte, f Filter) []byte {
 		return nil
 	}
 	r.Pair.Cut(pods, volumes, attachments)
+	if !owner {
+		r.Pair.CutOwner()
+	}
 	return encoded(r)
 }
 

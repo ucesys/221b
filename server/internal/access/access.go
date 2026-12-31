@@ -274,6 +274,35 @@ func (a *Access) ask(ctx context.Context, pairs []Pair, parallel int, after time
 	return changed, err
 }
 
+// PrepareViews is Prepare for what a page of the views needs: Pairs, and
+// then Others, which follow from the answers.
+func (a *Access) PrepareViews(ctx context.Context, views, namespaces []string) (changed bool, err error) {
+	return a.views(ctx, views, namespaces, a.Stale, a.Prepare)
+}
+
+// RefreshViews is Refresh for the same, and says whether some are still to
+// be asked.
+func (a *Access) RefreshViews(ctx context.Context, views, namespaces []string) (due bool, err error) {
+	_, err = a.views(ctx, views, namespaces, a.Due, a.Refresh)
+	return a.Due(Pairs(views, namespaces)) || a.Due(a.Others(views, namespaces)), err
+}
+
+func (a *Access) views(ctx context.Context, views, namespaces []string, wanted func([]Pair) bool, ask func(context.Context, []Pair, int) (bool, error)) (changed bool, err error) {
+	next := func(pairs []Pair) {
+		if err != nil || !wanted(pairs) {
+			return
+		}
+		var c bool
+		c, err = ask(ctx, pairs, 0)
+		changed = changed || c
+	}
+	next(Pairs(views, namespaces))
+	// Across the cluster, and then by namespace where that was refused.
+	next(a.Others(views, namespaces))
+	next(a.Others(views, namespaces))
+	return changed, err
+}
+
 // Stale reports whether any of the pairs needs asking again.
 func (a *Access) Stale(pairs []Pair) bool { return a.older(pairs, a.ttl) }
 
@@ -311,6 +340,46 @@ func (a *Access) AllowNamespace(namespace string) bool {
 // cluster-scoped resource.
 func (a *Access) AllowCluster(resource string) bool {
 	return a.Cluster(resource)
+}
+
+// AllowOther is live.Filter: whether the person may list the resource in
+// the namespace, or in all of them, as Others asked.
+func (a *Access) AllowOther(resource, namespace string) bool {
+	return a.Cluster(resource) || a.Namespaced(resource, namespace)
+}
+
+// Others lists what the views need verdicts for beyond Pairs, for the
+// kinds their rows name (live.Others), as far as is known now: each kind
+// across the cluster, and once that is refused, in every namespace where
+// the person may list what the row stands for. So most people are asked
+// about a few times, and not once for each namespace.
+func (a *Access) Others(views []string, namespaces []string) []Pair {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	var out []Pair
+	seen := map[Pair]bool{}
+	add := func(p Pair) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, view := range views {
+		for _, o := range live.Others(view) {
+			p := Pair{Group: groupOf(o.Resource), Resource: o.Resource}
+			add(p)
+			if v, ok := a.verdicts[p]; !ok || v.allowed {
+				continue
+			}
+			for _, ns := range namespaces {
+				if a.verdicts[Pair{Group: groupOf(o.Base), Resource: o.Base, Namespace: ns}].allowed {
+					p.Namespace = ns
+					add(p)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Pairs lists what a stream of the views needs verdicts for, given the

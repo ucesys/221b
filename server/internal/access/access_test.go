@@ -3,6 +3,7 @@ package access_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -163,6 +164,57 @@ func TestScopeOfEveryView(t *testing.T) {
 		r, ns, cl := live.Scope(tc.view, tc.key)
 		if r != tc.resource || ns != tc.ns || cl != tc.cluster {
 			t.Errorf("Scope(%s, %s) = %s %s %v", tc.view, tc.key, r, ns, cl)
+		}
+	}
+}
+
+// rbac is a checker with rights as RBAC gives them: what holds across the
+// cluster holds in every namespace.
+type rbac struct {
+	may   map[string]bool
+	mu    sync.Mutex
+	asked map[string]int
+}
+
+func (c *rbac) CanI(_ context.Context, _ kube.Person, _, _, resource, namespace string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.asked[resource+"/"+namespace]++
+	return c.may[resource+"/"] || c.may[resource+"/"+namespace], nil
+}
+
+// check-30: what rows say of other kinds is asked across the cluster, and
+// by namespace only of someone who may not list the kind there, and only
+// where the rows themselves are theirs.
+func TestOtherKindsAreAskedByNamespaceOnlyWhereItMatters(t *testing.T) {
+	ctx, namespaces := context.Background(), []string{"web", "shop", "infra"}
+	for _, c := range []struct {
+		name      string
+		may       map[string]bool
+		web, shop bool
+		asked     map[string]int
+	}{
+		{"of every namespace", map[string]bool{"pods/": true, "secrets/": true}, true, true, map[string]int{"secrets/": 1, "secrets/web": 0, "replicasets/": 1, "replicasets/web": 1}},
+		{"of one", map[string]bool{"pods/web": true, "secrets/web": true}, true, false, map[string]int{"secrets/": 1, "secrets/web": 1, "secrets/shop": 0, "replicasets/web": 1, "replicasets/shop": 0}},
+		{"without Secrets", map[string]bool{"pods/": true}, false, false, map[string]int{"secrets/": 1, "secrets/web": 1, "secrets/shop": 1}},
+	} {
+		ch := &rbac{may: c.may, asked: map[string]int{}}
+		a := access.NewCache(access.Options{TTL: time.Minute}).For("prod", ch, kube.Person{User: "dev@corp.example"})
+		for range 2 {
+			if _, err := a.PrepareViews(ctx, []string{live.ViewPods}, namespaces); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if a.AllowOther("secrets", "web") != c.web || a.AllowOther("secrets", "shop") != c.shop {
+			t.Errorf("someone %s: web %v, shop %v", c.name, a.AllowOther("secrets", "web"), a.AllowOther("secrets", "shop"))
+		}
+		for what, n := range c.asked {
+			if ch.asked[what] != n {
+				t.Errorf("someone %s was asked %d times about %s, not %d", c.name, ch.asked[what], what, n)
+			}
+		}
+		if due, err := a.RefreshViews(ctx, []string{live.ViewPods}, namespaces); due || err != nil {
+			t.Errorf("someone %s: still due %v, %v", c.name, due, err)
 		}
 	}
 }

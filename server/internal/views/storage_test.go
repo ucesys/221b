@@ -293,7 +293,7 @@ func tones(hs []views.StorageHop) string {
 	return strings.Join(out, " ")
 }
 
-var all = views.StorageCan{Volumes: true, Classes: true, Attachments: true, Pods: true, Events: true, VolumeEvents: true}
+var all = views.StorageCan{Volumes: true, Classes: true, Attachments: true, Pods: true, Events: true, VolumeEvents: true, StatefulSets: true}
 
 // ST-14: the chain of a claim the provisioner cannot satisfy breaks at the
 // volume, the claim and its pod wait, the node cannot be reached yet; the

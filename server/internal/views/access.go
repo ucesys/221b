@@ -267,7 +267,17 @@ type SARow struct {
 
 // CutPods takes out the pods that run as it, for someone who may not list
 // them.
-func (r *SARow) CutPods() { r.Pods, r.Hidden = []SAPod{}, []string{"pods"} }
+func (r *SARow) CutPods() { r.Pods, r.Hidden = []SAPod{}, append(r.Hidden, "pods") }
+
+// CutTokens takes out the names of its token Secrets, for someone who may
+// not list Secrets (check-30). That it has them stays, for a token that
+// never expires is worth knowing of whoever may see the ServiceAccount.
+func (r *SARow) CutTokens() {
+	if len(r.Tokens) == 0 {
+		return
+	}
+	r.Tokens, r.Hidden = make([]SAToken, len(r.Tokens)), append(r.Hidden, "secrets")
+}
 
 // SAPod is a pod that runs as a ServiceAccount.
 type SAPod struct {

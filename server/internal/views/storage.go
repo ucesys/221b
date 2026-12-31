@@ -216,6 +216,16 @@ type ClaimOwner struct {
 	// none.
 	Ordinal  int   `json:"ordinal"`
 	Replicas int32 `json:"replicas,omitempty"`
+	// Found says that the claim does not name it itself: its template does.
+	Found bool `json:"found,omitempty"`
+}
+
+// CutOwner takes out the StatefulSet that only its own template ties to
+// the claim, for someone who may not list StatefulSets (check-30).
+func (p *StoragePair) CutOwner() {
+	if p.Owner != nil && p.Owner.Found {
+		p.Owner, p.Hidden = nil, append(p.Hidden, "stateful sets")
+	}
 }
 
 // StoragePod is a pod that mounts a claim (ST-07).
@@ -717,7 +727,9 @@ func claimOwner(src Source, c *corev1.PersistentVolumeClaim) *ClaimOwner {
 			prefix := t.Name + "-" + set.Name + "-"
 			if rest, ok := strings.CutPrefix(c.Name, prefix); ok {
 				if n, err := strconv.Atoi(rest); err == nil {
-					return &ClaimOwner{Kind: "StatefulSet", Name: set.Name, Template: t.Name, Ordinal: n, Replicas: replicas}
+					own := ownController(c.OwnerReferences)
+					found := own == nil || own.Kind != "StatefulSet" || own.Name != set.Name
+					return &ClaimOwner{Kind: "StatefulSet", Name: set.Name, Template: t.Name, Ordinal: n, Replicas: replicas, Found: found}
 				}
 			}
 		}

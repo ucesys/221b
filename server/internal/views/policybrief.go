@@ -2,7 +2,9 @@ package views
 
 import (
 	"hash/fnv"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -78,6 +80,15 @@ func BuildPolicyBrief(src Source, key string, now time.Time) (any, bool) {
 		return nil, false
 	}
 	return briefPolicy(row), true
+}
+
+// CutBudgets is DrainRow's; the brief row names the budgets that block.
+func (r *DrainBrief) CutBudgets(may func(namespace string) bool) bool {
+	r.Blockers = slices.DeleteFunc(r.Blockers, func(b string) bool {
+		ns, _, _ := strings.Cut(b, "/")
+		return !may(ns)
+	})
+	return r.DrainRow.CutBudgets(may)
 }
 
 func briefPolicy(row any) any {

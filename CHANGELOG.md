@@ -28,6 +28,7 @@ What changed in each release of 221B, for people who use it and people who insta
 
 ### Changed
 
+- **The rows of tables name other objects only to those who may list them**, as the drawers have since 0.14.0. Without Secrets, that is a namespace's Helm releases, a pod's release that nothing but Helm's record names, and the names of a ServiceAccount's token Secrets; without Ingresses, a Service's host names; without NetworkPolicies, the policy on a route; without the pods of the ingress controller's namespace, its pods and nodes on a route; without disruption budgets, those a node's drain waits for; without StatefulSets, the one a claim was made for; and a pod's owner is named as far as the person may follow it. Counts and states stay, and the page says what is hidden. [docs/upgrading.md](docs/upgrading.md) says who sees less.
 - **Acting on an anomaly takes the role that works the cases**: opening a case for it, diagnosing, dismissing and restoring it are for those named by `cases.approverRoles` or `issues.operatorRoles`, an Admin and a SuperAdmin as built in. The drawer offers them to nobody else.
 - **Applying a metrics source's Role adds to what is there**: where a Role and RoleBinding `221b-metrics` exist already, their other rules and accounts stay, and the card says so.
 - **More of a command is hidden where it is recorded**: every form of a label selector, and a line that was refused or cannot be read, when it labels or annotates a Secret.

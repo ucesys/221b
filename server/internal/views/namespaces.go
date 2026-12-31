@@ -36,7 +36,14 @@ type NamespaceRow struct {
 	PodsFailing    int               `json:"podsFailing"`
 	Releases       []string          `json:"releases"`
 	Labels         map[string]string `json:"labels"`
+	// Hidden says "secrets" to someone who may not list them, where Helm
+	// keeps the releases.
+	Hidden []string `json:"hidden,omitempty"`
 }
+
+// CutReleases takes out the names of the namespace's Helm releases, for
+// someone who may not list its Secrets (check-30).
+func (r *NamespaceRow) CutReleases() { r.Releases, r.Hidden = []string{}, []string{"secrets"} }
 
 // systemNamespaces are Kubernetes' own.
 func systemNamespace(name string) bool {
@@ -237,7 +244,7 @@ func objectRow(src Source, k kube.Kind, o runtime.Object, now time.Time) (Object
 			r.Status, r.Tone = readyStatus(x.Status.ReadyReplicas, desired)
 		}
 		r.Details = images(x.Spec.Template.Spec.Containers)
-		if owner := controllerOf(src, x.Namespace, x.OwnerReferences); owner != nil {
+		if owner := ownController(x.OwnerReferences); owner != nil {
 			r.Details = "of " + owner.Kind + " " + owner.Name + " · " + r.Details
 		}
 	case *batchv1.Job:
@@ -263,7 +270,7 @@ func objectRow(src Source, k kube.Kind, o runtime.Object, now time.Time) (Object
 		} else if x.Status.StartTime != nil {
 			r.Details = "started " + ago(x.Status.StartTime.Time, now)
 		}
-		if owner := controllerOf(src, x.Namespace, x.OwnerReferences); owner != nil {
+		if owner := ownController(x.OwnerReferences); owner != nil {
 			r.Details = "of " + owner.Kind + " " + owner.Name + sep(r.Details)
 		}
 	case *batchv1.CronJob:
@@ -344,7 +351,7 @@ func objectRow(src Source, k kube.Kind, o runtime.Object, now time.Time) (Object
 			r.Details = keyList(x.Keys)
 		}
 	case *metav1.PartialObjectMetadata:
-		if owner := controllerOf(src, x.Namespace, x.OwnerReferences); owner != nil {
+		if owner := ownController(x.OwnerReferences); owner != nil {
 			r.Details = "of " + owner.Kind + " " + owner.Name
 		}
 	case *kube.LeaseSummary:

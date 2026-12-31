@@ -88,10 +88,11 @@ func putLinked(s *source, st *live.Store) {
 	s.Put(event("Service", "front", "web", "Note", "hush-event of the Service"))
 	s.Put(&corev1.ServiceAccount{ObjectMeta: meta("robot")})
 
-	s.Put(&corev1.Service{ObjectMeta: meta("front"), Spec: corev1.ServiceSpec{Selector: db}})
+	s.Put(&corev1.Service{ObjectMeta: meta("front"), Spec: corev1.ServiceSpec{Selector: db, Ports: []corev1.ServicePort{{Port: 80}}}})
 	node := "hush-slice-node"
 	s.Put(&discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Name: "front-x", Labels: map[string]string{discoveryv1.LabelServiceName: "front"}}, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"192.0.2.77"}, NodeName: &node, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: "web", Name: "hush-pod"}}}})
-	s.Put(&networkingv1.Ingress{ObjectMeta: meta("hush-ingress"), Spec: networkingv1.IngressSpec{Rules: []networkingv1.IngressRule{{Host: "shop.example.com", IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{Paths: []networkingv1.HTTPIngressPath{{Path: "/hush-path", Backend: networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{Name: "front"}}}}}}}}}})
+	s.Put(&networkingv1.Ingress{ObjectMeta: meta("hush-ingress"), Spec: networkingv1.IngressSpec{Rules: []networkingv1.IngressRule{{Host: "shop.example.com", IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{Paths: []networkingv1.HTTPIngressPath{{Path: "/hush-path", Backend: networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{Name: "front", Port: networkingv1.ServiceBackendPort{Number: 80}}}}}}}}}},
+		Status: networkingv1.IngressStatus{LoadBalancer: networkingv1.IngressLoadBalancerStatus{Ingress: []networkingv1.IngressLoadBalancerIngress{{IP: "192.0.2.8"}}}}})
 
 	var rec kube.HelmRecord
 	rec.Name, rec.Namespace, rec.Version = "hush-release", "web", 1
@@ -100,8 +101,23 @@ func putLinked(s *source, st *live.Store) {
 	}
 	rec.Info.Status = "deployed"
 	s.Put(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "sh.helm.release.v1.hush-release.v1", Namespace: "web", Labels: map[string]string{"owner": "helm", "name": "hush-release", "version": "1", "status": "deployed"}}, Type: kube.HelmSecretType, Data: map[string][]byte{"release": kube.EncodeHelmRelease(rec)}})
+
+	// check-30: a node to drain, a token, a StatefulSet's claim, and the
+	// controller that serves the Ingress from a namespace of its own.
+	s.Put(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "hush-pod-node"}})
+	token := meta("hush-token")
+	token.Annotations = map[string]string{corev1.ServiceAccountNameKey: "robot"}
+	s.Put(&corev1.Secret{ObjectMeta: token, Type: corev1.SecretTypeServiceAccountToken})
+	s.Put(&appsv1.StatefulSet{ObjectMeta: meta("queue"), Spec: appsv1.StatefulSetSpec{VolumeClaimTemplates: []corev1.PersistentVolumeClaim{{ObjectMeta: metav1.ObjectMeta{Name: "hush-template"}}}}})
+	s.Put(&corev1.PersistentVolumeClaim{ObjectMeta: meta("hush-template-queue-0"), Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}})
+	s.Put(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "edge"}})
+	s.Put(&networkingv1.IngressClass{ObjectMeta: metav1.ObjectMeta{Name: "web-class", Annotations: map[string]string{networkingv1.AnnotationIsDefaultIngressClass: "true"}}, Spec: networkingv1.IngressClassSpec{Controller: "k8s.io/ingress-nginx"}})
+	s.Put(&corev1.Pod{ObjectMeta: owned(metav1.ObjectMeta{Namespace: "edge", Name: "hush-controller-x", UID: "uid-hush-controller-x", Labels: map[string]string{"app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller"}}, "DaemonSet", "hush-controller"),
+		Spec:   corev1.PodSpec{NodeName: "hush-edge-node", Containers: []corev1.Container{{Name: "controller"}}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "controller", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}})
+
 	ch := everything()
-	for _, view := range []string{live.ViewAlerts, live.ViewAccess, live.ViewPolicies, live.ViewStorage} {
+	for _, view := range []string{live.ViewAlerts, live.ViewAccess, live.ViewPolicies, live.ViewStorage, live.ViewNetworks} {
 		ch.Mark(view, kube.AllRows)
 	}
 	st.Notify(ch)
@@ -115,6 +131,11 @@ func reading(t *testing.T, deny ...string) func(path string) string {
 	no := map[string]bool{}
 	for _, d := range deny {
 		no[d] = true
+		// As RBAC has it: who may not list a kind in a namespace may not
+		// list it across the cluster.
+		if kind, ns, _ := strings.Cut(d, "/"); ns != "" {
+			no[kind+"/"] = true
+		}
 	}
 	srv, viewer, _, _, local, store := multiSetupWith(t, "viewer@corp.example", no)
 	putLinked(local, store)
@@ -138,7 +159,7 @@ func rowIn(t *testing.T, snapshot, view, key string) string {
 		t.Fatal(err)
 	}
 	for _, raw := range snap.Views[view].Rows {
-		if strings.HasPrefix(string(raw), `{"key":"`+key+`"`) {
+		if strings.HasPrefix(string(raw), `{"key":"`+key+`"`) || strings.HasPrefix(string(raw), `{"name":"`+key+`"`) {
 			return string(raw)
 		}
 	}
@@ -202,8 +223,26 @@ func TestPagesSayOnlyWhatThePersonMayList(t *testing.T) {
 		{"a pod's drawer, its claims", "persistentvolumeclaims/web", "pods/web/hush-pod", "", "", []string{`"claim":{`}, []string{`"source":"data"`}},
 		{"a pod's drawer, its Services", "services/web", "pods/web/hush-pod", "", "", []string{`"front"`}, []string{`"source":"data"`}},
 		{"a pod's drawer, its owners", "replicasets/web", "pods/web/hush-pod", "", "", []string{`{"kind":"Deployment","name":"hush-deployment"}`}, []string{"hush-rs"}},
+		// check-30: the names of other objects in rows.
+		{"a namespace's releases", "secrets/web", "snapshot?views=namespaces", "namespaces", "web", []string{"hush-release"}, []string{`"podsFailing":`, `"secrets":`}},
+		{"a Service's host names", "ingresses/web", "snapshot?views=services", "services", "web/front", []string{"shop.example.com"}, []string{`"total":1`}},
+		{"a Service's drawer, its host names", "ingresses/web", "services/web/front", "", "", []string{"shop.example.com"}, []string{`"total":1`}},
+		{"a pod's release", "secrets/web", "snapshot?views=pods", "pods", "web/hush-pod", []string{"hush-release"}, []string{"hush-top"}},
+		{"a pod's owner's owner", "replicasets/web", "snapshot?views=pods", "pods", "web/hush-pod", []string{"hush-deployment", "hush-top"}, []string{"hush-rs"}},
+		{"the owner of that one", "deployments/web", "snapshot?views=pods", "pods", "web/hush-pod", []string{"hush-top"}, []string{"hush-deployment"}},
+		{"a release's drawer, its pods' owners", "deployments/web", "helm/web/hush-release", "", "", []string{"hush-top"}, []string{"hush-pod"}},
+		{"a pod's alert, its release", "secrets/web", "snapshot?views=alerts", "alerts", "pod:web/hush-pod", []string{"hush-release"}, []string{"hush-event of the pod"}},
+		{"a ServiceAccount's tokens", "secrets/web", "snapshot?views=access", "access", "sa:web/robot", []string{"hush-token"}, []string{`"tokens":[{`, "hush-pod"}},
+		{"a claim's StatefulSet", "statefulsets/web", "snapshot?views=storage", "storage", "pvc:web/hush-template-queue-0", []string{`"kind":"StatefulSet"`, `"name":"queue"`}, []string{`"phase":"Bound"`}},
+		{"a claim's drawer, its StatefulSet", "statefulsets/web", "storage/claims/web/hush-template-queue-0", "", "", []string{"StatefulSet", `"queue"`}, []string{`"phase":"Bound"`}},
+		{"a drain's budgets", "poddisruptionbudgets/web", "snapshot?views=policies", "policies", "drain:hush-pod-node", []string{"web/budget", "web/hush-budget"}, []string{`"verdict":"blocked"`}},
+		{"a drain's budgets, in the brief row", "poddisruptionbudgets/web", "snapshot?views=policies-brief", "policies-brief", "drain:hush-pod-node", []string{"web/budget", "web/hush-budget"}, []string{`"verdict":"blocked"`}},
+		{"a route's pods", "pods/web", "snapshot?views=networks", "networks", "route:web/hush-ingress/0/0", []string{"hush-pod"}, []string{`"t":"1 pod"`, "hush-policy", "hush-controller"}},
+		{"a route's policy", "networkpolicies/web", "snapshot?views=networks", "networks", "route:web/hush-ingress/0/0", []string{"hush-policy"}, []string{`"text":"blocked"`, "hush-pod", "hush-controller"}},
+		{"a route's controller", "pods/edge", "snapshot?views=networks", "networks", "route:web/hush-ingress/0/0", []string{"hush-controller", "hush-edge-node", `"edge"`}, []string{"1 of 1 ready", "hush-policy", "hush-pod"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			get := func(read func(string) string) string {
 				body := read(c.path)
 				if c.view != "" {
@@ -230,13 +269,23 @@ func TestPagesSayOnlyWhatThePersonMayList(t *testing.T) {
 	}
 }
 
+// The row of an object in a namespace's list names its own controller, not
+// that one's owner, which another kind's right would have to show
+// (check-30).
+func TestAnObjectsRowNamesItsOwnController(t *testing.T) {
+	row := rowIn(t, reading(t)("snapshot?views=ns:web"), "ns:web", "ReplicaSet/hush-rs")
+	if !strings.Contains(row, "of Deployment hush-deployment") || strings.Contains(row, "hush-top") {
+		t.Fatalf("the row: %s", row)
+	}
+}
+
 // Someone limited to one namespace finds nothing of another anywhere, and
 // what is in theirs is whole (check-21).
 func TestSomeoneOfOneNamespaceSeesAllOfItAndNothingElse(t *testing.T) {
 	only := func(ns string) (deny []string) {
 		for _, k := range kube.Kinds {
 			deny = append(deny, k.Resource+"/")
-			for _, other := range []string{"default", "kube-system", "web"} {
+			for _, other := range []string{"default", "edge", "kube-system", "web"} {
 				if other != ns {
 					deny = append(deny, k.Resource+"/"+other)
 				}
@@ -279,6 +328,36 @@ func TestAnOwnersAnnotationNamesTheReleaseWithoutSecrets(t *testing.T) {
 	for _, path := range []string{"pods/web/hush-pod", "objects/replicasets/web/hush-rs"} {
 		if _, body := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/"+path, ""); !strings.Contains(body, `"release":"told"`) || strings.Contains(body, `"hidden"`) || strings.Contains(body, "hush-release") {
 			t.Errorf("%s: %s", path, body)
+		}
+	}
+}
+
+// A pod's row and its alert keep the release that its Deployment says it
+// is of, for someone who may list Deployments and no Secrets, as a
+// SuperViewer; not for someone who may list neither (check-30).
+func TestARowKeepsTheReleaseItsDeploymentSays(t *testing.T) {
+	for _, c := range []struct {
+		deny map[string]bool
+		want bool
+	}{
+		{map[string]bool{"secrets/": true, "secrets/web": true}, true},
+		{map[string]bool{"secrets/": true, "secrets/web": true, "deployments/": true, "deployments/web": true}, false},
+	} {
+		srv, viewer, _, _, local, store := multiSetupWith(t, "viewer@corp.example", c.deny)
+		putLinked(local, store)
+		local.Update("deployments", "web", "hush-deployment", func(o runtime.Object) {
+			o.(*appsv1.Deployment).Annotations = map[string]string{"meta.helm.sh/release-name": "hush-release"}
+		})
+		ch := everything()
+		ch.Mark(live.ViewAlerts, kube.AllRows)
+		store.Notify(ch)
+		store.Process()
+		_, body := send(t, viewer, http.MethodGet, srv.URL+"/api/v1/snapshot?views=pods,alerts", "")
+		for view, key := range map[string]string{"pods": "web/hush-pod", "alerts": "pod:web/hush-pod"} {
+			row := rowIn(t, body, view, key)
+			if row == "" || strings.Contains(row, `"release":"hush-release"`) != c.want || strings.Contains(row, `"hidden":["secrets"]`) == c.want {
+				t.Errorf("without %v: %s", c.deny, row)
+			}
 		}
 	}
 }

@@ -687,16 +687,22 @@ function IdentityPage({
       {findings.map((f, i) => (
         <FindingBlock key={f.binding.key + i} f={f} onToast={onToast} card />
       ))}
-      {id.sa?.tokens.map((t) => (
-        <div key={t.name} className="rk-card" style={{ padding: '12px 16px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5 }} data-testid="identity-token">
+      {id.sa?.tokens.map((t, i) => (
+        <div key={t.name || i} className="rk-card" style={{ padding: '12px 16px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5 }} data-testid="identity-token">
           <span className="rk-tag" data-tone="warn">
             Long-lived token
           </span>
           <span>
-            Secret{' '}
-            <a className="rk-link rk-mono" {...objectLink('namespaces', [id.namespace!], { open: `Secret/${t.name}` })}>
-              {t.name}
-            </a>{' '}
+            {t.name ? (
+              <>
+                Secret{' '}
+                <a className="rk-link rk-mono" {...objectLink('namespaces', [id.namespace!], { open: `Secret/${t.name}` })}>
+                  {t.name}
+                </a>
+              </>
+            ) : (
+              <span title={hiddenText('Secrets')}>A Secret whose name your role does not show</span>
+            )}{' '}
             holds a token for it that never expires{t.created ? `; created ${fmtAge(t.created, now)} ago` : ''}.
           </span>
         </div>
