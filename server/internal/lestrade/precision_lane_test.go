@@ -27,7 +27,9 @@ const precisionStep = time.Minute
 // orders builds the simulated store of a test.
 type orders struct {
 	// note is told each range question a look asks; nil for none.
-	note     func(query string, r metrics.Range)
+	note func(query string, r metrics.Range)
+	// before is run before the steady look; nil for none.
+	before   func(m *m3)
 	from, at time.Time
 	gens     []promsim.Generated
 }
@@ -120,6 +122,9 @@ func (o *orders) look(t *testing.T, pass time.Time) map[string]Anomaly {
 	})
 	if !pass.IsZero() {
 		m.w.RunPass(context.Background(), Cluster{ID: "c1"})
+	}
+	if o.before != nil {
+		o.before(m)
 	}
 	m.steadyAt(o.at.Add(20 * time.Second))
 	found := map[string]Anomaly{}
@@ -274,7 +279,10 @@ func TestAClimbToItsLimitThatStaysIsAtCeilingOnTheLaneMX63(t *testing.T) {
 // 55 minutes before it and a move 50 minutes before it: payments' vCPU
 // from 0.02 to 0.07 on its one pod, and on each of search's three pods
 // vCPU from 0.1 to 0.5 and memory from 1 GiB to 1.6 GiB.
-func movesWorld(t *testing.T) map[string]Anomaly {
+func movesWorld(t *testing.T) map[string]Anomaly { return movesWorldAfter(t, nil) }
+
+// movesWorldAfter is movesWorld with before run ahead of the look.
+func movesWorldAfter(t *testing.T, before func(m *m3)) map[string]Anomaly {
 	move := precisionAt.Add(-50 * time.Minute)
 	step := func(from, to float64) func(time.Time) float64 {
 		return func(t time.Time) float64 {
@@ -285,6 +293,7 @@ func movesWorld(t *testing.T) map[string]Anomaly {
 		}
 	}
 	o := newOrders()
+	o.before = before
 	o.pod("payments", "payments-5f7c9-a1b2c", steadyMemory(laneGiB), step(0.02, 0.07), 0)
 	memory := func(t time.Time) float64 {
 		if t.Before(move) {

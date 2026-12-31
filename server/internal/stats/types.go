@@ -301,6 +301,10 @@ type Input struct {
 	// Thresholds are the detection's figures; the zero value is
 	// DefaultThresholds.
 	Thresholds Thresholds
+	// LeastHere is the least move that is raised on this object by this
+	// check, above the thresholds', since people dismissed most of what it
+	// raised there (Phase 14 M4); 0 for none.
+	LeastHere float64
 }
 
 // Result is a test's answer: State is Fine, Fired or NoData, Reason why

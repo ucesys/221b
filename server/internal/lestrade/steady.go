@@ -174,6 +174,9 @@ type laneLook struct {
 	// th are the detection's thresholds, read once at the look's start
 	// (MX-60 to MX-65); the zero value is stats.DefaultThresholds.
 	th stats.Thresholds
+	// less are the checks made less sensitive from what people dismissed,
+	// by check and object (sensitivity.go).
+	less map[string]LessSensitive
 	// pooledRead are the series read for what else a workload did, by
 	// query and window, each object's pooled: the vCPU of memory, threads,
 	// sockets and open files is read once a look.
@@ -716,6 +719,7 @@ func (l *laneLook) evaluateIn(ctx context.Context, s *subject, whole bool) (out 
 				in.Floors, in.PeerFloors = fl, peerFloors
 				in.Companion, in.CompanionName, in.Restarts = companion[k], s.companionName, restarts[k]
 			}
+			in.LeastHere = l.leastHere(test, in)
 			res := fn(in)
 			w.count(func(c *dayCounts) { c.profiled++ })
 			if res.State != stats.Fired || res.Finding == nil {
@@ -1125,6 +1129,9 @@ func (w *Watch) findingsOn(ctx context.Context, c Cluster, watched []signatures.
 		return
 	}
 	l.th = w.thresholds(ctx)
+	if lane == LaneSteady {
+		l.less = w.lessSensitive(ctx, c.ID, now)
+	}
 	list, err := profiled(ctx)
 	if err != nil {
 		w.laneQuiet.Failed(w.o.Logger, "the profiles cannot be read: the "+lane+" lane runs no test until they are", err)

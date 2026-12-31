@@ -291,6 +291,10 @@ type TriageStore interface {
 	// workload (DismissNormal) at or after since, the latest dismissal;
 	// false for none (MX-69).
 	LatestExpected(ctx context.Context, cluster, check string, obj firetest.Object, since time.Time, exclude string) (Anomaly, bool, error)
+	// LessSensitive are the checks and objects of a cluster whose confirmed
+	// anomalies begun at or after since people mostly dismissed (Phase 14
+	// M4; sensitivity.go), by check and object.
+	LessSensitive(ctx context.Context, cluster string, since time.Time) ([]LessSensitive, error)
 }
 
 var (
