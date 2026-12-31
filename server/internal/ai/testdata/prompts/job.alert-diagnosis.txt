@@ -5,6 +5,7 @@ kind: pods
 object: shop/web-0
 severity: error
 status: CrashLoopBackOff
+began: 2026-11-06 09:42 UTC
 reason: BackOff
 message: Back-off restarting failed container web
 </alert>

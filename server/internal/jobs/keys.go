@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // --- One flow for findings and cases (Phase 12, wave 6, CF-05 to CF-18) ---
@@ -220,6 +221,12 @@ func (builtinRules) Canon(id string) string { return id }
 // SetRules gives the service the validation rules as they stand
 // (ADR-138); nil keeps the kinds' built-in catalogues.
 func (s *Service) SetRules(f RuleBook) { s.o.Rules = f }
+
+// SetAlertBegan gives the service the history of alerts, which says when
+// one that holds now began (PT-26).
+func (s *Service) SetAlertBegan(f func(ctx context.Context, a Alert) (time.Time, bool)) {
+	s.o.AlertBegan = f
+}
 
 // rules are the validation rules for a run or a task.
 func (s *Service) rules(ctx context.Context) Rules {

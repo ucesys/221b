@@ -277,7 +277,7 @@ func TestAnEarlyWarningIsRaisedInTimeAndHolds(t *testing.T) {
 	ev := wd.diag[0]
 	a, _ := ev.Data.(jobs.Alert)
 	if ev.Kind != jobs.EventAlert || ev.Key != "early-warning:c1/"+w.Head().ID || ev.Severity != jobs.SeverityError || a.Kind != "early-warning" ||
-		a.ObjectKind != "Pod" || a.Namespace != "analytics" || a.Name != "executor-3" || a.Key != "early-warning:"+w.Head().ID {
+		a.ObjectKind != "Pod" || a.Namespace != "analytics" || a.Name != "executor-3" || a.Key != "early-warning:"+w.Head().ID || a.Began.IsZero() || !a.Began.Equal(w.Head().Began) {
 		t.Fatalf("the diagnosis' event: %+v", ev)
 	}
 	if !strings.Contains(wd.audit.String(), `"action":"early-warning.raise"`) || !strings.Contains(wd.audit.String(), "Lestrade (no AI)") {

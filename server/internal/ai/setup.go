@@ -8,10 +8,10 @@ import (
 
 // Sherlock's setup skill (Phase 12, GS-07 to GS-10, ADR-104): while
 // Getting started has a step open, a SuperAdmin's Sherlock gets one more
-// section of fixed instructions (prompts/setup.md) and one more tool,
-// setup_status, which reads the checklist as the console works it out.
-// It is not an agent of its own: it ends by itself once every step is
-// done or dismissed, and leaves Sherlock's instructions as they were.
+// tool, setup_status, which reads the checklist as the console works it
+// out; how to help with it is a guide it reads (console_guide, topic
+// setup; prompts/setup.md). It is not an agent of its own: the tool ends
+// by itself once every step is done or dismissed.
 
 // SetupGuide is Getting started, as the API works it out.
 type SetupGuide interface {
@@ -35,7 +35,7 @@ func (s *Service) setupGuide() SetupGuide {
 	return s.setup
 }
 
-// SetupSkill is the setup skill's section of Sherlock's instructions.
+// SetupSkill is the setup guide, which console_guide gives.
 func SetupSkill() string { return promptFile("setup") }
 
 // recordedSetup is a test case's recorded setup_status, which turns the
@@ -52,7 +52,23 @@ func recordedSetup(rec []sherlock.Recorded) func(context.Context) string {
 
 // --- Inbox and Sherlock in AIOps (Phase 12) ---
 
-// AIOpsSkill is the AIOps skill's section of Sherlock's instructions
-// (IB-10, ADR-112): every page of the AIOps area and what can be done
-// there, added while the person asks from AIOps.
+// AIOpsSkill is the guide to AIOps (IB-10, ADR-112): every page of the
+// area and what can be done there, which console_guide gives.
 func AIOpsSkill() string { return promptFile("aiops") }
+
+// guideOf is what console_guide gives by topic (PT-24). open says the
+// person has setup_status: a SuperAdmin, with a step open.
+func guideOf(open bool) func(topic string) string {
+	return func(topic string) string {
+		switch topic {
+		case sherlock.GuideAIOps:
+			return AIOpsSkill()
+		case sherlock.GuideSetup:
+			if !open {
+				return "You have no setup_status now: either every step of Getting started is done or dismissed, or the person is not a SuperAdmin, whose work it is. Say nothing about which steps are done.\n\n" + SetupSkill()
+			}
+			return SetupSkill()
+		}
+		return ""
+	}
+}

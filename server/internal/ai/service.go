@@ -513,18 +513,18 @@ func (s *Service) Agent(id string, q sherlock.Question) (sherlock.Agent, error) 
 		notes = map[string]string{AllClusters: q.Notes}
 	}
 	// Sherlock's setup skill (GS-07): a SuperAdmin's, while Getting
-	// started has a step open.
+	// started has a step open. Its guide, as the AIOps area's, is read on
+	// demand (console_guide, PT-24): the instructions are the same
+	// wherever the question comes from.
 	var setup func(context.Context) string
 	if g := s.setupGuide(); id == Sherlock && q.SuperAdmin && g != nil && g.Open(context.Background()) {
 		setup = g.Status
 	}
-	// Sherlock's AIOps skill (IB-10): asked from the AIOps area, it knows
-	// the area's pages.
 	var over *draftText
 	if house != nil || notes != nil {
 		over = &draftText{house: house, notes: notes}
 	}
-	return s.resolve(snap, id, q.Key.Cluster, names, over, setup, id == Sherlock && q.Cases)
+	return s.resolve(snap, id, q.Key.Cluster, names, over, setup)
 }
 
 // AgentOn is an agent resolved for one question on another provider and
@@ -556,7 +556,7 @@ func (s *Service) AgentOn(id string, q sherlock.Question, provider, model string
 	other := snap
 	other.agents.Agents = cloneAgents(snap.agents.Agents)
 	other.agents.Agents[id] = set
-	return s.resolve(other, id, q.Key.Cluster, nil, nil, nil, false)
+	return s.resolve(other, id, q.Key.Cluster, nil, nil, nil)
 }
 
 // draftText is instructions to resolve an agent with instead of those in
@@ -579,7 +579,7 @@ func (s *Service) Preview(ctx context.Context, id, cluster string, house *string
 	if house != nil || notes != nil {
 		over = &draftText{house: house, notes: notes}
 	}
-	return s.resolve(s.read(ctx), id, cluster, nil, over, nil, false)
+	return s.resolve(s.read(ctx), id, cluster, nil, over, nil)
 }
 
 // PreviewDraft is an agent as its draft would answer on a cluster, or as
@@ -590,7 +590,7 @@ func (s *Service) PreviewDraft(ctx context.Context, id, cluster string) (sherloc
 	if ap := snap.prompts.Agents[id]; ap != nil && ap.Draft != nil {
 		over = ap.Draft.text()
 	}
-	return s.resolve(snap, id, cluster, nil, over, nil, false)
+	return s.resolve(snap, id, cluster, nil, over, nil)
 }
 
 // text is the draft as instructions to resolve with.
@@ -682,8 +682,8 @@ func replyBound(window int) int {
 
 // resolve builds the agent; over, when given, is the instructions to use
 // instead (a test of a draft). setup, for Sherlock, turns its setup skill
-// on with what setup_status reads; cases its AIOps skill (IB-10).
-func (s *Service) resolve(snap snapshot, id, cluster string, names []string, over *draftText, setup func(context.Context) string, cases bool) (sherlock.Agent, error) {
+// on with what setup_status reads.
+func (s *Service) resolve(snap snapshot, id, cluster string, names []string, over *draftText, setup func(context.Context) string) (sherlock.Agent, error) {
 	info, ok := InfoOf(id)
 	if !ok {
 		return sherlock.Agent{}, kindError{fmt.Sprintf("there is no agent %q", id), ErrNotFound}
@@ -744,13 +744,14 @@ func (s *Service) resolve(snap snapshot, id, cluster string, names []string, ove
 		if own := OwnWork(roster); own != "" {
 			core += "\n\n" + own
 		}
+		tools = with(tools, s.ownTools(snap, OwnLanes(roster), tools))
+	}
+	var guide func(string) string
+	if id == Sherlock {
+		tools, guide = append(tools, sherlock.ToolConsoleGuide), guideOf(setup != nil)
 	}
 	if setup != nil {
-		core += "\n\n" + SetupSkill()
 		tools = append(tools, sherlock.ToolSetupStatus)
-	}
-	if cases && id == Sherlock {
-		core += "\n\n" + AIOpsSkill()
 	}
 	window, _ := windowOf(set, p, model)
 	price := priceOf(model, p)
@@ -770,6 +771,7 @@ func (s *Service) resolve(snap snapshot, id, cluster string, names []string, ove
 		Secrets:      s.allSecrets(snap),
 		Version:      version,
 		Setup:        setup,
+		Guide:        guide,
 		MaxTokens:    replyBound(window),
 		Commands:     watson.Commands(),
 	}
@@ -789,6 +791,31 @@ func (s *Service) resolve(snap snapshot, id, cluster string, names []string, ove
 		a = compactForm(a, set, info, parts, text)
 	}
 	return a, nil
+}
+
+// ownTools are the tools that come with the work Sherlock does itself
+// (PT-27), as OwnWork gives the instructions for it: the Troubleshooter's
+// that explain, where it cannot be asked, and the Change planner's
+// check_command. Only what the owner's settings leave it, and what
+// explains metrics only while Sherlock may read them.
+func (s *Service) ownTools(snap snapshot, own sherlock.Lanes, has []string) []string {
+	var out []string
+	add := func(owner string, tools ...string) {
+		info, _ := InfoOf(owner)
+		given := s.settingsOf(snap, owner).tools(info)
+		for _, t := range tools {
+			if slices.Contains(given, t) && !slices.Contains(has, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	if own.Causes && slices.Contains(has, "query_metrics") {
+		add(Troubleshooter, "incident_timeline", "find_changes", "compare_peers", "correlate_metrics")
+	}
+	if own.Changes {
+		add(ChangePlanner, sherlock.ToolCheckCommand)
+	}
+	return out
 }
 
 // toolDefs are the toolbox's tool definitions, for measuring.
@@ -827,13 +854,13 @@ func compactForm(a sherlock.Agent, set AgentSettings, info Info, parts map[strin
 		}
 	}
 	a.Instructions = Assemble(core, nil, house)
-	a.Tools, a.Roster, a.Setup, a.Compact = tools, nil, nil, true
+	a.Tools, a.Roster, a.Setup, a.Guide, a.Compact = tools, nil, nil, nil, true
 	return a
 }
 
 // Usable says why an agent cannot answer on a cluster now, or "".
 func (s *Service) Usable(id, cluster string) string {
-	_, err := s.resolve(s.read(context.Background()), id, cluster, nil, nil, nil, false)
+	_, err := s.resolve(s.read(context.Background()), id, cluster, nil, nil, nil)
 	if err != nil {
 		return err.Error()
 	}
@@ -844,7 +871,7 @@ func (s *Service) Usable(id, cluster string) string {
 // particular (JB-25): nil; an error that is ErrUnavailable when it is off;
 // another when its provider cannot.
 func (s *Service) Available(ctx context.Context, id string) error {
-	_, err := s.resolve(s.read(ctx), id, "", nil, nil, nil, false)
+	_, err := s.resolve(s.read(ctx), id, "", nil, nil, nil)
 	return err
 }
 
@@ -1002,7 +1029,7 @@ type AgentFootprint struct {
 // footprint measures an agent as it answers on the default cluster, in
 // the form in force and whole.
 func (s *Service) footprint(snap snapshot, info Info) *AgentFootprint {
-	a, err := s.resolve(snap, info.ID, "", nil, nil, nil, false)
+	a, err := s.resolve(snap, info.ID, "", nil, nil, nil)
 	if err != nil {
 		return nil
 	}
@@ -1019,7 +1046,7 @@ func (s *Service) footprint(snap snapshot, info Info) *AgentFootprint {
 		whole.agents.Agents = cloneAgents(snap.agents.Agents)
 		set.Compact = CompactNever
 		whole.agents.Agents[info.ID] = set
-		if w, err := s.resolve(whole, info.ID, "", nil, nil, nil, false); err == nil {
+		if w, err := s.resolve(whole, info.ID, "", nil, nil, nil); err == nil {
 			f.Whole = sherlock.Measure(w, defs, view)
 		}
 	}

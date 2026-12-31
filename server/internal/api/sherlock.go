@@ -214,8 +214,6 @@ func (s *Server) postSherlockAsk(w http.ResponseWriter, r *http.Request) {
 		ViewChanges: s.sherlockSettings().ChangesView(),
 		// Sherlock's setup skill is a SuperAdmin's (Phase 12, GS-07).
 		SuperAdmin: s.isSuperAdmin(r),
-		// Asked from Cases, Sherlock knows its pages (IB-10).
-		Cases: fromAIOps(in.View),
 		// The exceptions are for those who see the cases (KN-32).
 		Exceptions: s.readsExceptions(r),
 	})
@@ -798,16 +796,4 @@ func (s *Server) recordOutcome(r *http.Request, action, target, detail, outcome 
 	}
 	sess, _ := auth.SessionFrom(r.Context())
 	s.opts.Audit.Record(audit.Event{Action: action, Who: audit.Who{Subject: sess.User.Subject, Email: sess.User.Email, Name: sess.User.Name}, Target: target, Detail: detail, Outcome: outcome, From: fromAddr(r)})
-}
-
-// --- Inbox and Sherlock in AIOps (Phase 12) ---
-
-// fromAIOps says whether a question's view state is a page of the AIOps
-// area (lib/uiControl.ts viewState: "view":"aiops"). A page loaded before
-// the area's id was aiops (CF-104) still says "cases" until it reloads.
-func fromAIOps(view string) bool {
-	var v struct {
-		View string `json:"view"`
-	}
-	return view != "" && json.Unmarshal([]byte(view), &v) == nil && (v.View == "aiops" || v.View == "cases")
 }

@@ -285,7 +285,7 @@ func TestTheWatcherDiagnosesWhatFiresAfterItsFirstLook(t *testing.T) {
 	ev := fired[0]
 	a, ok := ev.Data.(jobs.Alert)
 	if !ok || ev.Kind != jobs.EventAlert || ev.Severity != jobs.SeverityWarning || !strings.HasPrefix(ev.Key, "prometheus:prod/prometheus:ExecutorRestarting:") ||
-		a.Kind != Kind || a.ObjectKind != "Pod" || a.Name != "engine-executor-4" || a.Namespace != "analytics" || a.Reason != "ExecutorRestarting" || a.Fingerprint != "" ||
+		a.Kind != Kind || a.ObjectKind != "Pod" || a.Name != "engine-executor-4" || a.Namespace != "analytics" || a.Reason != "ExecutorRestarting" || a.Fingerprint != "" || !a.Began.Equal(oom4) ||
 		!strings.Contains(a.Message, "An engine executor is restarting.") || !strings.Contains(ev.Label, "Production") {
 		t.Fatalf("%+v %+v", ev, a)
 	}

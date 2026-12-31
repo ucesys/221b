@@ -119,6 +119,47 @@ func TestSherlocksOwnWorkFollowsItsRoster(t *testing.T) {
 	}
 }
 
+// With the work comes what it is done with (PT-27): where the
+// Troubleshooter or the Change planner cannot be asked, Sherlock gets the
+// tools its manual names, and no more than the owner's settings leave.
+func TestSherlocksOwnWorkBringsItsTools(t *testing.T) {
+	explain := []string{"incident_timeline", "find_changes", "compare_peers", "correlate_metrics"}
+	off := false
+	for _, c := range []struct {
+		name string
+		set  map[string]AgentSettings
+		want []string
+	}{
+		{"everyone can be asked", nil, nil},
+		{"no Troubleshooter", map[string]AgentSettings{Troubleshooter: {On: &off}}, explain},
+		{"no Change planner", map[string]AgentSettings{ChangePlanner: {On: &off}}, []string{sherlock.ToolCheckCommand}},
+		{"neither", map[string]AgentSettings{Troubleshooter: {On: &off}, ChangePlanner: {On: &off}}, append(slices.Clone(explain), sherlock.ToolCheckCommand)},
+		{"the owner had less", map[string]AgentSettings{Troubleshooter: {On: &off, Tools: []string{"get_pod", "find_changes"}}}, []string{"find_changes"}},
+		{"Sherlock reads no metrics", map[string]AgentSettings{Troubleshooter: {On: &off}, Sherlock: {Tools: []string{"get_pod"}}}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := setup(t, nil)
+			for id, set := range c.set {
+				if err := w.ai.SaveAgent(context.Background(), id, AgentChange{AgentSettings: set}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a, err := w.ai.Agent(Sherlock, sherlock.Question{Key: sherlock.Key{Cluster: "local"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tool := range append(slices.Clone(explain), sherlock.ToolCheckCommand) {
+				if got, want := slices.Contains(a.Tools, tool), slices.Contains(c.want, tool); got != want {
+					t.Errorf("%s: %v, want %v", tool, got, want)
+				}
+			}
+			if slices.Contains(a.Tools, "backtest_signature") {
+				t.Error("a signature's trial is no part of finding a cause")
+			}
+		})
+	}
+}
+
 // Every kind of work has one owner, said the same way to every agent
 // (PM-D2): the rules every agent keeps leave the owners to the list of
 // agents (PM-D6: no second list), each agent's own core says where its

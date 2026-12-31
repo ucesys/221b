@@ -21,6 +21,7 @@ import {
   currentRoute,
   LOCAL,
   navigate,
+  OBSERVABILITY_TABS,
   observabilityHref,
   onRouteChange,
   parseHash,
@@ -90,8 +91,14 @@ const PROBLEMS: FilterSpec = {
   none: 'all',
 }
 
+/** The pages of Observability that view_open opens beside the cluster's tabs (PT-23); Alerts is a tab's id of before (MX-34). */
+const OBSERVED = ['anomalies', 'timeline', 'signatures'] as const
+type ObservedPage = (typeof OBSERVED)[number]
+type Page = Tab | ObservedPage
+const isObserved = (p: string | undefined): p is ObservedPage => (OBSERVED as readonly string[]).includes(p ?? '')
+
 /** The filters each tab reads from its URL, as the tabs declare them (P6U-04). */
-export const TAB_SPECS: Record<Tab, TabSpec> = {
+export const TAB_SPECS: Record<Page, TabSpec> = {
   alerts: {
     search: 'q',
     filters: {
@@ -223,9 +230,36 @@ export const TAB_SPECS: Record<Tab, TabSpec> = {
       },
     ],
   },
+  anomalies: {
+    search: 'q',
+    filters: {
+      show: { type: 'enum', values: ['needs', 'all'], none: 'needs' },
+      risk: { type: 'enum', values: ['any', 'medium', 'high'], none: 'medium' },
+      type: { type: 'enum', values: ['early-warning', 'anomaly', 'trend'] },
+      ns: { type: 'text' },
+      dismissed: { type: 'enum', values: ['show', 'hide'], none: 'hide' },
+      unconfirmed: { type: 'enum', values: ['show', 'hide'], none: 'hide' },
+      recorded: { type: 'enum', values: ['show', 'hide'], none: 'show' },
+    },
+  },
+  timeline: {
+    filters: {
+      object: { type: 'text' },
+      from: { type: 'text' },
+      to: { type: 'text' },
+      show: { type: 'enum', values: ['everything', 'changes', 'kubernetes', 'alerts', 'anomalies'], none: 'everything' },
+    },
+    path: [{ name: 'anomaly', type: 'text' }],
+  },
+  signatures: {
+    search: 'q',
+    filters: {
+      state: { type: 'enum', values: ['all', 'draft', 'test', 'pilot', 'live', 'retired'], none: 'all' },
+    },
+  },
 }
 
-const TAB_IDS = new Set<string>(TABS.map((t) => t.id))
+const TAB_IDS = new Set<string>([...TABS.map((t) => t.id), ...OBSERVED])
 
 export class ActionError extends Error {
   link?: string
@@ -249,7 +283,7 @@ function text(v: unknown, what: string, max = MAX_TEXT): string {
   return v
 }
 
-function filterValue(tab: Tab, name: string, v: unknown): string | undefined {
+function filterValue(tab: Page, name: string, v: unknown): string | undefined {
   const spec = TAB_SPECS[tab].filters[name]
   if (!spec) {
     const known = Object.keys(TAB_SPECS[tab].filters)
@@ -481,9 +515,10 @@ function openToolDialog(_route: Route, input: Record<string, unknown>): Applied 
   }
 }
 
-function needTabs(route: Route): Tab {
+function needTabs(route: Route): Page {
   // Alerts moved to Observability (MX-34) with the filters it had: Sherlock filters and searches it there.
   if (route.view === 'observability' && route.path[0] === 'alerts') return 'alerts'
+  if (route.view === 'observability' && isObserved(route.path[0])) return route.path[0]
   if (route.view !== 'tabs') throw new ActionError('The person is not on a tab; use view_open first.')
   return route.tab
 }
@@ -517,8 +552,8 @@ function describeFilters(f: Record<string, string | undefined>): string {
   return parts.length ? ` with ${parts.join(', ')}` : ''
 }
 
-function tabLabel(tab: Tab): string {
-  return TABS.find((t) => t.id === tab)?.label ?? tab
+function tabLabel(tab: Page): string {
+  return isObserved(tab) ? OBSERVABILITY_TABS.find((t) => t.id === tab)!.label : (TABS.find((t) => t.id === tab)?.label ?? tab)
 }
 
 const CLUSTER_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -549,9 +584,9 @@ function go(hash: string, replace = false): void {
  * node it should show, then took the filter off to highlight that node
  * among all of them: a filter it set stays while the table shows rows.
  */
-const narrowed = new Map<string, Map<Tab, Set<string>>>()
+const narrowed = new Map<string, Map<Page, Set<string>>>()
 
-function noteNarrowed(tab: Tab, f: Record<string, string | undefined>) {
+function noteNarrowed(tab: Page, f: Record<string, string | undefined>) {
   if (answering === null || planned !== null) return
   let byTab = narrowed.get(answering)
   if (!byTab) narrowed.set(answering, (byTab = new Map()))
@@ -561,7 +596,7 @@ function noteNarrowed(tab: Tab, f: Record<string, string | undefined>) {
 }
 
 /** Refuses taking off a filter this answer set while the table shows rows: they are the answer. One that left nothing to show may go. */
-function keepNarrowed(tab: Tab, removed: string[]) {
+function keepNarrowed(tab: Page, removed: string[]) {
   if (answering === null || planned !== null) return
   const mine = narrowed.get(answering)?.get(tab)
   const hit = removed.filter((k) => mine?.has(k))
@@ -574,10 +609,16 @@ function keepNarrowed(tab: Tab, removed: string[]) {
   throw new ActionError(`This answer set ${hit.join(', ')} to show what was asked, and the table shows ${shown} ${shown === 1 ? 'row' : 'rows'}: that is the answer. Leave the filter as it is; to point at a row, highlight it in this view.`)
 }
 
+/** A tab's address, or a page's of Observability with the cluster chosen; an anomaly's Timeline is read by its id alone. */
+function pageHref(cluster: string, t: Page, path: string[], filters: Record<string, string | undefined>): string {
+  if (!isObserved(t)) return clusterHref(cluster, t, path, filters)
+  return observabilityHref(t, path, path.length || t === 'signatures' ? filters : { ...filters, cluster }, cluster)
+}
+
 function viewOpen(route: Route, input: Record<string, unknown>): Applied {
   const tab = text(input.tab, 'tab')
   if (!TAB_IDS.has(tab)) throw new ActionError(`There is no tab ${JSON.stringify(tab)}.`)
-  const t = tab as Tab
+  const t = tab as Page
   const spec = TAB_SPECS[t]
   const path = listOf(input.path, 'path')
   if (path.length > (spec.path?.length ?? 0)) throw new ActionError(`The ${t} tab takes ${spec.path?.length ? `a path of ${spec.path.map((p) => p.name).join(', ')}` : 'no path'}.`)
@@ -595,20 +636,20 @@ function viewOpen(route: Route, input: Record<string, unknown>): Applied {
       else filters[k] = filterValue(t, k, v)
     }
   }
-  if (route.view === 'tabs' && route.tab === t)
+  if ((route.view === 'tabs' && route.tab === t) || (route.view === 'observability' && isObserved(t) && route.path[0] === t))
     keepNarrowed(
       t,
-      [...route.params.keys()].filter((k) => route.params.get(k) && !filters[k]),
+      [...route.params.keys()].filter((k) => k !== 'cluster' && route.params.get(k) && !filters[k]),
     )
   if (input.cluster !== undefined) {
     const c = text(input.cluster, 'cluster').trim()
     if (c && c !== route.cluster) {
       // A conversation belongs to one cluster (P6U-06): offer a link.
-      const link = CLUSTER_ID.test(c) || c === LOCAL ? clusterHref(c, t, path, filters) : undefined
+      const link = CLUSTER_ID.test(c) || c === LOCAL ? pageHref(c, t, path, filters) : undefined
       throw new ActionError('Sherlock does not switch to another cluster, since this conversation belongs to this one. Offer the person the link instead.', link)
     }
   }
-  go(clusterHref(route.cluster, t, path, filters))
+  go(pageHref(route.cluster, t, path, filters))
   noteNarrowed(t, filters)
   return {
     label: `Opened ${tabLabel(t)}${path.length ? ' ' + path.join('/') : ''}${describeFilters(filters)}`,
@@ -655,7 +696,7 @@ function viewFilter(route: Route, input: Record<string, unknown>): Applied {
 
 function viewSearch(route: Route, input: Record<string, unknown>): Applied {
   const q = text(input.text, 'text').trim()
-  const tab = route.view === 'admin' || (route.view === 'observability' && route.path[0] !== 'alerts') ? null : needTabs(route)
+  const tab = route.view === 'admin' || (route.view === 'observability' && route.path[0] !== 'alerts' && !isObserved(route.path[0])) ? null : needTabs(route)
   if (tab && input.table === undefined) {
     const param = TAB_SPECS[tab].search
     if (param) {

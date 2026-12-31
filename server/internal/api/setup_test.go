@@ -207,14 +207,14 @@ func TestSherlockSetupSkill(t *testing.T) {
 	}
 	offered := func() bool {
 		for _, req := range fake.Requests() {
-			if strings.Contains(string(req), `"name":"setup_status"`) && strings.Contains(string(req), "Setting the console up.") {
+			if strings.Contains(string(req), `"name":"setup_status"`) && strings.Contains(string(req), `"name":"console_guide"`) {
 				return true
 			}
 		}
 		return false
 	}
 	if !offered() {
-		t.Fatal("setup_status and the skill's instructions were not sent")
+		t.Fatal("setup_status and the guides were not sent")
 	}
 	// A viewer's Sherlock has no skill.
 	viewer := signIn(t, srv, "viewer@corp.example")

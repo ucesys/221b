@@ -488,9 +488,6 @@ type Question struct {
 	// SuperAdmin says the person asking is a SuperAdmin: Sherlock's setup
 	// skill is theirs, while Getting started has a step open (GS-07).
 	SuperAdmin bool
-	// Cases says the person asks from the Cases area: Sherlock's Cases
-	// skill joins its instructions (Phase 12, IB-10).
-	Cases bool
 	// Context is what a kept conversation starts from, sent before its
 	// first question each time (a case, quoted as data: CF-47).
 	Context string

@@ -7,6 +7,7 @@ import (
 	"github.com/ucesys/221b/server/internal/alerthistory"
 	"github.com/ucesys/221b/server/internal/api"
 	"github.com/ucesys/221b/server/internal/clusters"
+	"github.com/ucesys/221b/server/internal/jobs"
 )
 
 // The history of alerts (MX-35): the recorder looks at every cluster's
@@ -77,5 +78,22 @@ func alertsSeen(manager *clusters.Manager) func(ctx context.Context) []alerthist
 			out = append(out, s)
 		}
 		return out
+	}
+}
+
+// alertBeganOf says when an alert that holds now began, from the history
+// of alerts, by its cluster, kind and object (PT-26).
+func alertBeganOf(history alerthistory.Repo, now func() time.Time) func(ctx context.Context, a jobs.Alert) (time.Time, bool) {
+	return func(ctx context.Context, a jobs.Alert) (time.Time, bool) {
+		list, err := history.Active(ctx, []string{a.Cluster}, now())
+		if err != nil {
+			return time.Time{}, false
+		}
+		for _, h := range list {
+			if h.Kind == a.Kind && h.Namespace == a.Namespace && h.Name == a.Name {
+				return h.Began, true
+			}
+		}
+		return time.Time{}, false
 	}
 }

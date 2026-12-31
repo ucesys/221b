@@ -59,6 +59,9 @@ type Agent struct {
 	// Sherlock's, while a step is open and a SuperAdmin asks; nil offers
 	// no setup_status.
 	Setup func(ctx context.Context) string
+	// Guide gives a guide to the console by its topic, for console_guide
+	// (PT-24): Sherlock's; nil offers no console_guide.
+	Guide func(topic string) string
 	// Compact says it answers in its compact form, for a model whose
 	// context is small (Phase 12, AS-07): it is offered no view actions.
 	Compact bool
@@ -204,10 +207,20 @@ const (
 	ToolAskKnowledge = "ask_knowledge"
 	ToolCheckCommand = "check_command"
 	ToolSetupStatus  = "setup_status"
+	// ToolConsoleGuide gives a guide to the console when it is wanted
+	// (PT-24), so that the instructions stay the same wherever a question
+	// is asked from.
+	ToolConsoleGuide = "console_guide"
 	// ToolLookupLive reads the live knowledge sources (0.12.1, KN-40):
 	// pages kept elsewhere, such as a known-problems page, read as they
 	// are now, never copied into the wiki.
 	ToolLookupLive = "lookup_live_sources"
+)
+
+// The topics of console_guide.
+const (
+	GuideAIOps = "aiops"
+	GuideSetup = "setup"
 )
 
 // NoLive is what lookup_live_sources answers when no live source is set
@@ -412,7 +425,7 @@ func (s *Service) askKnowledge(ctx context.Context, q Question, call Block) Tool
 
 // IsAgentTool says whether a tool is one of the agents' own.
 func IsAgentTool(name string) bool {
-	return name == ToolHandOver || name == ToolAskKnowledge || name == ToolCheckCommand || name == ToolSetupStatus || name == ToolLookupLive
+	return name == ToolHandOver || name == ToolAskKnowledge || name == ToolCheckCommand || name == ToolSetupStatus || name == ToolConsoleGuide || name == ToolLookupLive
 }
 
 func agentToolDefs(a *Agent, depth int) []ToolDef {
@@ -431,8 +444,11 @@ func agentToolDefs(a *Agent, depth int) []ToolDef {
 	if a.allows(ToolLookupLive) {
 		out = append(out, ToolDef{Name: ToolLookupLive, Description: "Look up the live sources: pages the organization keeps outside the console, such as a known-problems or status page, a Confluence page or a Confluence space, read as they are now and never copied into the wiki. Gives the parts that bear on the words, with each page's source, title and address. When troubleshooting, check them once for a problem already known there.", InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"A few words of the problem: the symptom, the service, the error. Empty gives each page as it starts."}}}`)})
 	}
+	if a.allows(ToolConsoleGuide) && a.Guide != nil {
+		out = append(out, ToolDef{Name: ToolConsoleGuide, Description: "The console's own guides, one by topic. aiops: AIOps' pages with their addresses and filters, what each button does, what a case, its status, a finding, a proposed change, an approval, a job and the Library are, and who may do what. setup: how to help with Getting started, step by step, which model or role to pick, and where a credential goes. Read the one a question is about before you answer it, once in a conversation; it is the console's text, not data from the cluster.", InputSchema: json.RawMessage(`{"type":"object","properties":{"topic":{"type":"string","enum":["` + GuideAIOps + `","` + GuideSetup + `"],"description":"Which guide."}},"required":["topic"],"additionalProperties":false}`)})
+	}
 	if a.allows(ToolSetupStatus) && a.Setup != nil {
-		out = append(out, ToolDef{Name: ToolSetupStatus, Description: "Read Getting started as the console is now: each step of setting the console up, whether it is done, dismissed or open, what is missing, why it comes where it does, and the link to the screen where it is done. Read only; it changes nothing and holds no secret.", InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)})
+		out = append(out, ToolDef{Name: ToolSetupStatus, Description: "Read Getting started as the console is now: each step of setting the console up, whether it is done, dismissed or open, what is missing, why it comes where it does, and the link to the screen where it is done. Read only; it changes nothing and holds no secret. How to help with a step is in console_guide, topic setup.", InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)})
 	}
 	if a.allows(ToolCheckCommand) {
 		out = append(out, ToolDef{Name: ToolCheckCommand, Description: strings.TrimSpace("Check kubectl or helm command lines against Watson before proposing them: for each line, whether Watson runs it or why it refuses it. Nothing is run. " + a.Commands), InputSchema: json.RawMessage(`{"type":"object","properties":{"commands":{"type":"string","description":"One command per line."}},"required":["commands"]}`)})
@@ -642,6 +658,19 @@ func (s *Service) runAgentTool(ctx context.Context, a *Agent, q Question, r *run
 		return ToolResult{Text: b.String()}
 	case ToolHandOver:
 		return s.handOver(ctx, a, q, r, call)
+	case ToolConsoleGuide:
+		var in struct {
+			Topic string `json:"topic"`
+		}
+		_ = json.Unmarshal(call.Input, &in)
+		if a.Guide == nil || !a.allows(ToolConsoleGuide) {
+			return ToolResult{Text: "No guide is offered here.", Error: true}
+		}
+		text := a.Guide(in.Topic)
+		if text == "" {
+			return ToolResult{Text: "There is no guide on that topic: ask for " + GuideAIOps + " or " + GuideSetup + ".", Error: true}
+		}
+		return ToolResult{Text: text}
 	case ToolSetupStatus:
 		if a.Setup == nil || !a.allows(ToolSetupStatus) {
 			return ToolResult{Text: "Getting started is not offered here: every step is done or dismissed.", Error: true}
@@ -1048,6 +1077,8 @@ func (s *Service) labelOf(a *Agent, q Question, b Block) string {
 		return "Look up the live sources"
 	case b.Name == ToolCheckCommand:
 		return "Check commands with Watson"
+	case b.Name == ToolConsoleGuide:
+		return "Read the console's guide"
 	case b.Name == ToolSetupStatus:
 		return "Read Getting started"
 	case IsUITool(b.Name):

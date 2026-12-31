@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/ucesys/221b/server/internal/ai/prompttest"
 )
@@ -14,7 +15,8 @@ func TestGoldenPrompts(t *testing.T) {
 	w := setup(t)
 	w.s.SetRouter(&fakeRouter{})
 	w.s.o.Alerts = func(context.Context) []Alert {
-		return []Alert{{Cluster: "local", Kind: "pods", Severity: SeverityError, Name: "web-0", Namespace: "shop", Status: "CrashLoopBackOff", Reason: "BackOff", Message: "Back-off restarting failed container web"}}
+		return []Alert{{Cluster: "local", Kind: "pods", Severity: SeverityError, Name: "web-0", Namespace: "shop", Status: "CrashLoopBackOff", Reason: "BackOff", Message: "Back-off restarting failed container web",
+			Began: time.Date(2026, 11, 6, 9, 42, 30, 0, time.UTC)}}
 	}
 	w.s.RegisterBuiltins()
 	w.agents.text = "Fine.\n\n```json\n{\"findings\": []}\n```"
@@ -39,8 +41,8 @@ func TestGoldenPrompts(t *testing.T) {
 // (PT, step 2).
 func TestTheShippedCasesAskAsTheJobsDo(t *testing.T) {
 	for id, a := range map[string]Alert{
-		"base-troubleshooter-alert-1": {Kind: "pods", Severity: SeverityError, Namespace: "shop", Name: "orders-5b7d9c-kx2lm", Status: "CrashLoopBackOff", Reason: "BackOff", Message: "Back-off restarting failed container orders"},
-		"base-troubleshooter-alert-2": {Kind: "nodes", Severity: SeverityError, Name: "worker-3", Status: "NotReady", Reason: "NodeStatusUnknown", Message: "Kubelet stopped posting node status."},
+		"base-troubleshooter-alert-1": {Kind: "pods", Severity: SeverityError, Namespace: "shop", Name: "orders-5b7d9c-kx2lm", Status: "CrashLoopBackOff", Reason: "BackOff", Message: "Back-off restarting failed container orders", Began: time.Date(2026, 11, 20, 9, 14, 0, 0, time.UTC)},
+		"base-troubleshooter-alert-2": {Kind: "nodes", Severity: SeverityError, Name: "worker-3", Status: "NotReady", Reason: "NodeStatusUnknown", Message: "Kubelet stopped posting node status.", Began: time.Date(2026, 11, 20, 1, 1, 32, 0, time.UTC)},
 	} {
 		a.Cluster = "local"
 		w := setup(t)

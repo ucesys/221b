@@ -84,11 +84,11 @@ A restore whose secrets were sealed with another key asks *Restore the rest with
 
 ## Sherlock's setup skill
 
-While a step is open, a SuperAdmin's Sherlock has one more part to its instructions and one more read-only tool, `setup_status`, which reads this checklist as the console works it out; the Sherlock panel shows a *setup* tag. It:
+While a step is open, a SuperAdmin's Sherlock can read one more guide with its tool `console_guide` (since 0.15.1; a part of its instructions before) and has one more read-only tool, `setup_status`, which reads this checklist as the console works it out; the Sherlock panel shows a *setup* tag. It:
 
 - answers **What's next?** from the checklist: what is left, in what order, and why;
 - takes the person to the step's screen: a link to it, which field or button to use there, and for the Nodes and Fleets tabs the tab itself when Sherlock may change the view;
 - explains choices, such as those of step 5 and the choice of step 3, citing this page and the organization's own best-practice pages in Mycroft's wiki (`ask_knowledge`);
 - never touches a secret: it opens the screen and the person types. Pasted into the chat, one is not repeated, and Sherlock says to type it into its field instead.
 
-Once every step is done or dismissed the skill leaves Sherlock's instructions, and the tool goes with it. Other people's Sherlock never has it. Its behaviour is tested by three of Sherlock's shipped test cases (`base-sherlock-setup-*`).
+Once every step is done or dismissed the guide and the tool go. Other people's Sherlock never has it. Its behaviour is tested by three of Sherlock's shipped test cases (`base-sherlock-setup-*`).

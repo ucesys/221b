@@ -190,10 +190,7 @@ func (s *Server) askShared(w http.ResponseWriter, r *http.Request, key sherlock.
 		View:          in.View,
 		Zone:          in.Zone,
 		ViewChanges:   s.sherlockSettings().ChangesView(),
-		// Asked from a case or a proposed change, Sherlock knows the Cases
-		// pages (IB-10).
-		Cases:   true,
-		Context: data,
+		Context:       data,
 		// The exceptions are for those who see the cases (KN-32): one
 		// who only reads this conversation may not.
 		Exceptions: s.readsExceptions(r),

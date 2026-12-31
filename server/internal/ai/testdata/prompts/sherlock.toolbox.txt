@@ -196,6 +196,12 @@ The console's audit log, newest first, as Observability › Activity › Audit l
 
 {"additionalProperties":false,"properties":{"action":{"description":"Only this action or the actions under it (watson, watson.command, automation, ai.agent, …).","type":"string"},"limit":{"description":"At most this many (default 50, at most 200).","type":"integer"},"outcome":{"description":"Only this outcome (ok, denied, failed, …).","type":"string"},"query":{"description":"Only events with every one of these words.","type":"string"}},"required":[],"type":"object"}
 
+## list_anomalies
+
+What the console's watch found in this cluster's metrics, as Observability › Anomalies lists it, the highest risk first: early warnings (a signature that fired before a failure), anomalies (a metric out of its usual range) and trends (one on course to a limit). Each with its number (A-118), object, sentence, when it began and whether it still holds, its risk and why, Wiggins' verdict, its case, and its address to link. It reads the console's list and no metrics: use it before a metric tool for what is unusual now, or what began before a failure.
+
+{"additionalProperties":false,"properties":{"ended":{"description":"Also those that ended in the last day, and those dismissed.","type":"boolean"},"limit":{"description":"At most this many (default 30).","type":"integer"},"low":{"description":"Also those of low risk, left out by default.","type":"boolean"},"namespace":{"description":"Only those on objects of this namespace.","type":"string"},"query":{"description":"Only those with this text (an object, a metric, A-118).","type":"string"}},"required":[],"type":"object"}
+
 ## list_cases
 
 The cases of AIOps › Inbox, on every cluster: id, title, priority, status, outcome, cluster, the object it is about, source, assignee, its stage and analysis, when opened and changed. Only for those who may see the cases.

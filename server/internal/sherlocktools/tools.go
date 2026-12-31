@@ -385,6 +385,13 @@ var tools = append(append([]tool{
 		run: (*Toolbox).auditLog,
 	},
 	{
+		def: sherlock.ToolDef{Name: "list_anomalies", Description: "What the console's watch found in this cluster's metrics, as Observability › Anomalies lists it, the highest risk first: early warnings (a signature that fired before a failure), anomalies (a metric out of its usual range) and trends (one on course to a limit). Each with its number (A-118), object, sentence, when it began and whether it still holds, its risk and why, Wiggins' verdict, its case, and its address to link. It reads the console's list and no metrics: use it before a metric tool for what is unusual now, or what began before a failure.", InputSchema: toolSchema(nil, map[string]string{
+			"namespace": "string|Only those on objects of this namespace.", "query": "string|Only those with this text (an object, a metric, A-118).", "low": "boolean|Also those of low risk, left out by default.", "ended": "boolean|Also those that ended in the last day, and those dismissed.", "limit": "integer|At most this many (default 30).",
+		})},
+		label: func(in map[string]any) string { return "List the anomalies" + suffixIf(" in ", str(in, "namespace")) },
+		run:   (*Toolbox).anomalies,
+	},
+	{
 		def: sherlock.ToolDef{Name: "list_cases", Description: "The cases of AIOps › Inbox, on every cluster: id, title, priority, status, outcome, cluster, the object it is about, source, assignee, its stage and analysis, when opened and changed. Only for those who may see the cases.", InputSchema: toolSchema(nil, map[string]string{
 			"status": "enum:new,inProgress,closed|Only this status.", "open": "boolean|Only cases not closed.", "query": "string|Only cases with this text.", "priority": "string|Only this priority (P0 to P4).", "cluster": "string|Only cases on this cluster, by id.", "limit": "integer|At most this many (default 30).",
 		})},

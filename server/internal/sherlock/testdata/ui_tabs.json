@@ -364,6 +364,110 @@
           ]
         }
       ]
+    },
+    "anomalies": {
+      "search": "q",
+      "filters": {
+        "show": {
+          "type": "enum",
+          "values": [
+            "needs",
+            "all"
+          ],
+          "none": "needs"
+        },
+        "risk": {
+          "type": "enum",
+          "values": [
+            "any",
+            "medium",
+            "high"
+          ],
+          "none": "medium"
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "early-warning",
+            "anomaly",
+            "trend"
+          ]
+        },
+        "ns": {
+          "type": "text"
+        },
+        "dismissed": {
+          "type": "enum",
+          "values": [
+            "show",
+            "hide"
+          ],
+          "none": "hide"
+        },
+        "unconfirmed": {
+          "type": "enum",
+          "values": [
+            "show",
+            "hide"
+          ],
+          "none": "hide"
+        },
+        "recorded": {
+          "type": "enum",
+          "values": [
+            "show",
+            "hide"
+          ],
+          "none": "show"
+        }
+      }
+    },
+    "timeline": {
+      "filters": {
+        "object": {
+          "type": "text"
+        },
+        "from": {
+          "type": "text"
+        },
+        "to": {
+          "type": "text"
+        },
+        "show": {
+          "type": "enum",
+          "values": [
+            "everything",
+            "changes",
+            "kubernetes",
+            "alerts",
+            "anomalies"
+          ],
+          "none": "everything"
+        }
+      },
+      "path": [
+        {
+          "name": "anomaly",
+          "type": "text"
+        }
+      ]
+    },
+    "signatures": {
+      "search": "q",
+      "filters": {
+        "state": {
+          "type": "enum",
+          "values": [
+            "all",
+            "draft",
+            "test",
+            "pilot",
+            "live",
+            "retired"
+          ],
+          "none": "all"
+        }
+      }
     }
   }
 }
