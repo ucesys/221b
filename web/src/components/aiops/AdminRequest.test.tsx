@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HistoryEntry } from '../../api/ai'
 import type { ApprovalRow } from '../../api/automation'
 import { AdminRequestDetail, baseEntry, requestSummary } from './AdminRequest'
+import { openAIOpsItem } from '../../lib/aiopsItem'
 import { ApprovalDrawer } from './InboxDrawers'
 
 const row = (extra: Partial<ApprovalRow> = {}): ApprovalRow => ({
@@ -67,6 +68,13 @@ describe('an approval says what it approves (AI-35)', () => {
   it('says what other changes do', () => {
     expect(requestSummary({ kind: 'environment', from: 'production', to: 'staging' }, { clusterName: 'Lakehouse' })).toContain('The environment of Lakehouse changes from production to staging.')
     expect(requestSummary({ kind: 'superadmin', user: 'eve', super: true }, {})).toContain('eve becomes a SuperAdmin, by the SuperAdmin role')
+  })
+
+  it('the drawer says which request it shows, so that its pop-up goes', () => {
+    const { unmount } = render(<ApprovalDrawer id="3" row={row()} loaded onClose={() => {}} onDecided={() => {}} />)
+    expect(openAIOpsItem()).toMatchObject({ kind: 'approval', id: '3', summary: 'Console change · Pending' })
+    unmount()
+    expect(openAIOpsItem()).toBeNull()
   })
 
   it('the drawer says plainly who may act, not that a console change has no page of its own', async () => {

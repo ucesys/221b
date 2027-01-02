@@ -5,7 +5,7 @@ import { fetchCase, type Case } from '../../api/casework'
 import { fetchProposal, type Proposal } from '../../api/cards'
 import type { HomeMoment, HomeProblem } from '../../api/home'
 import { readEarlyWarning, type Anomaly } from '../../lib/anomalies'
-import { caseLink, momentText } from '../../lib/home'
+import { caseLink, leadId, momentText } from '../../lib/home'
 import { nWord } from '../../lib/format'
 import { approvalId } from '../aiops/inboxRows'
 
@@ -102,9 +102,10 @@ function caseFacts(p: HomeProblem, c: Case, change: Proposal | undefined, ai: bo
   return out
 }
 
+/** What comes next: what Lestrade expects, or the case that the safety net opens, which is no prediction. */
 function nextFact(p: HomeProblem, now: number): Fact {
   const n = p.next!
-  return { what: 'What happens next', says: `${n.text.replace(/\.$/, '')} by ${momentText(n.by, now)}.${n.basis ? ` ${n.basis.replace(/\.$/, '')}.` : ''}`, by: 'Lestrade, no AI' }
+  return { what: 'What happens next', says: `${n.text.replace(/\.$/, '')} by ${momentText(n.by, now)}.${n.basis ? ` ${n.basis.replace(/\.$/, '')}.` : ''}`, by: n.text.startsWith('221B opens a case') ? '221B, no AI' : 'Lestrade, no AI' }
 }
 
 function alertFacts(p: HomeProblem, ai: boolean, now: number): Fact[] {
@@ -146,7 +147,8 @@ function requestFacts(p: HomeProblem, r: ApprovalRow): Fact[] {
 
 /** The facts of a row that is open. */
 export function HomeFacts({ p, ai, mayAct, now }: { p: HomeProblem; ai: boolean; mayAct: boolean; now: number }) {
-  const id = p.key.slice(p.key.indexOf('/') + 1)
+  const lead = leadId(p)
+  const id = lead.slice(lead.indexOf('/') + 1)
   // The step is part of the key: what a case says changes with what it waits for.
   const at = `${p.step.do}/${p.step.kind}/${p.step.why ?? ''}`
   const c = p.cases?.[0]

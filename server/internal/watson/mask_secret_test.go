@@ -24,6 +24,7 @@ func TestALabelOrAnnotationOnASecretIsRecordedHidden(t *testing.T) {
 		{"kubectl label secrets -Alpin=0042 team-", "kubectl label secrets -Al'pin=***' team-"},
 		{"kubectl label secrets -l 'pin in (0042, hunter2),app,!old' team- -n shop", "kubectl label secrets -l 'pin in (***),app,!old' team- -n shop"},
 		{"kubectl label secrets --selector='pin notin (0042),app!=pay' team- -n shop", "kubectl label secrets --selector='pin notin (***),app!=***' team- -n shop"},
+		{"kubectl label secrets -l token=YWJjZA== team- -n shop", "kubectl label secrets -l 'token=***' team- -n shop"},
 		{"kubectl label secrets -l app team- -n shop", "kubectl label secrets -l app team- -n shop"},
 		// A line Watson refuses or cannot read is recorded too.
 		{"sudo kubectl label secret db-creds pin=0042", "sudo kubectl label secret db-creds 'pin=***'"},

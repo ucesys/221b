@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as automation from '../../api/automation'
 import { CallError } from '../../api/call'
@@ -906,6 +906,23 @@ describe('the Inbox since wave 6c (CF-35 to CF-38)', () => {
     await waitFor(() => expect(casework.bulkCases).toHaveBeenLastCalledWith(['C-1', 'C-6'], 'fix', { text: 'Removed the binding', rca: { cause: 'A leftover from setup', prevention: '', text: 'Found in the audit.' }, saveFix: true }))
   })
 
+  it('says that the RCA’s other fields are not kept without its cause', async () => {
+    page('#/aiops/inbox')
+    await waitFor(() => expect(keys()).toContain('case:3'))
+    pick('C-1')
+    pick('C-3')
+    fireEvent.click(screen.getByTestId('inbox-bulk-close'))
+    expect(screen.queryByTestId('inbox-bulk-rca-dropped')).toBeNull()
+    fireEvent.change(screen.getByTestId('inbox-bulk-rca-category'), { target: { value: 'software-defect' } })
+    expect(screen.getByTestId('inbox-bulk-rca-dropped').textContent).toBe('Write the cause too: without it, nothing else of the root-cause analysis is kept.')
+    fireEvent.change(screen.getByTestId('inbox-bulk-rca-category'), { target: { value: '' } })
+    expect(screen.queryByTestId('inbox-bulk-rca-dropped')).toBeNull()
+    fireEvent.change(screen.getByTestId('inbox-bulk-rca-began'), { target: { value: '2026-11-03T02:25' } })
+    expect(screen.getByTestId('inbox-bulk-rca-dropped')).toBeTruthy()
+    fireEvent.change(screen.getByTestId('inbox-bulk-rca-cause'), { target: { value: 'No limits set' } })
+    expect(screen.queryByTestId('inbox-bulk-rca-dropped')).toBeNull()
+  })
+
   it('saves one fix for all the cases fixed together, unless Save fix is unticked (wave 6g)', async () => {
     vi.mocked(casework.bulkCases).mockResolvedValue({
       results: [
@@ -1286,6 +1303,25 @@ describe('signatures in the Inbox (MX-29)', () => {
     expect(screen.getByTestId('inbox-signature-case').textContent).toBe('C-41')
     fireEvent.click(screen.getByTestId('inbox-signature-promote'))
     await waitFor(() => expect(signatures.setSignatureState).toHaveBeenCalledWith('s-1', 'pilot', ''))
+  })
+
+  it('keeps saying why it could not be promoted while its backtest is read again', async () => {
+    const running = detail(suggested)
+    running.backtests = [{ ...running.backtests[0]!, state: 'running' }]
+    vi.mocked(signatures.fetchSignature).mockResolvedValue(running)
+    vi.mocked(signatures.setSignatureState).mockRejectedValue(new Error('someone else changed it'))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      page('#/aiops/inbox/signature/s-1')
+      fireEvent.click(await screen.findByTestId('inbox-signature-promote'))
+      expect((await screen.findByTestId('inbox-signature-error')).textContent).toBe('someone else changed it')
+      const before = vi.mocked(signatures.fetchSignature).mock.calls.length
+      await act(() => vi.advanceTimersByTimeAsync(3_100))
+      expect(vi.mocked(signatures.fetchSignature).mock.calls.length).toBeGreaterThan(before)
+      expect(screen.getByTestId('inbox-signature-error').textContent).toBe('someone else changed it')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('dismisses one only with a reason', async () => {

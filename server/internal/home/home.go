@@ -164,11 +164,17 @@ type Person struct {
 	SuperAdmin bool
 	// Cases says the person works the cases, so that one can be theirs.
 	Cases bool
+	// ReadsCases is false for who may not read the cases: no row then names
+	// one.
+	ReadsCases bool
 }
 
 // Problem is one row.
 type Problem struct {
+	// Key is the id of its oldest thing, by which the row keeps its place,
+	// and LeadKey the id of the thing Lead and Ref are of.
 	Key      string    `json:"key"`
+	LeadKey  string    `json:"leadKey"`
 	Severity string    `json:"severity"`
 	Title    string    `json:"title"`
 	Lead     Kind      `json:"lead"`

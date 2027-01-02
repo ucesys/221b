@@ -113,7 +113,7 @@ func (w *Watch) OpenCase(ctx context.Context, id string, by casework.Caller) (st
 			return "", 0, CaseExists{Case: a.Case, Number: n}
 		}
 	}
-	in := w.observation(&a, a.Check, nil, a.Severity)
+	in := w.observation(ctx, &a, a.Check, nil, a.Severity)
 	key, n, existing, err := w.o.ObservationCases.OpenForAnomaly(ctx, in, casework.AnomalyOpener{Person: &by})
 	if err != nil {
 		return "", 0, err

@@ -440,6 +440,11 @@ function CloseDialog({ cases, busy, err, onCancel, onRun }: { cases: CaseBrief[]
               Without a cause no RCA goes: the P0 and P1 cases are refused; the others close.
             </span>
           )}
+          {!rca.cause.trim() && (rca.began || rca.category || rca.prevention.trim() || rca.text?.trim()) && (
+            <span className="tb-err" role="status" data-testid="inbox-bulk-rca-dropped">
+              Write the cause too: without it, nothing else of the root-cause analysis is kept.
+            </span>
+          )}
           <label className="cs-inline" style={{ alignItems: 'flex-start', color: 'var(--fg)' }}>
             <input type="checkbox" checked={saveFix} onChange={(e) => setSaveFix(e.target.checked)} data-testid="inbox-bulk-save-fix" />
             <span>

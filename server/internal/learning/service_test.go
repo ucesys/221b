@@ -359,3 +359,103 @@ func TestSpansAndAmounts(t *testing.T) {
 		}
 	}
 }
+
+// waitingFix is a router with a fix of the review's that waits to be
+// checked again.
+type waitingFix struct{ in []jobs.RouteInput }
+
+func (w *waitingFix) Route(_ context.Context, in jobs.RouteInput) jobs.RouteResult {
+	w.in = append(w.in, in)
+	return jobs.RouteResult{}
+}
+
+func (w *waitingFix) KeysInUse(_ context.Context, cluster string) ([]jobs.KeyInUse, error) {
+	return []jobs.KeyInUse{{Key: jobs.Key{Cluster: cluster, Object: "storage/PersistentVolumeClaim/data-ledger-0", Check: jobs.CheckCapacityTrend}, What: "fix applied, re-check: C-7", Title: "data-ledger-0 is full in 3 days", Job: jobs.KindCapacity, Recheck: true}}, nil
+}
+
+// A review that finds nothing is what may verify a fix: the Auditor is
+// asked about those that wait, and with none of them, not at all.
+func TestAQuietReviewStillChecksTheFixesThatWait(t *testing.T) {
+	ctx := context.Background()
+	for _, waits := range []bool{false, true} {
+		w := newWorld(t, t0, nil)
+		w.s.o.Querier = func(context.Context, string) (firetest.Querier, time.Duration, error) {
+			return madeUp(t, madePod("web", 0, -8, 0, 1, 0.7)), 30 * time.Second, nil
+		}
+		router := &waitingFix{}
+		if waits {
+			w.jobs.SetRouter(router)
+		}
+		w.agents.answers = []string{"It grows no more.\n\n```json\n" + `{"findings": [], "proposals": [], "rechecked": [{"check": "` + jobs.CheckCapacityTrend + `", "resource": "storage/PersistentVolumeClaim/data-ledger-0", "still": false, "evidence": "it was grown, and is 40% full"}]}` + "\n```\n"}
+		b, err := w.jobs.RunNow(ctx, jobs.KindCapacity, jobs.Person{Email: "ada@example.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.jobs.Wait()
+		if r, err := w.jobs.GetRun(ctx, b.ID); err != nil || r.Status != jobs.StatusOK || len(r.Findings) != 0 {
+			t.Errorf("the run: %s %+v %s (%v)", r.Status, r.Findings, r.Note, err)
+		}
+		if !waits {
+			if len(w.agents.tasks) != 0 {
+				t.Error("with nothing found and nothing waiting, the Auditor was asked")
+			}
+			continue
+		}
+		if len(w.agents.tasks) != 1 || !strings.Contains(w.agents.tasks[0], "C-7") {
+			t.Fatalf("%d calls: %q", len(w.agents.tasks), w.agents.tasks)
+		}
+		if len(router.in) == 0 || len(router.in[0].Rechecked) != 1 {
+			t.Errorf("routed: %+v", router.in)
+		}
+	}
+}
+
+// What a signature's test cannot judge is asked of nobody and refused when
+// answered: a claim has no profile, a counter is watched by its rate, and
+// a trend to a limit is raised without a signature.
+func TestASuggestionIsOfWhatATestCanSee(t *testing.T) {
+	c := leakCase()
+	shift := func(check, metric string) Shift {
+		return Shift{Check: check, Metric: metric, Direction: "up", Began: c.RCA.Began.Add(-4 * time.Hour)}
+	}
+	claim := Fingerprint{Object: firetest.Object{Kind: "PersistentVolumeClaim", Namespace: "storage", Name: "data-ledger-0"}, ProblemBegan: *c.RCA.Began,
+		Shifts: []Shift{shift("volume.space", "kubelet_volume_stats_used_bytes")}}
+	if why := whyNotSuggested(c, claim); why == "" {
+		t.Error("a claim's case is asked about")
+	}
+	f := Fingerprint{Object: executor, ProblemBegan: *c.RCA.Began, Shifts: []Shift{shift("workload.cpu", "container_cpu_usage_seconds_total"), shift("workload.memory-floor", "container_memory_working_set_bytes")}}
+	if why := whyNotSuggested(c, f); why != "" {
+		t.Errorf("a workload's: %s", why)
+	}
+	for _, x := range []struct {
+		metric, test string
+		made         bool
+	}{
+		{"container_memory_working_set_bytes", "rising-floor", true},
+		{"container_memory_working_set_bytes", "trend-to-limit", false},
+		{"container_memory_working_set_bytes", "rate-above-history", false},
+		{"container_cpu_usage_seconds_total", "level-shift", false},
+		{"container_cpu_usage_seconds_total", "rate-above-history", true},
+	} {
+		answer := strings.ReplaceAll(strings.Replace(goodAnswer, "rising-floor", x.test, 1), "container_memory_working_set_bytes", x.metric)
+		if _, form, why := readSuggestion(answer, c, f); (form != "" && why == "") != x.made {
+			t.Errorf("%s on %s: made %v (%s)", x.test, x.metric, form != "", why)
+		}
+	}
+}
+
+// With an application's metrics hidden from AI, the Auditor is told what
+// fills up and no figure of it; what the kubelet measures is told whole.
+func TestTheAuditorIsToldNoHiddenFigure(t *testing.T) {
+	open := CapacityFinding{Kind: CapacityTrend, Object: executor, Check: "workload.open-files", Now: 812, Against: 1024, Detail: "Open files grows about 77 a day, from 812 now"}
+	floor := CapacityFinding{Kind: CapacityTrend, Object: executor, Check: "workload.memory-floor", Detail: "Memory floor grows about 1.0 GiB a day"}
+	if it, ok := itemOf(open.Check); !ok || it.AppMetric == "" {
+		t.Fatalf("%s is no metric an application may export", open.Check)
+	}
+	if got := hiddenLine(open); strings.ContainsAny(strings.ReplaceAll(got, executor.Name, ""), "0123456789") || !strings.Contains(got, executor.Name) {
+		t.Errorf("it says %q", got)
+	}
+	if got := hiddenLine(floor); got != lineOf(floor) {
+		t.Errorf("the kubelet's own is hidden: %q", got)
+	}
+}

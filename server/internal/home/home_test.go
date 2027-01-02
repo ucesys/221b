@@ -16,7 +16,7 @@ import (
 var (
 	now      = time.Date(2026, 12, 30, 7, 0, 0, 0, time.UTC)
 	lastHere = time.Date(2026, 12, 29, 17, 52, 0, 0, time.UTC)
-	super    = Person{Writes: true, SuperAdmin: true, Cases: true}
+	super    = Person{Writes: true, SuperAdmin: true, Cases: true, ReadsCases: true}
 	reader   = Person{}
 )
 
@@ -383,7 +383,7 @@ func TestTheOrder(t *testing.T) {
 // Each line of the step's table, for each kind of person (HM-05).
 func TestTheStep(t *testing.T) {
 	web := deploy("shop", "web")
-	admin := Person{Writes: true, Cases: true}
+	admin := Person{Writes: true, Cases: true, ReadsCases: true}
 	proposal := Thing{ID: "PC-1", Kind: Proposal, Ref: "PC-1", Title: "scale", Began: at("05:00"), Workloads: []Object{web}, Cases: []Cover{{1, 2}}, Waits: true}
 	request := func(does string) Thing {
 		return Thing{ID: "r", Kind: Request, Title: "r", Began: at("05:00"), Does: does, Waits: true}
@@ -426,6 +426,21 @@ func TestTheStep(t *testing.T) {
 			}
 			eq(t, "SuperAdmin, Admin, who reads", got, []string{x.super, x.admin, x.reads})
 		})
+	}
+	// Two nodes are down, and somebody has the case of the first.
+	first := aCase(1, 2, "a is down", at("06:05"), node("a"))
+	first.Assignee = "Dana"
+	two := Rows(on("p", Production, aNode("a", at("06:00")), aNode("b", at("06:01")), first, aCase(2, 2, "b is down", at("06:06"), node("b"))), nil, super, now, lastHere).Problems[0].Step
+	eq(t, "the case nobody has", []any{two.Do, two.Why, two.Cases}, []any{"take", "Nobody has C-2", []string{"C-2"}})
+	// Who may not read the cases is not told which covers it.
+	blind := Rows(on("p", Production, slices.Clone([]Thing{covered})...), nil, Person{}, now, lastHere)
+	eq(t, "no case is named", blind.Problems[0].Step.Why, "A case covers it")
+	// The id of what the row is called by goes with its kind, whatever in it
+	// is the oldest.
+	led := Rows(on("p", Production, covered2(web), anAnomaly("A-1", "x", Medium, at("04:00"), web)), nil, admin, now, lastHere).Problems[0]
+	eq(t, "the leading thing", []string{string(led.Lead), led.LeadKey}, []string{string(Alert), "p/web-2 crash-loops"})
+	if led.Key == led.LeadKey {
+		t.Errorf("the anomaly is older, and the row's key is %s", led.Key)
 	}
 	// Without the cases' part of the console nobody can take anything.
 	r := Rows(on("p", Production, covered2(web)), nil, Person{Writes: true}, now, lastHere)

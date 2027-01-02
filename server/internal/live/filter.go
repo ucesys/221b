@@ -46,6 +46,10 @@ func Others(view string) []Other {
 	case ViewPods, ViewAlerts:
 		// Helm keeps its records in Secrets; the others own pods' owners.
 		return []Other{{"secrets", "pods"}, {"replicasets", "pods"}, {"jobs", "pods"}, {"deployments", "pods"}, {"statefulsets", "pods"}, {"daemonsets", "pods"}, {"cronjobs", "pods"}}
+	case ViewPolicies, ViewPoliciesBrief:
+		// A namespace's row names the workloads of pods, as a pod's does; the
+		// page asks for what its opened rows need.
+		return []Other{{"replicasets", "pods"}, {"jobs", "pods"}}
 	case ViewAccess:
 		return []Other{{"secrets", "serviceaccounts"}}
 	case ViewNetworks:
@@ -420,13 +424,20 @@ func redactPolicy(row []byte, f Filter, netpol, pdb podsRow, drain interface {
 		}
 	case views.PolNamespace:
 		needs := map[string]string{"networkpolicies": views.PolNetPol, "poddisruptionbudgets": views.PolPDB, "resourcequotas": views.PolQuota, "limitranges": views.PolLimits}
-		if may(views.PolNetPol) && may(views.PolPDB) && may(views.PolQuota) && may(views.PolLimits) {
+		owners := (bytes.Contains(row, []byte(`"noProbes":{`)) || bytes.Contains(row, []byte(`"looseTags":{`))) &&
+			(!f.AllowOther("replicasets", ns) && bytes.Contains(row, []byte(`"Deployment/`)) || !f.AllowOther("jobs", ns) && bytes.Contains(row, []byte(`"CronJob/`)))
+		if may(views.PolNetPol) && may(views.PolPDB) && may(views.PolQuota) && may(views.PolLimits) && !owners {
 			return row
 		}
 		if err := json.Unmarshal(row, namespace); err != nil {
 			return nil
 		}
-		namespace.Cut(func(resource string) bool { return may(needs[resource]) })
+		namespace.Cut(func(resource string) bool {
+			if prefix, ok := needs[resource]; ok {
+				return may(prefix)
+			}
+			return f.AllowOther(resource, ns)
+		})
 		return encoded(namespace)
 	}
 	return row

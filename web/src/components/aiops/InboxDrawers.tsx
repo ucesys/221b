@@ -7,6 +7,7 @@ import type { ApprovalRow } from '../../api/automation'
 import { Loading } from '../Loading'
 import { dismissFailedPage, fetchPageRequests, type DraftRun, type FailedPage, type PageRequest } from '../../api/knowledge'
 import { fmtTs } from '../../lib/format'
+import { useAIOpsItem } from '../../lib/aiopsItem'
 import { aiopsHref } from '../../lib/router'
 import { Drawer } from '../Drawer'
 import { AdminRequestDetail } from './AdminRequest'
@@ -48,6 +49,8 @@ const OWN_HINT: Record<ApprovalRow['kind'], (who: string) => string> = {
  */
 export function ApprovalDrawer({ id, row, loaded, onClose, onDecided }: { id: string; row: ApprovalRow | undefined; loaded: boolean; onClose: () => void; onDecided: () => void }) {
   const [conflict, setConflict] = useState('')
+  // Sherlock knows which one "this" is (IB-11), and its pop-up goes (IN-13).
+  useAIOpsItem(row ? { kind: 'approval', id, cluster: row.cluster || undefined, summary: `${APPROVAL_KIND[row.kind]} · ${APPROVAL_STATE[row.state].text}` } : { kind: 'approval', id })
   if (!row) return <Missing label="Approval" what={id} loaded={loaded} onClose={onClose} testId="approval-drawer" />
   if (row.kind === 'script' && row.state !== 'pending') return <DecidedVersion row={row} onClose={onClose} />
   const link = linkOf(row)

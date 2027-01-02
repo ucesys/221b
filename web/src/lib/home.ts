@@ -177,13 +177,19 @@ export function namespaceNow(l: Pick<HomeLine, 'key' | 'now'>): { tone: 'err' | 
 }
 
 /** What has no line of its own: "The 5 nodes and 9 more namespaces: healthy, and nothing changed." '' when all has one. */
-export function restText(d: Pick<HomeDay, 'rest' | 'gaps' | 'lines'>): string {
+export function restText(d: Pick<HomeDay, 'rest' | 'gaps' | 'lines'>, partial = false): string {
   const { nodes = 0, namespaces = 0 } = d.rest ?? {}
   const parts: string[] = []
   if (nodes) parts.push(nodes === 1 ? 'The node' : `The ${nodes} nodes`)
   if (namespaces) parts.push(d.lines.some((l) => l.key) ? nWord(namespaces, 'more namespace', 'more namespaces') : nWord(namespaces, 'namespace', 'namespaces'))
   if (!parts.length) return ''
-  return `${parts.join(' and ')}: healthy, and nothing changed${d.gaps ? ' while 221B watched' : ''}.`
+  return `${parts.join(' and ')}: ${partial ? 'healthy and unchanged in what could be read' : 'healthy, and nothing changed'}${d.gaps ? ' while 221B watched' : ''}.`
+}
+
+/** What is known of a cluster's day while it cannot be read: '' for one that is up. */
+export function dayUnknown(c: HomeCluster, now: number): string {
+  if (c.state === 'connected' && c.synced) return ''
+  return isLost(c) ? `${lineNow(c, now)}. What happens on it is not known.` : `${lineNow(c, now)}. What happened on it is not known yet.`
 }
 
 const HALF_HOUR = 30 * MINUTE
@@ -467,6 +473,9 @@ export function thingLink(s: Pick<HomeStep, 'kind' | 'id' | 'ref'>): PeekAttrs {
       return { href: observabilityHref('alerts', [], { cluster: id.slice(0, id.indexOf('/')), open: id }) }
   }
 }
+
+/** The id of the thing a row starts from: the one its lead and ref are of. Its key is its oldest thing's. */
+export const leadId = (p: Pick<HomeProblem, 'key' | 'leadKey'>) => p.leadKey || p.key
 
 /** The Timeline of a row's object, from an hour before the row began. */
 export function rowTimeline(p: Pick<HomeProblem, 'cluster' | 'objects' | 'began'>, now: number): string {

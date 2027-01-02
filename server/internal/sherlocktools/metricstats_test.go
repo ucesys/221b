@@ -142,7 +142,9 @@ type fakes struct {
 	backtested []string
 	// untested is a source never tested (its scrape interval not known);
 	// btScrape the interval the backtest was given.
-	untested  bool
+	untested bool
+	// moved is the metric of the first line of the timeline.
+	moved     string
 	btScrape  time.Duration
 	profiles  []stats.Profile
 	signature Signature
@@ -248,6 +250,9 @@ func (f *fakes) Build(ctx context.Context, v timeline.Viewer, req timeline.Reque
 			Object: firetest.Object{Kind: "Pod", Namespace: "analytics", Name: "query-engine-7c8b5-m9q4z"}}
 		if i == 1 {
 			e.Object, e.Text = firetest.Object{Kind: "Pod", Namespace: "billing", Name: "billing-0"}, "billing-0 restarted"
+		}
+		if i == 0 && f.moved != "" {
+			e.Kind, e.Metric, e.Text = timeline.KindAnomaly, f.moved, f.moved+" went from 812 to 4091"
 		}
 		a.Events = append(a.Events, e)
 	}
@@ -749,6 +754,19 @@ func TestIncidentTimeline(t *testing.T) {
 	hidden, _ := statsBox(t, analyticsOnly, true, f3)
 	if _, failed := call(t, hidden, "incident_timeline", map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "query-engine"}); failed {
 		t.Fatal("hidden")
+	}
+	// An anomaly's words hold the figures of its metric: those that may be
+	// the application's own are left out, and only when hidden.
+	for _, c := range []struct {
+		metric string
+		hide   bool
+		told   bool
+	}{{"container_file_descriptors", true, false}, {"container_file_descriptors", false, true}, {"container_memory_working_set_bytes", true, true}} {
+		box, _ := statsBox(t, analyticsOnly, c.hide, &fakes{events: 1, moved: c.metric})
+		text, failed := call(t, box, "incident_timeline", map[string]any{"kind": "Deployment", "namespace": "analytics", "name": "query-engine"})
+		if failed || strings.Contains(text, "4091") != c.told || !strings.Contains(text, c.metric) {
+			t.Errorf("%s, hidden %v: %s", c.metric, c.hide, text)
+		}
 	}
 	if err := (asker{hide: true}).guardOnly("app_requests_total"); !errors.Is(err, ErrAppMetricsHidden) {
 		t.Errorf("the hidden Querier lets an application's metric through: %v", err)

@@ -87,6 +87,8 @@ type reviewer struct {
 	now     time.Time
 	out     Review
 	first   time.Time
+	// failed is the last read that failed.
+	failed error
 }
 
 // MeasureCapacity reviews a cluster over the last week.
@@ -124,6 +126,10 @@ func MeasureCapacity(ctx context.Context, q firetest.Querier, cache platform.Sou
 	if err := ctx.Err(); err != nil {
 		return v.out, err
 	}
+	if v.first.IsZero() && v.failed != nil {
+		// Nothing was read, which says nothing of how old the store is.
+		return v.out, fmt.Errorf("its store could not be read: %w", v.failed)
+	}
 	if v.first.IsZero() || now.Sub(v.first) < reviewLeast {
 		return v.out, ErrTooYoung
 	}
@@ -137,7 +143,8 @@ func MeasureCapacity(ctx context.Context, q firetest.Querier, cache platform.Sou
 	slices.SortStableFunc(v.out.Findings, inOrder)
 	if n := len(v.out.Findings); n > mostKept {
 		v.note("%d more findings than the %d kept", n-mostKept, mostKept)
-		v.out.Findings = v.out.Findings[:mostKept]
+		v.out.Findings = byWeight(v.out.Findings)[:mostKept]
+		slices.SortStableFunc(v.out.Findings, inOrder)
 	}
 	return v.out, nil
 }
@@ -148,9 +155,13 @@ func (v *reviewer) note(format string, a ...any) {
 	}
 }
 
-// ask reads a query over the window, each point fn over the step.
+// ask reads a query over the window, each point fn over the step, and a
+// rate the rate over the whole step.
 func (v *reviewer) ask(ctx context.Context, what, query, fn, label string, step time.Duration) []metrics.Series {
 	text, err := profiles.Over(query, fn, step)
+	if err == nil {
+		text, err = profiles.Widened(text, step)
+	}
 	if err != nil {
 		v.note("%s: %v", what, err)
 		return nil
@@ -158,6 +169,7 @@ func (v *reviewer) ask(ctx context.Context, what, query, fn, label string, step 
 	list, short, err := profiles.WholeRange(ctx, v.q, text, label, metrics.Range{Start: v.now.Add(-reviewWindow + step), End: v.now, Step: step})
 	if err != nil {
 		v.note("%s could not be read: %v", what, err)
+		v.failed = err
 		return nil
 	}
 	if short != "" {
@@ -267,7 +279,10 @@ func (v *reviewer) trend(it profiles.Item, pts []metrics.Point, lim stats.Limit)
 	}
 	at, ok := stats.Arrival(tr, lim, v.now)
 	rate, moved := tr.Slope.PerHour, tr.At(v.now)-tr.At(tr.Start)
-	if !ok || math.Abs(moved) < leastMove(it) || at.From.Sub(v.now) < arrivesAfter || at.From.Sub(v.now) > arrivesBefore {
+	// Lestrade raises what arrives within a day at its central pace, so
+	// what is judged here is that, and not the earliest it may.
+	central, _ := stats.Central(tr, lim, v.now)
+	if !ok || math.Abs(moved) < leastMove(it) || central < arrivesAfter || at.From.Sub(v.now) > arrivesBefore {
 		return CapacityFinding{}, false
 	}
 	// What rose early in the week and stopped fills nothing: its last
@@ -318,8 +333,10 @@ func arrivesIn(from, to time.Duration) string {
 func dayCount(d time.Duration) int { return max(1, int(math.Round(d.Hours()/24))) }
 
 // requests finds the workloads of a namespace whose requests are far from
-// their use: what its pods used together in each hour, against what they
-// ask for together now.
+// their use: the share its pods used together in each hour of what the same
+// pods asked for together, held against what its pods ask for now. So one
+// that had more pods earlier in the week is not taken for one that uses
+// more than it asks for.
 func (v *reviewer) requests(ctx context.Context, ns string) {
 	for _, m := range []struct {
 		check, item, resource, unit string
@@ -337,10 +354,11 @@ func (v *reviewer) requests(ctx context.Context, ns string) {
 		if len(asked) == 0 {
 			continue
 		}
+		type hour struct{ used, asked float64 }
 		type sum struct {
 			obj  firetest.Object
 			asks float64
-			at   map[int64]float64
+			at   map[int64]hour
 			pods int
 		}
 		of := map[string]*sum{}
@@ -349,12 +367,20 @@ func (v *reviewer) requests(ctx context.Context, ns string) {
 			if n := len(s.Points); ok && n > 0 {
 				x := of[obj.Kind+"/"+obj.Name]
 				if x == nil {
-					x = &sum{obj: obj, at: map[int64]float64{}}
+					x = &sum{obj: obj, at: map[int64]hour{}}
 					of[obj.Kind+"/"+obj.Name] = x
 				}
 				x.asks += s.Points[n-1].V
 				x.pods++
 			}
+		}
+		was := map[string]map[int64]float64{}
+		for _, s := range v.ask(ctx, "the requests of "+m.check+" in "+ns, fmt.Sprintf(`sum by (namespace, pod) (kube_pod_container_resource_requests{namespace=%q,resource=%q})`, ns, m.resource), "avg_over_time", "pod", useEvery) {
+			pts := make(map[int64]float64, len(s.Points))
+			for _, p := range s.Points {
+				pts[p.T.UnixMilli()] = p.V
+			}
+			was[s.Labels["pod"]] = pts
 		}
 		used := v.ask(ctx, "the use of "+m.check+" in "+ns, profiles.Fill(it.Query, ns), "avg_over_time", "pod", useEvery)
 		for _, s := range used {
@@ -364,8 +390,10 @@ func (v *reviewer) requests(ctx context.Context, ns string) {
 			}
 			if x := of[obj.Kind+"/"+obj.Name]; x != nil {
 				for _, p := range s.Points {
-					if !math.IsNaN(p.V) {
-						x.at[p.T.UnixMilli()] += p.V
+					k := p.T.UnixMilli()
+					if asks, ok := was[s.Labels["pod"]][k]; ok && asks > 0 && !math.IsNaN(p.V) {
+						h := x.at[k]
+						x.at[k] = hour{used: h.used + p.V, asked: h.asked + asks}
 					}
 				}
 			}
@@ -375,8 +403,8 @@ func (v *reviewer) requests(ctx context.Context, ns string) {
 				continue
 			}
 			uses := make([]float64, 0, len(x.at))
-			for _, u := range x.at {
-				uses = append(uses, u)
+			for _, h := range x.at {
+				uses = append(uses, h.used/h.asked*x.asks)
 			}
 			busy, middle := stats.Quantile(uses, 0.95), stats.Median(uses)
 			f := CapacityFinding{Kind: CapacityRequest, Object: x.obj, Check: m.check, Against: x.asks, Unit: m.unit}
@@ -490,6 +518,9 @@ func (s *Service) runCapacity(ctx context.Context, env *jobs.RunEnv) (jobs.Outco
 			out.Report += "It has no metrics source, so nothing was measured.\n\n"
 			continue
 		case errors.Is(err, ErrTooYoung):
+			for _, n := range r.Notes {
+				env.Note("%s: %s", name, n)
+			}
 			out.Report += fmt.Sprintf("Its store holds less than %d hours of history, so nothing can be said of a week yet.\n\n", int(reviewLeast.Hours()))
 			continue
 		case err != nil:
@@ -502,11 +533,14 @@ func (s *Service) runCapacity(ctx context.Context, env *jobs.RunEnv) (jobs.Outco
 		for _, n := range r.Notes {
 			env.Note("%s: %s", name, n)
 		}
-		if len(r.Findings) == 0 {
+		if len(r.Findings) == 0 && !env.Rechecks(ctx, cl, &jobs.Scope{Clusters: []string{cl}}) {
 			env.Reviewed(&out, cl)
 			continue
 		}
-		p, err := env.AskParsed(ctx, cl, capacityTask(ctx, env, cl, r), name)
+		// With nothing found, the Auditor is still asked about the fixes
+		// that wait: that it is not found again is what may verify one.
+		hide := s.o.HideAppMetrics != nil && s.o.HideAppMetrics(ctx)
+		p, err := env.AskParsed(ctx, cl, capacityTask(ctx, env, cl, r, hide), name)
 		if err != nil {
 			// What was measured stands: the report says it, without advice.
 			env.Note("%s: the Auditor gave no advice: %v", name, err)
@@ -555,7 +589,7 @@ func reportOf(r Review) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**Measured from %s to %s**, without AI.\n\n", stamp(r.From), stamp(r.To))
 	if len(r.Findings) == 0 {
-		b.WriteString("Nothing reaches its limit in the next two months at this pace, no request is far from its use, and no node is always full or empty.\n\n")
+		b.WriteString("Nothing reaches its limit between a day and two months from now at this pace (what does sooner is raised as an anomaly), no request is far from its use, and no node is always full or empty.\n\n")
 		return b.String()
 	}
 	for _, p := range []struct{ kind, title string }{{CapacityTrend, "Filling up"}, {CapacityRequest, "Requests far from use"}, {CapacityNode, "Nodes always full or empty"}} {
@@ -584,6 +618,11 @@ func reportOf(r Review) string {
 // trend, the soonest first, then the nodes, then the requests with the
 // most between what is asked for and what is used.
 func mostTelling(list []CapacityFinding) []CapacityFinding {
+	return byWeight(list)[:min(len(list), mostSaid)]
+}
+
+// byWeight are findings in that order.
+func byWeight(list []CapacityFinding) []CapacityFinding {
 	out := slices.Clone(list)
 	far := func(f CapacityFinding) float64 {
 		d := math.Abs(f.Against - f.Now)
@@ -603,7 +642,7 @@ func mostTelling(list []CapacityFinding) []CapacityFinding {
 		}
 		return cmp.Compare(far(a), far(b)) > 0
 	})
-	return out[:min(len(out), mostSaid)]
+	return out
 }
 
 // ruleOf is the validation rule of a finding.
@@ -617,10 +656,29 @@ func ruleOf(kind string) string {
 	return jobs.CheckCapacityNode
 }
 
-func capacityTask(ctx context.Context, env *jobs.RunEnv, cluster string, r Review) string {
+// hiddenLine is lineOf without the figures of a metric that may be the
+// application's own.
+func hiddenLine(f CapacityFinding) string {
+	if it, ok := itemOf(f.Check); ok && it.AppMetric != "" {
+		f.Detail = it.Title + " is on course to its limit. Its figures are left out: they may be read from the application's own metrics, which this console hides from AI"
+	}
+	return lineOf(f)
+}
+
+func capacityTask(ctx context.Context, env *jobs.RunEnv, cluster string, r Review, hide bool) string {
 	var d strings.Builder
 	for _, f := range mostTelling(r.Findings) {
-		fmt.Fprintf(&d, "- [%s] %s\n", ruleOf(f.Kind), lineOf(f))
+		line := lineOf(f)
+		if hide {
+			line = hiddenLine(f)
+		}
+		fmt.Fprintf(&d, "- [%s] %s\n", ruleOf(f.Kind), line)
+	}
+	if len(r.Findings) == 0 {
+		d.WriteString("Nothing: no limit is reached in more than a day, no request is far from its use, no node is always full or empty.\n")
+		for _, n := range r.Notes {
+			d.WriteString("Not read: " + n + "\n")
+		}
 	}
 	keys := env.KeysIn(ctx, cluster, &jobs.Scope{Clusters: []string{cluster}})
 	if keys != "" {

@@ -38,7 +38,11 @@ export function lastHere(v: Visit, now: number): number {
   return v.active && now - v.active > VISIT_IDLE_MS ? v.active : v.before
 }
 
-/** Notes the person's visits while the console is open, on every page. */
+/**
+ * Notes the person's visits while the console is open, on every page. A
+ * browser reports a still pointer as moved when the page changes under it:
+ * that is not the person (as in useActivity).
+ */
 export function useVisits(who: string | undefined): void {
   useEffect(() => {
     if (who === undefined) return
@@ -48,13 +52,16 @@ export function useVisits(who: string | undefined): void {
       const v = read(getPref<unknown>(key, null))
       if (!v.active || now - v.active >= EVERY_MS) setPref(key, visited(v, now))
     }
+    const moved = (e: PointerEvent) => {
+      if (e.movementX || e.movementY) note()
+    }
     note()
     window.addEventListener('pointerdown', note)
-    window.addEventListener('pointermove', note)
+    window.addEventListener('pointermove', moved)
     window.addEventListener('keydown', note)
     return () => {
       window.removeEventListener('pointerdown', note)
-      window.removeEventListener('pointermove', note)
+      window.removeEventListener('pointermove', moved)
       window.removeEventListener('keydown', note)
     }
   }, [who])

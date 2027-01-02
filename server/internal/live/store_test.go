@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -625,6 +626,13 @@ func (f *onlyNamespaces) AllowNamespace(ns string) bool { return f.in[ns] }
 func (f *onlyNamespaces) AllowCluster(string) bool      { return false }
 func (f *onlyNamespaces) AllowOther(_, ns string) bool  { return f.in[ns] }
 
+// noReplicaSets is who may list all in their namespaces but ReplicaSets.
+type noReplicaSets struct{ onlyNamespaces }
+
+func (f *noReplicaSets) AllowOther(resource, ns string) bool {
+	return resource != "replicasets" && f.in[ns]
+}
+
 func TestFilteredSubscribersSeeTheirNamespacesOnly(t *testing.T) {
 	src := fake.New("a")
 	src.Put(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "web"}})
@@ -889,6 +897,20 @@ func TestRowsNameNothingInHiddenNamespaces(t *testing.T) {
 	check("a webhook", ViewPolicies, views.HookRow{Key: "hook:Validating/c/w", ServiceNamespace: "hooks", Reach: views.Reach{State: "ready", Ready: 1, Total: 1, Pods: []views.HookPod{{Name: "other-ns-pod", Ready: true}}}}, `"ready":1`, `"pods":[]`)
 	check("a webhook of an allowed namespace", ViewPolicies, views.HookRow{Key: "hook:Validating/c/w", ServiceNamespace: "web", Reach: views.Reach{Pods: []views.HookPod{{Name: "web-pod"}}}}, "web-pod")
 	check("a priority class", ViewPolicies, views.PriorityRow{Key: views.PolPriority + ":high", Name: "high", Pods: 3, Workloads: []string{"other-ns/job", "web/shop"}}, "web/shop", `"pods":3`)
+	gaps := views.PolicyNSRow{Key: views.PolNamespace + ":web", Name: "web", NoProbes: &views.PodGap{Pods: 2, Workloads: []string{"Deployment/shop", "StatefulSet/db"}}}
+	check("a namespace's gaps", ViewPolicies, gaps, "Deployment/shop", "StatefulSet/db")
+	b, err := json.Marshal(gaps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := string(Redact(ViewPolicies, b, &noReplicaSets{*f})); strings.Contains(out, "Deployment/shop") || !strings.Contains(out, "StatefulSet/db") || !strings.Contains(out, `"pods":2`) {
+		t.Errorf("who may not list ReplicaSets: %s", out)
+	}
+	for _, o := range []string{"replicasets", "jobs"} {
+		if !slices.ContainsFunc(Others(ViewPolicies), func(x Other) bool { return x.Resource == o }) {
+			t.Errorf("the policies' rights are not asked of %s", o)
+		}
+	}
 	check("the network facts", ViewNetworks, views.NetFactsRow{Key: "facts:cluster", Policies: 2, PendingLBs: []string{"other-ns/lb", "web/lb"}, PolicyNS: []string{"other-ns", "web"}}, "web/lb", `"policies":2`)
 }
 

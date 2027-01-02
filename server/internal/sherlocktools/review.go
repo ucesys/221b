@@ -52,7 +52,40 @@ type foundOn struct {
 const (
 	reviewObjects   = 40
 	reviewWorkloads = 10
+	// reviewSize is how long the whole answer may be: less than what a
+	// tool's answer is cut at (sherlock.Options.MaxResult), since what
+	// would go is the end, with the findings of least severity.
+	reviewSize = 22_000
 )
+
+// cut leaves of a finding at most so many objects, and workloads of each,
+// and counts the rest.
+func (f *finding) cut(objects, workloads int) {
+	if n := len(f.On) - objects; n > 0 {
+		f.On, f.MoreObjects = f.On[:objects], f.MoreObjects+n
+	}
+	for _, o := range f.On {
+		if n := len(o.Workloads) - workloads; n > 0 {
+			o.Workloads, o.MoreWorkloads = o.Workloads[:workloads], o.MoreWorkloads+n
+		}
+	}
+}
+
+// fitted is the answer with each finding cut alike until it is short
+// enough: every finding stays, with its counts.
+func fitted(res map[string]any, out []finding) []byte {
+	b, _ := json.Marshal(res)
+	for _, to := range [][2]int{{reviewObjects, 5}, {reviewObjects, 2}, {20, 2}, {20, 0}, {10, 0}, {5, 0}, {2, 0}} {
+		if len(b) <= reviewSize {
+			break
+		}
+		for i := range out {
+			out[i].cut(to[0], to[1])
+		}
+		b, _ = json.Marshal(res)
+	}
+	return b
+}
 
 // hit counts one more on a resource, of a workload when there is one.
 func (f *finding) hit(resource, workload string) *foundOn {
@@ -85,15 +118,10 @@ func (f *finding) trim() {
 		}
 		return f.On[i].Resource < f.On[j].Resource
 	})
-	if n := len(f.On) - reviewObjects; n > 0 {
-		f.On, f.MoreObjects = f.On[:reviewObjects], n
-	}
 	for _, o := range f.On {
 		sort.Strings(o.Workloads)
-		if n := len(o.Workloads) - reviewWorkloads; n > 0 {
-			o.Workloads, o.MoreWorkloads = o.Workloads[:reviewWorkloads], n
-		}
 	}
+	f.cut(reviewObjects, reviewWorkloads)
 	if len(f.Examples) > 6 {
 		f.Examples = f.Examples[:6]
 	}
@@ -274,6 +302,11 @@ func (tb *Toolbox) review(ctx context.Context, in map[string]any) sherlock.ToolR
 				other = true
 				continue
 			}
+			// Of another namespace than the one asked about it is not said; a
+			// system one's is, as a drain stops there all the same.
+			if onlyNS != "" && sget(bm, "namespace") != onlyNS {
+				continue
+			}
 			tight.hit(sget(bm, "namespace")+"/PodDisruptionBudget/"+sget(bm, "budget"), "")
 		}
 		if other {
@@ -313,6 +346,9 @@ func (tb *Toolbox) review(ctx context.Context, in map[string]any) sherlock.ToolR
 	add(noLR)
 	full := finding{Area: "resources", Severity: "medium", Rule: "quota.nearly-full", Title: "Quotas at 90% or more", Advice: "New pods or rollouts there will be refused soon; raise the quota or trim requests."}
 	for _, r := range byPrefix["quota"] {
+		if !keepNS(sget(r, "namespace")) {
+			continue
+		}
 		for _, it := range listOf(r, "items") {
 			if im, ok := it.(map[string]any); ok && f64(im, "pct") >= 90 {
 				o := full.hit(sget(r, "namespace")+"/ResourceQuota/"+sget(r, "name"), "")
@@ -548,7 +584,7 @@ func (tb *Toolbox) review(ctx context.Context, in map[string]any) sherlock.ToolR
 	if len(out) == 0 {
 		res["note"] = "No finding: nothing these checks look for, in what the person may see."
 	}
-	b, _ := json.Marshal(res)
+	b := fitted(res, out)
 	if len(refs) > 20 {
 		refs = refs[:20]
 	}

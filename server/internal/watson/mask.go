@@ -217,10 +217,10 @@ func maskSelector(v string) string {
 		case set != "":
 			parts[i] = set + Hidden + ")"
 		case strings.Contains(p, "="):
-			key, _, _ := strings.Cut(p, "=")
+			key, value, _ := strings.Cut(p, "=")
 			if !selectorKey.MatchString(strings.TrimSuffix(key, "!")) {
 				parts[i] = Hidden
-			} else if !strings.HasSuffix(p, "=") {
+			} else if strings.TrimPrefix(value, "=") != "" {
 				parts[i] = key + "=" + Hidden
 			}
 		case p == "" || selectorKey.MatchString(p):

@@ -166,10 +166,15 @@ func (s *Server) homeWindow(r *http.Request, ch homeChanger, person, cluster str
 	go func() {
 		defer cancel()
 		defer close(x.done)
-		v, _, _, err := s.timelineViewer(r, cluster)
+		v, why, failed, _, err := s.timelineViewerOf(r, cluster)
 		if err != nil {
 			x.err = err
 			return
+		}
+		if failed {
+			// It is read again soon, and said: no such changes is not what
+			// was found.
+			x.cut = append(x.cut, "the cluster's store: "+why)
 		}
 		events, cut, err := ch.Changes(ctx, v, cluster, start, to)
 		if err != nil {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -151,7 +152,9 @@ func matchesPath(pattern, path string) bool {
 		if strings.HasPrefix(seg, "{") && got[i] != "" {
 			continue
 		}
-		if seg != got[i] {
+		// The routes are matched by what a segment says, however it is
+		// written (ServeMux unescapes each): att%61ch is attach.
+		if s, err := url.PathUnescape(got[i]); err != nil || seg != s {
 			return false
 		}
 	}

@@ -251,6 +251,14 @@ func (s *Server) timelineRequest(ctx context.Context, q timelineQuery) (timeline
 // source, said in why), and what Kubernetes lets them list for the
 // console's records.
 func (s *Server) timelineViewer(r *http.Request, cluster string) (timeline.Viewer, string, int, error) {
+	v, why, _, code, err := s.timelineViewerOf(r, cluster)
+	return v, why, code, err
+}
+
+// timelineViewerOf is timelineViewer that also says whether there is no
+// Querier because something failed just now, not by how the console is set
+// up or what the person may see.
+func (s *Server) timelineViewerOf(r *http.Request, cluster string) (timeline.Viewer, string, bool, int, error) {
 	var v timeline.Viewer
 	v.MayRecord = func(kind string) bool { return s.mayActRecord(r, kind) }
 	p := s.person(r)
@@ -259,7 +267,7 @@ func (s *Server) timelineViewer(r *http.Request, cluster string) (timeline.Viewe
 		v.May = func(firetest.Object) bool { return true }
 	} else {
 		if cl == nil {
-			return v, "", http.StatusServiceUnavailable, errors.New("the connection to " + strconv.Quote(cluster) + " is not running, so what you may see there cannot be asked; see its cluster page")
+			return v, "", false, http.StatusServiceUnavailable, errors.New("the connection to " + strconv.Quote(cluster) + " is not running, so what you may see there cannot be asked; see its cluster page")
 		}
 		a := s.opts.Access.For(cluster, cl, p)
 		pairs := access.Pairs([]string{live.ViewPods, live.ViewNodes, live.ViewHelm}, namespaceNames(cl))
@@ -268,12 +276,12 @@ func (s *Server) timelineViewer(r *http.Request, cluster string) (timeline.Viewe
 			_, err := a.Prepare(ctx, pairs, 0)
 			cancel()
 			if err != nil {
-				return v, "", http.StatusBadGateway, errors.New(accessState(err)["error"])
+				return v, "", false, http.StatusBadGateway, errors.New(accessState(err)["error"])
 			}
 		}
 		v.May = func(o firetest.Object) bool { return mayTimeline(a, o) }
 	}
-	why := ""
+	why, failed := "", false
 	m := s.opts.Metrics
 	switch {
 	case m == nil:
@@ -284,7 +292,7 @@ func (s *Server) timelineViewer(r *http.Request, cluster string) (timeline.Viewe
 		src, _, err := m.Effective(r.Context(), cluster)
 		switch {
 		case err != nil:
-			why = "the cluster's metrics source cannot be read: " + err.Error()
+			why, failed = "the cluster's metrics source cannot be read: "+err.Error(), true
 		case src.Kind == metrics.KindNone || src.Kind == "":
 			why = metrics.ErrNoSource.Error()
 		default:
@@ -293,19 +301,19 @@ func (s *Server) timelineViewer(r *http.Request, cluster string) (timeline.Viewe
 				if mr, ok := metricsRefusalOf(err); ok {
 					why = mr.Message
 				} else {
-					why = err.Error()
+					why, failed = err.Error(), true
 				}
 				break
 			}
 			client, err := m.ClientFor(r.Context(), src, s.running(cluster).cfg)
 			if err != nil {
-				why = err.Error()
+				why, failed = err.Error(), true
 				break
 			}
 			v.Querier = firetest.Bind(client, sc)
 		}
 	}
-	return v, why, 0, nil
+	return v, why, failed, 0, nil
 }
 
 // mayActRecord says the person may see the console's own record of a change

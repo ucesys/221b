@@ -11,6 +11,7 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ucesys/221b/server/internal/kube"
@@ -46,8 +47,10 @@ type Access struct {
 
 	mu       sync.RWMutex
 	verdicts map[Pair]verdict
-	// version counts changes to the verdicts, so a stream knows when to
-	// send a fresh snapshot.
+	// version changes with the verdicts, so a stream knows when to send a
+	// fresh snapshot, and what is kept by it is not read again once it has
+	// changed. No other Access of this process ever has the same, one made
+	// again for the same person after a Sweep included.
 	version uint64
 	lastUse time.Time
 }
@@ -83,6 +86,9 @@ func NewCache(o Options) *Cache {
 	return &Cache{opts: o, entries: map[string]*Access{}}
 }
 
+// versions gives each Access and each change of one a version of its own.
+var versions atomic.Uint64
+
 // For returns the person's access in the cluster, made on first use. The
 // console itself (a zero Person) has no filter: nil.
 func (c *Cache) For(cluster string, checker Checker, p kube.Person) *Access {
@@ -94,7 +100,7 @@ func (c *Cache) For(cluster string, checker Checker, p kube.Person) *Access {
 	defer c.mu.Unlock()
 	a, ok := c.entries[key]
 	if !ok {
-		a = &Access{person: p, ttl: c.opts.TTL, now: c.opts.Now, verdicts: map[Pair]verdict{}}
+		a = &Access{person: p, ttl: c.opts.TTL, now: c.opts.Now, verdicts: map[Pair]verdict{}, version: versions.Add(1)}
 		c.entries[key] = a
 	}
 	a.mu.Lock()
@@ -103,7 +109,7 @@ func (c *Cache) For(cluster string, checker Checker, p kube.Person) *Access {
 	// running now, and the old one's verdicts no longer hold.
 	if a.checker != nil && a.checker != checker {
 		a.verdicts = map[Pair]verdict{}
-		a.version++
+		a.version = versions.Add(1)
 	}
 	a.checker = checker
 	a.lastUse = c.opts.Now()
@@ -136,7 +142,8 @@ func (c *Cache) Count() int {
 // Person is who the access is for.
 func (a *Access) Person() kube.Person { return a.person }
 
-// Version counts the changes to the verdicts so far.
+// Version changes whenever a verdict does, and is never one it or another
+// Access had before.
 func (a *Access) Version() uint64 {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -268,7 +275,7 @@ func (a *Access) ask(ctx context.Context, pairs []Pair, parallel int, after time
 		a.verdicts[ans.pair] = verdict{allowed: ans.allowed, at: now}
 	}
 	if changed {
-		a.version++
+		a.version = versions.Add(1)
 	}
 	a.lastUse = now
 	return changed, err

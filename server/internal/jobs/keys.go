@@ -515,6 +515,20 @@ func (e *RunEnv) Keys(ctx context.Context, cluster string) string {
 	return e.KeysIn(ctx, cluster, nil)
 }
 
+// Rechecks says whether fixes of the job's wait for verification inside a
+// scope; no when the keys cannot be read, as KeysIn then notes.
+func (e *RunEnv) Rechecks(ctx context.Context, cluster string, scope *Scope) bool {
+	if e.s.o.Router == nil {
+		return false
+	}
+	keys, err := e.s.o.Router.KeysInUse(ctx, cluster)
+	if err != nil {
+		e.Note("the keys in use on %s could not be read, so no fix was re-checked there: %v", e.ClusterName(cluster), err)
+		return false
+	}
+	return recheckList(keys, e.Job.ID, scope) != ""
+}
+
 // KeysIn is Keys with the job's fixes waiting for verification inside
 // what this request reads, to re-check (W-1, P-2); a nil scope lists
 // none.

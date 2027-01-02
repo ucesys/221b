@@ -264,10 +264,16 @@ func (w *Watch) rate(ctx context.Context, a *Anomaly, x *found, now time.Time) {
 	a.Risk = r
 }
 
-// observation is an anomaly or a trend as the cases take it.
-func (w *Watch) observation(a *Anomaly, title string, checks []string, severity string) casework.ObservationInput {
+// observation is an anomaly or a trend as the cases take it. A case's
+// detail is given to the agents that work on it, so it has no figures that
+// are hidden from them; the anomaly, which the case links to, has them.
+func (w *Watch) observation(ctx context.Context, a *Anomaly, title string, checks []string, severity string) casework.ObservationInput {
+	sentence, basis := a.Sentence, a.Finding.Basis
+	if w.hidesFigures(ctx, a.Check) {
+		sentence, basis = fmt.Sprintf("%s: %s.", firstNonEmpty(title, a.Check), FindingWords(a.Finding.Kind)), "Its figures are left out, as this console hides the applications' own metrics from AI: they are on the anomaly's page."
+	}
 	return casework.ObservationInput{Cluster: a.Cluster, Key: AnomalyKey(a.Kind, a.Cluster, a.ID), Number: NumberText(a.Number), Check: a.Check, Title: title, Kind: a.Kind,
-		Severity: severity, Sentence: a.Sentence, Basis: a.Finding.Basis, Checks: checks, Objects: []firetest.Object{a.Object}, Began: a.Began}
+		Severity: severity, Sentence: sentence, Basis: basis, Checks: checks, Objects: []firetest.Object{a.Object}, Began: a.Began}
 }
 
 // settle joins an anomaly to the case open on its object, confirms it,
@@ -279,7 +285,7 @@ func (w *Watch) settle(ctx context.Context, o *observeLook, a *Anomaly, x *found
 		checks = x.subj.item.Checks
 	}
 	if a.Case == "" && a.DiagnosisStarted == nil && w.o.ObservationCases != nil {
-		key, joined, err := w.o.ObservationCases.JoinOpen(ctx, w.observation(a, title, checks, a.Severity))
+		key, joined, err := w.o.ObservationCases.JoinOpen(ctx, w.observation(ctx, a, title, checks, a.Severity))
 		switch {
 		case err != nil:
 			w.o.Logger.Warn("an anomaly could not join its case: the next look tries again", "anomaly", a.ID, "err", err)
@@ -629,7 +635,7 @@ func (w *Watch) raiseTrend(ctx context.Context, a *Anomaly, x found, checks []st
 	w.count(func(s *dayCounts) { s.trends++ })
 	now := w.o.Now().UTC()
 	if w.o.ObservationCases != nil {
-		key, _, joined, err := w.o.ObservationCases.OpenForObservation(ctx, w.observation(a, x.subj.title, checks, a.Severity))
+		key, _, joined, err := w.o.ObservationCases.OpenForObservation(ctx, w.observation(ctx, a, x.subj.title, checks, a.Severity))
 		if err != nil {
 			w.o.Logger.Warn("a trend could not open its case", "trend", a.ID, "err", err)
 		} else if key != "" {
@@ -658,7 +664,7 @@ func (w *Watch) escalate(ctx context.Context, a *Anomaly, x found, sentence stri
 	}
 	a.Severity, a.Sentence = "error", sentence
 	if w.o.ObservationCases != nil {
-		key, _, joined, err := w.o.ObservationCases.OpenForObservation(ctx, w.observation(a, x.subj.title, checks, "error"))
+		key, _, joined, err := w.o.ObservationCases.OpenForObservation(ctx, w.observation(ctx, a, x.subj.title, checks, "error"))
 		if err != nil {
 			w.o.Logger.Warn("a trend's case could not be made P1", "trend", a.ID, "err", err)
 		} else if key != "" && key != a.Case {

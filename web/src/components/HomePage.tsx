@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useHome, useHomeDay, type HomeAttention, type HomeProblem } from '../api/home'
+import { useHome, useHomeDay, type HomeAttention, type HomeCluster, type HomeProblem } from '../api/home'
 import type { Me } from '../api/types'
 import { headline, lessLinks, newLine, objectWords, unreadText } from '../lib/home'
 import { adminHref } from '../lib/router'
@@ -77,7 +77,7 @@ function useKeptFocus(problems: HomeProblem[] | undefined) {
 }
 
 /** Needs attention: a row for each problem, and what is only counted. */
-function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai: boolean; now: number; reload: () => void }) {
+function Needs({ a, clusters, me, ai, now, reload }: { a: HomeAttention; clusters: HomeCluster[]; me: Me | null; ai: boolean; now: number; reload: () => Promise<void> }) {
   const { isOpen, toggle } = useOpenRows(a.problems)
   const [all, setAll] = useState(false)
   const said = useAnnounced(a.problems)
@@ -97,8 +97,11 @@ function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai
       },
       p.cluster || undefined,
     )
-  // What of a cluster could not be read is said on its line; the rest here.
-  const unread = a.unread.filter((u) => !u.cluster)
+  // What of a cluster could not be read is said on its line; the rest here,
+  // and all of it where no cluster has a line: in the view of the person's
+  // apps. Changes that were not read are named with the last 24 hours.
+  const unread = a.unread.filter((u) => !u.cluster || (a.view === 'apps' && u.what !== 'changes'))
+  const on = (id: string) => clusters.find((c) => c.id === id)?.name || id
   // Nothing left, and everything was read: what there is time for takes the list's place.
   if (a.total === 0 && a.unread.length === 0 && a.quiet && a.quiet.cases.length + a.quiet.images.length > 0) return <HomeQuietList quiet={a.quiet} now={now} />
   return (
@@ -118,7 +121,8 @@ function Needs({ a, me, ai, now, reload }: { a: HomeAttention; me: Me | null; ai
         {said}
       </span>
       {unread.map((u) => (
-        <p key={u.what + u.why} className="rk-hm-line" role="status" data-testid="home-unread" data-what={u.what}>
+        <p key={`${u.cluster ?? ''}/${u.what}/${u.why}`} className="rk-hm-line" role="status" data-testid="home-unread" data-what={u.what}>
+          {u.cluster ? `${on(u.cluster)}: ` : ''}
           {unreadText(u)}
         </p>
       ))}
@@ -199,9 +203,10 @@ export function HomePage({ me, now, ai = false, clusterName = '' }: Props) {
           {error}
         </div>
       )}
+      {/* Nothing was read yet: how many clusters there are is not known, and the error is said above. */}
       {!loaded ? (
         <Loading />
-      ) : clusters.length === 0 ? (
+      ) : error && !a && clusters.length === 0 ? null : clusters.length === 0 ? (
         <section className="rk-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }} data-testid="home-no-clusters">
           {mayManage(me) ? (
             <>
@@ -220,7 +225,7 @@ export function HomePage({ me, now, ai = false, clusterName = '' }: Props) {
             <>
               <div className="rk-hm-two">
                 <div className="rk-hm-main">
-                  <Needs a={a} me={me} ai={ai} now={now} reload={reload} />
+                  <Needs a={a} clusters={clusters} me={me} ai={ai} now={now} reload={reload} />
                 </div>
                 {beside && <div className="rk-hm-side">{beside}</div>}
               </div>
@@ -230,8 +235,8 @@ export function HomePage({ me, now, ai = false, clusterName = '' }: Props) {
           {a && one && (
             <div className="rk-hm-two">
               <div className="rk-hm-main">
-                <Needs a={a} me={me} ai={ai} now={now} reload={reload} />
-                <HomeNamespaces cluster={one} day={day.value} error={day.error} since={since} now={now} />
+                <Needs a={a} clusters={clusters} me={me} ai={ai} now={now} reload={reload} />
+                <HomeNamespaces a={a} cluster={one} day={day.value} error={day.error} since={since} now={now} />
               </div>
               <div className="rk-hm-side">
                 <HomeNow a={a} cluster={one} now={now} manage={mayManage(me)} />

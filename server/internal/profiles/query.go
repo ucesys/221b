@@ -65,6 +65,23 @@ func over(n parser.Expr, fn *parser.Function, step time.Duration) parser.Expr {
 	return n
 }
 
+// Widened is a query whose ranges (a rate's [5m]) are at least a step, so
+// that a point says what happened over the whole step before it, not over
+// its last minutes.
+func Widened(query string, step time.Duration) (string, error) {
+	expr, err := promParser.ParseExpr(query)
+	if err != nil {
+		return "", fmt.Errorf("the query %q is not PromQL: %w", query, err)
+	}
+	parser.Inspect(expr, func(n parser.Node, _ []parser.Node) error {
+		if m, ok := n.(*parser.MatrixSelector); ok {
+			m.Range = max(m.Range, step)
+		}
+		return nil
+	})
+	return expr.String(), nil
+}
+
 // OneOf is a matcher of a label that is any of values.
 func OneOf(label string, values []string) string {
 	set := map[string]bool{}

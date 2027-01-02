@@ -86,7 +86,6 @@ Held in earlier phases, and **assumed** here until he says otherwise:
 - Screens are drawn before they are built. He said on December 4 that the build works on its own: a screen that is drawn is built as drawn, without waiting for his word. Two sets are not drawn yet: the Metrics section of the node, workload, pod and volume drawers, and Administration › Observability's pages for early warnings and history. Draw them in the manner of the others before building them, add them to the canvas "221B Observability design" and to `docs/design/observability/`, and list them for him at the end. This is how his sentence was read; it loosens nothing else in this list.
 - The Claude docs on the data model are changed only when he says. `docs/data-model.md` in the repository follows the code.
 - A list is kept of every change put off (*Changes put off*, below).
-- On his RKE2 cluster the namespace `221b-github` holds a console that is safe to do anything in; the console of the namespace `221b` is not touched.
 
 ## Decided while building
 

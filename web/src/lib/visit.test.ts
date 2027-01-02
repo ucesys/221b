@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { lastHere, VISIT_IDLE_MS, visited, type Visit } from './visit'
+import { cleanup, renderHook } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getPref } from './prefs'
+import { lastHere, useVisits, VISIT_IDLE_MS, visited, type Visit } from './visit'
 
 const MIN = 60_000
 
@@ -29,5 +31,26 @@ describe('when the person was last here (HM-22)', () => {
     expect(lastHere(v, morning)).toBe(evening)
     v = visited(v, morning)
     expect(lastHere(v, morning + MIN)).toBe(evening)
+  })
+})
+
+describe('what counts as being here', () => {
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+    window.localStorage.clear()
+  })
+  const moved = (x: number) => Object.assign(new Event('pointermove'), { movementX: x, movementY: 0 })
+
+  it('is a pointer that moves, not a still one that the page changes under', () => {
+    vi.useFakeTimers({ now: 5000 * MIN })
+    renderHook(() => useVisits('sam'))
+    const active = () => getPref<Visit | null>('221b.home.visit.sam', null)?.active
+    expect(active()).toBe(5000 * MIN)
+    vi.setSystemTime(5010 * MIN)
+    window.dispatchEvent(moved(0))
+    expect(active()).toBe(5000 * MIN)
+    window.dispatchEvent(moved(3))
+    expect(active()).toBe(5010 * MIN)
   })
 })

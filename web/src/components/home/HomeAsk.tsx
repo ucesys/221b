@@ -17,8 +17,12 @@ export function HomeAsk({ clusterName }: { clusterName: string }) {
       onSubmit={(e) => {
         e.preventDefault()
         if (!q.trim()) return
-        sherlock.ask(q.trim())
+        const text = q
         setQ('')
+        // One that Sherlock refused is put back, unless another was begun.
+        void Promise.resolve(sherlock.ask(text.trim())).then((asked) => {
+          if (asked === false) setQ((now) => now || text)
+        })
       }}
     >
       <label title={`${about}, the cluster chosen in the top bar. Enter sends it.`}>

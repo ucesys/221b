@@ -100,6 +100,9 @@ type Event struct {
 	// ready. SeverityWord is the word it was read from, as its source says
 	// it: "critical (Prometheus)", "P1", "high risk".
 	Severity, SeverityWord string
+	// Metric is the metric an anomaly or a trend is on, whose figures the
+	// Text has; "" for any other line.
+	Metric string
 }
 
 // The severities of a line (Event.Severity), one scale for every kind

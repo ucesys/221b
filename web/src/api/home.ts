@@ -3,7 +3,7 @@
 // with ?attention=1 what needs attention across them, a row for each
 // problem (docs/home.md).
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { jsonHeaders, unauthorized } from './auth'
 import type { CaseAlertInput } from './casework'
 import type { ClusterSummary, Env } from './clusters'
@@ -103,6 +103,8 @@ export interface HomeMoment {
 export interface HomeProblem {
   /** Its first thing's id: a row keeps its place when a case is opened for it. */
   key: string
+  /** The id of the thing it starts from, lead's and ref's: another than key's when that one is not the oldest. */
+  leadKey?: string
   severity: HomeSeverity
   title: string
   lead: HomeKind
@@ -292,7 +294,8 @@ interface Polled<T> {
   value?: T
   loaded: boolean
   error: string
-  reload: () => void
+  /** Asks again now; done once an answer to it, or to a later question, came. */
+  reload: () => Promise<void>
 }
 
 /**
@@ -303,7 +306,17 @@ interface Polled<T> {
 function usePolled<T>(ask: (() => Promise<T>) | null, every: number): Polled<T> {
   const [state, setState] = useState<Omit<Polled<T>, 'reload'>>({ loaded: false, error: '' })
   const [turn, setTurn] = useState(0)
-  const reload = useCallback(() => setTurn((t) => t + 1), [])
+  const turns = useRef(0)
+  const waiting = useRef<{ turn: number; done: () => void }[]>([])
+  const reload = useCallback(
+    () =>
+      new Promise<void>((done) => {
+        const t = ++turns.current
+        waiting.current.push({ turn: t, done })
+        setTurn(t)
+      }),
+    [],
+  )
   useEffect(() => {
     if (!ask) return
     let stop = false
@@ -315,7 +328,13 @@ function usePolled<T>(ask: (() => Promise<T>) | null, every: number): Polled<T> 
       asking = true
       try {
         const value = await ask()
-        if (!stop) setState({ value, loaded: true, error: '' })
+        if (!stop) {
+          setState({ value, loaded: true, error: '' })
+          // An answer asked before a reload does not count as its own.
+          const due = waiting.current.filter((w) => w.turn <= turn)
+          waiting.current = waiting.current.filter((w) => w.turn > turn)
+          for (const w of due) w.done()
+        }
       } catch (e) {
         if (!stop) setState((s) => ({ ...s, loaded: true, error: e instanceof Error ? e.message : String(e) }))
       }
@@ -339,8 +358,8 @@ export interface HomeState {
   attention?: HomeAttention
   loaded: boolean
   error: string
-  /** Reads it again now: after a person did something on the page. */
-  reload: () => void
+  /** Reads it again now, after a person did something on the page; done once it was read. */
+  reload: () => Promise<void>
 }
 
 /** Every cluster at a glance: every few seconds for the clusters alone, every 15 s with what needs attention. */

@@ -1560,7 +1560,8 @@ func (tb *Toolbox) incidentTimeline(ctx context.Context, in map[string]any) sher
 	if err != nil {
 		return failed(err)
 	}
-	v := timeline.Viewer{Querier: asker{m: m, hide: tb.hideApps(ctx)}, May: o.May}
+	hide := tb.hideApps(ctx)
+	v := timeline.Viewer{Querier: asker{m: m, hide: hide}, May: o.May}
 	a, err := o.Timeline.Build(ctx, v, timeline.Request{Cluster: tb.clusterID(), Object: obj, From: w.Start, To: w.End, Show: show})
 	if err != nil {
 		return metricFailure(err)
@@ -1569,6 +1570,10 @@ func (tb *Toolbox) incidentTimeline(ctx context.Context, in map[string]any) sher
 	for _, e := range a.Events {
 		if e.Object.Kind != "" && !o.may(e.Object) {
 			continue
+		}
+		if hide && appMetricOf(e.Metric) != "" {
+			// Its figures may be the application's own, as in list_anomalies.
+			e.Text = e.Metric + " left its usual course. Its figures are not given: " + ErrAppMetricsHidden.Error() + "."
 		}
 		l := timelineLine{At: rfc(e.At), About: e.About, Kind: e.Kind, Text: e.Text, Source: e.Source}
 		if e.Object.Name != "" {

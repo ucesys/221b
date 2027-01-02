@@ -40,7 +40,7 @@ func (g *group) problem(changes []Change, byObject map[string][]int, p Person, n
 	slices.SortFunc(g.cases, better)
 	lead := g.leading()
 	oldest := g.things[0]
-	r := Problem{Key: oldest.ID, Began: oldest.Began, New: oldest.Began.After(since), Lead: lead.Kind, Ref: lead.Ref, By: lead.By, Title: g.title(lead),
+	r := Problem{Key: oldest.ID, LeadKey: lead.ID, Began: oldest.Began, New: oldest.Began.After(since), Lead: lead.Kind, Ref: lead.Ref, By: lead.By, Title: g.title(lead),
 		Cluster: lead.Cluster, Env: lead.Env, Objects: g.objects(lead), Moments: []Moment{}}
 	if r.Cluster == "" {
 		for _, t := range g.things {
@@ -328,8 +328,12 @@ func (g *group) step(lead *Thing, p Person) Step {
 	case Alert:
 		open.Why = "No case yet"
 		if len(lead.Cases) > 0 {
-			// A case the person has not on Home covers it.
-			open.Why = fmt.Sprintf("C-%d covers it", lead.Cases[0].Number)
+			// A case the person has not on Home covers it. Which one is for
+			// who may read the cases.
+			open.Why = "A case covers it"
+			if p.ReadsCases {
+				open.Why = fmt.Sprintf("C-%d covers it", lead.Cases[0].Number)
+			}
 		} else if t := g.opens(); t != nil {
 			open.OpensAt = at(t.OpensAt)
 		}
@@ -381,6 +385,10 @@ func (g *group) step(lead *Thing, p Person) Step {
 			}
 			if len(open.Cases) > 0 {
 				open.Do, open.Why = "take", "Nobody has it"
+				if lead.Mine || lead.Assignee != "" {
+					// The row's first case has someone: the others have not.
+					open.Why = "Nobody has " + andMore(open.Cases)
+				}
 				// A node down with others may have no case yet.
 				open.Alerts = g.newCases()
 				return open
@@ -408,6 +416,18 @@ func (g *group) step(lead *Thing, p Person) Step {
 		open.Do = "decide"
 	}
 	return open
+}
+
+// andMore names the first two of a list, and counts the rest.
+func andMore(list []string) string {
+	switch n := len(list); {
+	case n == 1:
+		return list[0]
+	case n == 2:
+		return list[0] + " and " + list[1]
+	default:
+		return fmt.Sprintf("%s, %s and %d more", list[0], list[1], n-2)
+	}
 }
 
 // newCases are what a case is opened with for each node that is down and

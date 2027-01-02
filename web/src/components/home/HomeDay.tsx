@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { envOf } from '../../api/clusters'
 import type { HomeAttention, HomeCluster, HomeDay, HomeLine } from '../../api/home'
 import { fmtHM } from '../../lib/format'
-import { barsText, barText, dayTimeline, healthOf, lineNow, marksText, momentText, namespaceNow, podLine, resourceLine, restText, unreadText, worstFirst } from '../../lib/home'
+import { barsText, barText, dayTimeline, dayUnknown, healthOf, lineNow, marksText, momentText, namespaceNow, podLine, resourceLine, restText, unreadText, worstFirst } from '../../lib/home'
 import { adminHref, clusterHref, FIRST_TAB } from '../../lib/router'
 import { Bar } from '../ClusterCard'
 import { Loading } from '../Loading'
@@ -278,8 +278,11 @@ export function HomeClusters({ a, clusters, day, error, since, now, manage }: Pr
 const HEALTH = { err: 'Errors', warn: 'Warnings', ok: 'Healthy' }
 
 /** One cluster's namespaces that had an alert or a change, and one sentence for the rest (HM-21). */
-export function HomeNamespaces({ cluster: c, day, error, since, now }: Pick<Props, 'day' | 'error' | 'since' | 'now'> & { cluster: HomeCluster }) {
-  const rest = day ? restText(day) : ''
+export function HomeNamespaces({ a, cluster: c, day, error, since, now }: Pick<Props, 'a' | 'day' | 'error' | 'since' | 'now'> & { cluster: HomeCluster }) {
+  // Nothing is said to be well, or unchanged, that could not be read.
+  const unknown = dayUnknown(c, now)
+  const partial = !!day?.cut.length || a.unread.some((u) => u.cluster === c.id)
+  const rest = !day ? '' : unknown || restText(day, partial)
   const rows = (day?.lines ?? []).map((l): Row => {
     const has = namespaceNow(l)
     return { key: l.key, mark: has.tone, health: HEALTH[has.tone], href: l.key ? clusterHref(c.id, 'namespaces', [l.key]) : clusterHref(c.id, 'nodes'), name: l.key || 'Nodes and cluster', now: has.text, cluster: c.id, line: l }
@@ -298,7 +301,7 @@ export function HomeNamespaces({ cluster: c, day, error, since, now }: Pick<Prop
           {rest}
         </p>
       )}
-      {day && !rest && rows.length === 0 && <p className="rk-hm-line">No alert and no change in the last 24 hours.</p>}
+      {day && !rest && rows.length === 0 && <p className="rk-hm-line">{partial ? 'No alert and no change in what could be read of the last 24 hours.' : 'No alert and no change in the last 24 hours.'}</p>}
     </section>
   )
 }

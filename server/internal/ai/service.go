@@ -109,7 +109,7 @@ func New(o Options) *Service {
 		o.Keys = sherlock.NewKeys(nil, "", nil)
 	}
 	if o.HTTP == nil {
-		o.HTTP = &http.Client{Timeout: 5 * time.Minute}
+		o.HTTP = sherlock.NewHTTPClient()
 	}
 	return &Service{opts: o, keys: map[string]*sherlock.Keys{}, clients: map[string]*sherlock.Client{}, runs: map[string]*liveRun{}, lastRuns: map[string]TestRun{}}
 }

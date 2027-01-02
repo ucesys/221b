@@ -132,3 +132,75 @@ func TestTheReviewSaysHowManyObjectsItLeftOut(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// A cluster with much to say is answered whole: every finding with its
+// counts, its objects cut, and short enough that what a tool's answer is
+// cut at takes off no finding.
+func TestALongReviewKeepsEveryFinding(t *testing.T) {
+	var pods []map[string]any
+	for i := range 60 {
+		for j := range 25 {
+			p := podRow(fmt.Sprintf("a-team-with-a-long-name-%02d", i), fmt.Sprint(j), "Deployment", fmt.Sprintf("a-workload-with-a-long-name-%02d", j))
+			p["memoryLimit"], p["memoryRequest"], p["cpuRequest"] = 0, 0, 0
+			pods = append(pods, p)
+		}
+	}
+	snap := map[string]any{"pods": map[string]any{"rows": pods}, "nodes": map[string]any{"rows": []row{{"name": "n1", "status": "Not ready", "errors": 1}}}}
+	api := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"views": snap})
+	})
+	text, failed := call(t, New(Console{API: api}, "c", auth.Session{}, false), "review_cluster", nil)
+	var out struct {
+		Findings []finding `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); failed || err != nil {
+		t.Fatalf("%v: %.300s", err, text)
+	}
+	// What a tool's answer is cut at (sherlock.Options.MaxResult).
+	if len(text) > 24_000 {
+		t.Errorf("%d characters", len(text))
+	}
+	found := 0
+	for _, f := range out.Findings {
+		if len(f.On) == 0 {
+			continue
+		}
+		found++
+		if n := len(f.On) + f.MoreObjects; f.Rule == "pod.no-limits" && n != 60 {
+			t.Errorf("%s is of %d namespaces, and says %d", f.Rule, 60, n)
+		}
+		if o := f.On[0]; f.Rule == "pod.no-limits" && len(o.Workloads)+o.MoreWorkloads != 25 {
+			t.Errorf("%d workloads and %d more of 25", len(o.Workloads), o.MoreWorkloads)
+		}
+	}
+	if found < 3 {
+		t.Errorf("%d findings on objects", found)
+	}
+}
+
+// Of one namespace the review has that one's budgets and quotas, and no
+// other's.
+func TestTheReviewOfANamespaceHasItsOwnBudgetsAndQuotas(t *testing.T) {
+	var rows, blockers []row
+	for _, ns := range []string{"shop", "bank"} {
+		rows = append(rows, row{"key": "quota:" + ns + "/q", "namespace": ns, "name": "q-" + ns, "items": []any{row{"resource": "pods", "pct": 95}}})
+		blockers = append(blockers, row{"namespace": ns, "pod": "a", "budget": "b-" + ns})
+	}
+	rows = append(rows, row{"key": "drain:n1", "node": "n1", "verdict": "blocked", "blockers": blockers})
+	api := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"views": map[string]any{"policies": row{"rows": rows}}})
+	})
+	for ns, both := range map[string]bool{"": true, "shop": false} {
+		in := map[string]any{}
+		if ns != "" {
+			in["namespace"] = ns
+		}
+		text, failed := call(t, New(Console{API: api}, "c", auth.Session{}, false), "review_cluster", in)
+		if failed || !strings.Contains(text, "b-shop") || !strings.Contains(text, "q-shop") {
+			t.Errorf("of %q: %s", ns, text)
+		}
+		if strings.Contains(text, "b-bank") != both || strings.Contains(text, "q-bank") != both {
+			t.Errorf("of %q, bank's: %s", ns, text)
+		}
+	}
+}

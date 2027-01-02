@@ -30,7 +30,6 @@ Held in earlier phases ([phase-14-handover.md](phase-14-handover.md#the-owners-r
 - Screens are drawn before they are built, and a drawn screen is built as drawn. A state that [home.md](home.md#when-something-is-missing) words and nobody drew is built from its words.
 - The Claude docs on the data model are changed only when he says. `docs/data-model.md` follows the code.
 - A list is kept of every change put off.
-- On his RKE2 cluster the namespace `221b-github` holds a console that is safe to do anything in. The console of the namespace `221b` is not touched.
 - The repository is public: made-up names only, and nothing of his cluster in it.
 - Where the code makes a decision look wrong, say so and ask. Do not quietly build something else.
 
@@ -147,6 +146,7 @@ Each was a mistake in a draft of this design, or is a place where the obvious co
 - A warning that lasts on production starting a row.
 - One case for nodes that went down together (question 1).
 - Home's answer as a morning message to a notification channel.
+- **A pod counts as its workload, and as on its node, only while somebody shows pods.** Home reads both from the Pods view, which the store keeps only while a browser shows it; otherwise the pod counts as itself. Its row should be built from the cache when the view is not there.
 
 ## What this session left
 

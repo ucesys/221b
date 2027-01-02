@@ -277,6 +277,20 @@ func (g *PodGap) add(workload string) *PodGap {
 	return g
 }
 
+// cut leaves out the workloads that only an object between them and their
+// pods names, of a kind the person may not list (PodRow.CutOwners); their
+// pods stay counted.
+func (g *PodGap) cut(may func(resource string) bool) bool {
+	if g == nil {
+		return false
+	}
+	n := len(g.Workloads)
+	g.Workloads = slices.DeleteFunc(g.Workloads, func(w string) bool {
+		return strings.HasPrefix(w, "Deployment/") && !may("replicasets") || strings.HasPrefix(w, "CronJob/") && !may("jobs")
+	})
+	return len(g.Workloads) < n
+}
+
 // probeless says whether a container of a pod has neither a readiness nor
 // a liveness probe. A Job's pods run to their end and need none.
 func probeless(p *corev1.Pod) bool {
@@ -305,7 +319,8 @@ func hasLooseTag(p *corev1.Pod) bool {
 
 // Cut leaves of a namespace's row what someone may see who may list its
 // pods, and of the rest what may says: the numbers that are left out are
-// 0, and Hidden says so. Whether a pod is isolated is what the network
+// 0, and Hidden says so. The workloads are named as far as the person may
+// follow a pod's owners (PodRow.CutOwners). Whether a pod is isolated is what the network
 // policies say.
 func (r *PolicyNSRow) Cut(may func(resource string) bool) (changed bool) {
 	for _, part := range []struct {
@@ -323,6 +338,9 @@ func (r *PolicyNSRow) Cut(may func(resource string) bool) (changed bool) {
 			part.cut()
 			r.Hidden, changed = append(r.Hidden, part.words), true
 		}
+	}
+	for _, g := range []*PodGap{r.NoProbes, r.LooseTags} {
+		changed = g.cut(may) || changed
 	}
 	return changed
 }

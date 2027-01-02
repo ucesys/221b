@@ -330,6 +330,8 @@ describe('the last 24 hours (HM-21)', () => {
     expect(restText({ lines: [], rest: { nodes: 1, namespaces: 1 }, gaps: true })).toBe('The node and 1 namespace: healthy, and nothing changed while 221B watched.')
     expect(restText({ lines, rest: { nodes: 0, namespaces: 0 } })).toBe('')
     expect(restText({ lines })).toBe('')
+    // What could not be read is not said to be unchanged.
+    expect(restText({ lines: [], rest: { nodes: 1, namespaces: 1 } }, true)).toBe('The node and 1 namespace: healthy and unchanged in what could be read.')
   })
 
   it('says a line’s bars and changes in words', () => {

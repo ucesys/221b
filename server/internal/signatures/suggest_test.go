@@ -128,6 +128,21 @@ func TestASignatureThatScoresPoorlyIsOffered(t *testing.T) {
 			if e := fired(ResultFollowed, 10); e.ScoresPoorly() {
 				t.Errorf("half of them followed: %+v", e.Scored().Counts)
 			}
+			// A version made since it was kept has a score of its own.
+			if e, err = svc.KeepScore(ctx, id, "ada"); err != nil || e.ScoresPoorly() {
+				t.Fatalf("kept again: %+v (%v)", e.Signature, err)
+			}
+			now = now.Add(time.Hour)
+			if e, err = svc.Save(ctx, id, strings.Replace(e.Newest().Form, "title: ", "title: Again, ", 1), "ada"); err != nil {
+				t.Fatal(err)
+			}
+			if e, _, err = svc.SetState(ctx, id, StatePilot, "", "ada"); err != nil || e.Signature.LiveVersionID == ver {
+				t.Fatalf("the new version is not in effect: %+v (%v)", e.Signature, err)
+			}
+			ver = e.Signature.LiveVersionID
+			if e := fired(ResultNotFollowed, 5); !e.ScoresPoorly() {
+				t.Errorf("the new version's five of five are not offered: %+v, kept at %d", e.Scored().Counts, e.Signature.ReviewedNotFollowed)
+			}
 			if _, err := svc.KeepScore(ctx, db.NewID(), "ada"); !errors.Is(err, ErrNotFound) {
 				t.Errorf("one there is not: %v", err)
 			}

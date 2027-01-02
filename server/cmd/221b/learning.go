@@ -18,7 +18,7 @@ func (w *wiring) wireLearning(ctx context.Context) {
 		return
 	}
 	o := learning.Options{Store: learning.NewPG(w.database), Cases: w.caseSvc, Querier: w.lestradeQuerier, Cache: w.lestradeCache,
-		Fire: w.jobsW.svc.Fire, Logger: w.log.With("component", "learning")}
+		Fire: w.jobsW.svc.Fire, HideAppMetrics: w.hideAppMetrics(), Logger: w.log.With("component", "learning")}
 	if w.signatures != nil {
 		o.Signatures = w.signatures
 	}

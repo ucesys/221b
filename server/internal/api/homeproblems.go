@@ -39,6 +39,11 @@ import (
 // homeWait is how long Home waits for what it reads.
 const homeWait = 3 * time.Second
 
+// homeBesideLeast is the least time there is for what stands beside the
+// rows, however long the sources of the rows took: one of them that hangs
+// must not empty the rest (Your apps).
+const homeBesideLeast = time.Second
+
 // homeRows is how many rows an answer has at most: the page shows ten and
 // opens the rest in place.
 const homeRows = 100
@@ -213,7 +218,6 @@ type homeWho struct {
 	// the SuperViewer's, and everyone's with sign-in off.
 	everything bool
 	caller     casework.Caller
-	readsCases bool
 }
 
 func (s *Server) homeWho(r *http.Request) homeWho {
@@ -224,7 +228,7 @@ func (s *Server) homeWho(r *http.Request) homeWho {
 		w.everything = w.everything || slices.Contains(sess.Roles, roles.SuperViewer)
 	}
 	if c, ok := s.caseworkCaller(r); ok && s.opts.Casework != nil {
-		w.caller, w.readsCases = c, c.MayRead()
+		w.caller, w.ReadsCases = c, c.MayRead()
 		w.Cases = c.Approver
 	}
 	return w
@@ -232,8 +236,8 @@ func (s *Server) homeWho(r *http.Request) homeWho {
 
 // homeProblems gathers everything and makes the rows.
 func (s *Server) homeProblems(r *http.Request, since time.Time) homeAnswer {
-	wait := cmp.Or(s.opts.HomeWait, homeWait)
-	ctx, cancel := context.WithTimeout(r.Context(), wait)
+	wait, began, asked := cmp.Or(s.opts.HomeWait, homeWait), time.Now(), r.Context()
+	ctx, cancel := context.WithTimeout(asked, wait)
 	defer cancel()
 	r = r.WithContext(ctx)
 	now := s.opts.Now().UTC()
@@ -250,7 +254,11 @@ func (s *Server) homeProblems(r *http.Request, since time.Time) homeAnswer {
 		wide[c.id] = asked && all || !asked && who.everything
 	}
 	switch {
-	case !who.everything && len(conns) > 0 && !slices.ContainsFunc(conns, func(c homeConn) bool { return wide[c.id] }):
+	case !who.everything && len(g.wide) > 0 && !slices.ContainsFunc(conns, func(c homeConn) bool { return wide[c.id] }):
+		// Only a cluster that answered says that someone sees some of it:
+		// with none reached, who they are stands.
+		view = homeOfApps
+	case !who.everything && !who.Writes && len(conns) > 0 && len(g.wide) == 0:
 		view = homeOfApps
 	case len(conns) == 1:
 		view = homeOfNamespaces
@@ -275,7 +283,13 @@ func (s *Server) homeProblems(r *http.Request, since time.Time) homeAnswer {
 	if out.Total > homeRows {
 		out.More, out.Problems = out.Total-homeRows, out.Problems[:homeRows]
 	}
-	s.homeBeside(r, &out, g, conns, things, since, now)
+	ctx, done := context.WithTimeout(asked, max(wait-time.Since(began), homeBesideLeast))
+	defer done()
+	r = r.WithContext(ctx)
+	// What is for who sees a whole cluster is, of those whose role does not
+	// say it, for who one of them said it of.
+	sees := who.everything || slices.ContainsFunc(conns, func(c homeConn) bool { return wide[c.id] })
+	s.homeBeside(r, &out, g, conns, things, sees, since, now)
 	out.Unread = foldUnread(g.unread)
 	if !slices.ContainsFunc(out.Unread, func(u homeUnread) bool { return u.What == "anomalies" }) {
 		out.NoWatch = s.homeNoWatch(ctx, conns)
@@ -283,12 +297,17 @@ func (s *Server) homeProblems(r *http.Request, since time.Time) homeAnswer {
 	return out
 }
 
-// homeBeside fills in what stands beside the rows.
-func (s *Server) homeBeside(r *http.Request, out *homeAnswer, g *homeGathered, conns []homeConn, things []home.Thing, since, now time.Time) {
+// homeBeside fills in what stands beside the rows; sees says the person
+// sees the whole of a cluster.
+func (s *Server) homeBeside(r *http.Request, out *homeAnswer, g *homeGathered, conns []homeConn, things []home.Thing, sees bool, since, now time.Time) {
 	if out.View == homeOfApps {
 		s.homeOwnApps(r, out, g, conns, since, now)
 	}
-	out.Coming = g.homeComing(conns, out.View, things, now)
+	of := out.View
+	if !sees {
+		of = homeOfApps
+	}
+	out.Coming = g.homeComing(conns, of, things, now)
 	on := map[string]bool{}
 	for _, t := range things {
 		on[t.ID] = true
@@ -311,18 +330,18 @@ func (s *Server) homeBeside(r *http.Request, out *homeAnswer, g *homeGathered, c
 			out.Quiet.Images = []homeQuietImage{}
 		}
 	}
-	if out.View == homeOfApps {
+	if !sees {
 		return
 	}
 	if since.IsZero() {
 		since = now.Add(-24 * time.Hour)
 	}
 	if g.readsJobs {
-		of := map[string]jobs.View{}
+		byID := map[string]jobs.View{}
 		for _, j := range g.jobs {
-			of[j.ID] = j
+			byID[j.ID] = j
 		}
-		out.Agents = homeAgents(g.runs, of, g.made, g.day, since, out.Total == 0)
+		out.Agents = homeAgents(g.runs, byID, g.made, g.day, since, out.Total == 0)
 	}
 	out.SpentUSD = s.homeSpent(r)
 }
@@ -420,7 +439,7 @@ func (s *Server) gatherHome(r *http.Request, conns []homeConn, who homeWho, sinc
 			g.keep(func() { g.began = open })
 		})
 	}
-	if who.readsCases {
+	if who.ReadsCases {
 		run(func() {
 			list, err := within(ctx, func(ctx context.Context) ([]casework.Brief, error) {
 				return s.opts.Casework.List(ctx, who.caller, casework.Filter{Pending: true})
@@ -646,7 +665,7 @@ func canonical(kind string) string {
 }
 
 // workloadOf is what an object counts as: a pod as its workload, as the
-// Pods tab has it, anything else as itself.
+// Pods tab has it for the person, anything else as itself.
 func (g *homeGathered) workloadOf(cluster string, o home.Object) home.Object {
 	o.Kind = canonical(o.Kind)
 	sc, ok := g.scopes[cluster]
@@ -657,6 +676,10 @@ func (g *homeGathered) workloadOf(cluster string, o home.Object) home.Object {
 	var p struct {
 		OwnerKind string `json:"ownerKind"`
 		OwnerName string `json:"ownerName"`
+	}
+	if ok && sc.filter != nil {
+		// Its owners end where the person's rights do.
+		raw = live.Redact(live.ViewPods, raw, sc.filter)
 	}
 	if !ok || json.Unmarshal(raw, &p) != nil || p.OwnerName == "" || p.OwnerKind == "" || p.OwnerKind == "Node" {
 		return o

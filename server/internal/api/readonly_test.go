@@ -56,7 +56,13 @@ func TestWhatAReadOnlyRoleMaySend(t *testing.T) {
 			t.Errorf("%s %s: %v", c.method, c.path, got)
 		}
 	}
-	if !matchesAny(readOnlyNever, httptest.NewRequest(http.MethodGet, "http://x/api/v1/clusters/dev/sessions/s1/attach", nil)) {
-		t.Error("a session's WebSocket is open to a role that only reads")
+	// However its path is written, as the routes read it.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/clusters/{cluster}/sessions/{id}/attach", func(http.ResponseWriter, *http.Request) {})
+	for _, last := range []string{"attach", "att%61ch", "%61%74%74%61%63%68"} {
+		r := httptest.NewRequest(http.MethodGet, "http://x/api/v1/clusters/dev/sessions/s1/"+last, nil)
+		if _, route := mux.Handler(r); route == "" || !matchesAny(readOnlyNever, r) {
+			t.Errorf("a session's WebSocket is open to a role that only reads, as %s (route %q)", last, route)
+		}
 	}
 }

@@ -358,6 +358,9 @@ func RateAboveHistory(in Input) Result {
 	if inc <= 0 || inc <= pr.MaxHourlyIncrease {
 		return fine("rose by %s in the last hour; at most %s in an hour of its history", number(inc), number(pr.MaxHourlyIncrease))
 	}
+	if r := p.tooSmallHere("above its highest hourly increase by", inc-pr.MaxHourlyIncrease); r != nil {
+		return *r
+	}
 	onset := hour[len(hour)-1].T
 	for i := 1; i < len(hour); i++ {
 		if hour[i].V != hour[i-1].V {
@@ -1171,6 +1174,10 @@ func Arrival(tr Trend, lim Limit, now time.Time) (Span, bool) {
 	at := func(r float64) time.Time { return now.Add(hours(dist / r)) }
 	return Span{From: at(high), To: at(low)}, true
 }
+
+// Central is when a trend reaches a limit at its central slope, from now:
+// what TrendToLimit raises one by. False when it never does.
+func Central(tr Trend, lim Limit, now time.Time) (time.Duration, bool) { return central(tr, lim, now) }
 
 // central is when a trend reaches a limit at its central slope.
 func central(tr Trend, lim Limit, now time.Time) (time.Duration, bool) {

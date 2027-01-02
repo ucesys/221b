@@ -91,4 +91,4 @@ While a step is open, a SuperAdmin's Sherlock can read one more guide with its t
 - explains choices, such as those of step 5 and the choice of step 3, citing this page and the organization's own best-practice pages in Mycroft's wiki (`ask_knowledge`);
 - never touches a secret: it opens the screen and the person types. Pasted into the chat, one is not repeated, and Sherlock says to type it into its field instead.
 
-Once every step is done or dismissed the guide and the tool go. Other people's Sherlock never has it. Its behaviour is tested by three of Sherlock's shipped test cases (`base-sherlock-setup-*`).
+Once every step is done or dismissed `setup_status` goes; the guide can still be read, by other people's Sherlock too, which then says that setting up is a SuperAdmin's work. Its behaviour is tested by three of Sherlock's shipped test cases (`base-sherlock-setup-*`).

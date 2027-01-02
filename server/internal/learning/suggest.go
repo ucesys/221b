@@ -29,12 +29,31 @@ import (
 // move to be a warning of it.
 const leastLead = 10 * time.Minute
 
+// testsOn are the tests that see a catalogue item's movement by its metric's
+// name alone, which is all a signature has of it (the series of an object,
+// summed): of a counter only how fast it grows; no trend to a limit, as a
+// signature knows none (the slow lane watches those); and none of what the
+// name does not say, a node's fullest disk among all its filesystems, or
+// open files, which the store may have under another name, the
+// application's own.
+func testsOn(check string) []string {
+	it, ok := itemOf(check)
+	switch {
+	case !ok || it.AppMetric != "" || it.Key == "node.filesystem":
+		return nil
+	case it.Counter || strings.HasSuffix(it.Metric, "_total"):
+		return []string{firetest.DetectorRateAboveHistory}
+	}
+	return []string{firetest.DetectorRisingFloor, firetest.DetectorNotComingBack, firetest.DetectorLevelShift, firetest.DetectorFlatTop,
+		firetest.DetectorConstantBreak, firetest.DetectorSeasonalDeparture}
+}
+
 // Precursors are the shifts of a fingerprint that began long enough before
-// the problem to warn of it.
+// the problem to warn of it, and that a signature can see.
 func Precursors(f Fingerprint) []Shift {
 	var out []Shift
 	for _, s := range f.Shifts {
-		if f.ProblemBegan.Sub(s.Began) >= leastLead {
+		if f.ProblemBegan.Sub(s.Began) >= leastLead && len(testsOn(s.Check)) > 0 {
 			out = append(out, s)
 		}
 	}
@@ -51,12 +70,14 @@ func whyNotSuggested(c casework.Completed, f Fingerprint) string {
 		return "its RCA does not say when the problem began"
 	case c.RCA.Category == "":
 		return "its RCA has no root-cause category"
+	case !signatures.ProfileTestKind(f.Object.Kind):
+		return fmt.Sprintf("it is about a %s, which no signature's test can judge", f.Object.Kind)
 	}
 	if cat, ok := casework.RCACategoryOf(c.RCA.Category); !ok || !cat.Precursor {
 		return fmt.Sprintf("its root cause is %q, which shows nothing in the metrics beforehand", firstOf(cat.Label, c.RCA.Category))
 	}
 	if len(Precursors(f)) == 0 {
-		return "no metric of its object left its usual level in the hours before the problem began"
+		return "no metric that a signature can watch left its usual level in the hours before the problem began"
 	}
 	return ""
 }
@@ -79,7 +100,6 @@ const SignatureSystem = "This is a run of the Signature suggestions job. You hav
 var testsWords = []struct{ test, says string }{
 	{firetest.DetectorRisingFloor, "the metric's lowest points keep rising, as memory that is never given back does"},
 	{firetest.DetectorNotComingBack, "it rose and did not come back down, as it always did before"},
-	{firetest.DetectorTrendToLimit, "it is on course to reach its limit within a day"},
 	{firetest.DetectorLevelShift, "it moved to another level and stayed there"},
 	{firetest.DetectorRateAboveHistory, "a counter grows faster than it ever did"},
 	{firetest.DetectorFlatTop, "it stays at its highest, or at its limit"},
@@ -145,7 +165,7 @@ func (s *Service) runSuggest(ctx context.Context, env *jobs.RunEnv) (jobs.Outcom
 		return jobs.Outcome{Report: line}, err
 	}
 	// By hand: the last cases that have a precursor and no suggestion.
-	prints, err := s.o.Store.Fingerprints(ctx, "Deployment", "StatefulSet", "DaemonSet", "Node", "PersistentVolumeClaim")
+	prints, err := s.o.Store.Fingerprints(ctx, "Deployment", "StatefulSet", "DaemonSet", "Node")
 	if err != nil {
 		return jobs.Outcome{}, err
 	}
@@ -298,6 +318,7 @@ func suggestTask(instructions, cluster string, c casework.Completed, f Fingerpri
 		if it.LimitText != "" {
 			fmt.Fprintf(&d, "; its limit is %s", it.LimitText)
 		}
+		fmt.Fprintf(&d, "; tests that see it: %s", strings.Join(testsOn(s.Check), ", "))
 		d.WriteString("\n")
 	}
 	var after []string
@@ -324,7 +345,7 @@ func suggestTask(instructions, cluster string, c casework.Completed, f Fingerpri
 		fmt.Fprintf(&b, "- %s: %s\n", o.outcome, o.says)
 	}
 	b.WriteString("\nEnd with exactly one fenced block of JSON, and nothing after it:\n\n```json\n" +
-		`{"suggest": true, "why": "why none, when suggest is false; else empty", "mechanism": "how the metric's movement leads to the outcome, in two to four sentences", "metric": "a metric of the list, as written there", "test": "one of the tests",
+		`{"suggest": true, "why": "why none, when suggest is false; else empty", "mechanism": "how the metric's movement leads to the outcome, in two to four sentences", "metric": "a metric of the list, as written there", "test": "one of the tests that see that metric",
  "id": "area.what-is-seen", "title": "what it sees, in at most ten words", "predicts": "what will happen, in one sentence", "outcome": "one of the outcomes", "within": "8h", "severity": "warning", "checks": ["what a person looks at first", "then"]}` +
 		"\n```\n\n" + `- "id" is lower-case words, an area and a name joined by a dot, such as engine.memory-not-released.
 - "within" is how soon the outcome follows once the test sees the movement, such as 30m, 8h or 2d: at least as long as the warning this case gave.
@@ -369,6 +390,9 @@ func readSuggestion(text string, c casework.Completed, f Fingerprint) (suggestio
 	}
 	if !slices.Contains(firetest.ProfileTestDetectors, a.Test) {
 		return a, "", fmt.Sprintf("%q is not one of the tests", clip(a.Test, 60))
+	}
+	if on := testsOn(Precursors(f)[i].Check); !slices.Contains(on, a.Test) {
+		return a, "", fmt.Sprintf("the test %s cannot see %s: use one of %s", a.Test, a.Metric, strings.Join(on, ", "))
 	}
 	if !slices.ContainsFunc(outcomesWords, func(o struct{ outcome, says string }) bool { return o.outcome == a.Outcome }) {
 		return a, "", fmt.Sprintf("%q is not one of the outcomes", clip(a.Outcome, 60))

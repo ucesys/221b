@@ -26,10 +26,12 @@ import (
 // on that workload.
 //
 // It holds for the general tests of the steady lane only. A signature is
-// never changed without a person; a trend to a limit, a leak, and whatever
-// is within a tenth of its limit are raised as before; and while an
+// never changed without a person; a trend to a limit, a leak, a constant
+// that changed, and whatever is within a tenth of its limit are raised as
+// before; and while an
 // anomaly of the check is open on the workload the adjustment waits, so
-// that it does not end that one.
+// that it does not end that one. What was dismissed as a leak or a
+// changed constant is not counted either, as it would change nothing.
 
 const (
 	// LessSensitiveWithin is how far back the anomalies are looked at.
@@ -62,15 +64,16 @@ type LessSensitive struct {
 
 // Concerns says whether an anomaly is of the check on the object.
 func (x LessSensitive) Concerns(a Anomaly) bool {
-	return x.Cluster == a.Cluster && lessKey(x.Check, x.Object) == lessKey(a.Check, a.Object)
+	return x.Cluster == a.Cluster && lessKey(x.Check, x.Metric, x.Object) == lessKey(a.Check, a.Finding.Metric, a.Object)
 }
 
-// lessKey is a check on an object.
-func lessKey(check string, o firetest.Object) string {
+// lessKey is a check of a metric on an object: a signature's metrics are all
+// of one check.
+func lessKey(check, metric string, o firetest.Object) string {
 	if w := workloadOf(o); w != nil {
 		o = *w
 	}
-	return check + "\x00" + o.Kind + "\x00" + o.Namespace + "\x00" + o.Name
+	return check + "\x00" + metric + "\x00" + o.Kind + "\x00" + o.Namespace + "\x00" + o.Name
 }
 
 // mostlyDismissed says whether the counts make a check less sensitive.
@@ -80,7 +83,7 @@ func mostlyDismissed(dismissed, of int) bool {
 
 func sortLess(out []LessSensitive) {
 	slices.SortFunc(out, func(a, b LessSensitive) int {
-		return cmp.Or(cmp.Compare(a.Check, b.Check), cmp.Compare(a.Object.Namespace, b.Object.Namespace),
+		return cmp.Or(cmp.Compare(a.Check, b.Check), cmp.Compare(a.Metric, b.Metric), cmp.Compare(a.Object.Namespace, b.Object.Namespace),
 			cmp.Compare(a.Object.Name, b.Object.Name), cmp.Compare(a.Object.Kind, b.Object.Kind))
 	})
 }
@@ -99,16 +102,22 @@ func (w *Watch) lessSensitive(ctx context.Context, cluster string, now time.Time
 	}
 	out := make(map[string]LessSensitive, len(list))
 	for _, x := range list {
-		out[lessKey(x.Check, x.Object)] = x
+		out[lessKey(x.Check, x.Metric, x.Object)] = x
 	}
 	return out
+}
+
+// adjusts says whether a test is made less sensitive: of a leak or of a
+// constant that changed, how far it moved is not what counts.
+func adjusts(test string) bool {
+	return test != stats.FindingLeak && test != stats.FindingConstantBreak
 }
 
 // leastHere is the least move a test raises on its input beyond the
 // thresholds': 0 for none.
 func (l *laneLook) leastHere(test string, in stats.Input) float64 {
-	x, ok := l.less[lessKey(in.Check, in.Object)]
-	if !ok || x.Open || test == stats.FindingLeak {
+	x, ok := l.less[lessKey(in.Check, in.Metric, in.Object)]
+	if !ok || x.Open || !adjusts(test) {
 		return 0
 	}
 	if n := len(in.Points); n > 0 && nearLimit(in.Points[n-1].V, in.Limit) {
@@ -126,21 +135,20 @@ func (m *Memory) LessSensitive(_ context.Context, cluster string, since time.Tim
 	}
 	by := map[string]*group{}
 	for _, a := range m.anomalies {
-		if a.Kind != AlertKindAnomaly || a.Cluster != cluster || !a.Confirmed || a.Began.Before(since) {
+		if a.Kind != AlertKindAnomaly || a.Cluster != cluster || !a.Confirmed || a.Began.Before(since) || !adjusts(a.Finding.Kind) {
 			continue
 		}
-		k := lessKey(a.Check, a.Object)
+		k := lessKey(a.Check, a.Finding.Metric, a.Object)
 		g := by[k]
 		if g == nil {
 			o := firetest.Object{Cluster: cluster, Kind: a.Object.Kind, Namespace: a.Object.Namespace, Name: a.Object.Name}
 			if w := workloadOf(a.Object); w != nil {
 				o.Kind, o.Namespace, o.Name = w.Kind, w.Namespace, w.Name
 			}
-			g = &group{x: LessSensitive{Cluster: cluster, Check: a.Check, Object: o}}
+			g = &group{x: LessSensitive{Cluster: cluster, Check: a.Check, Metric: a.Finding.Metric, Object: o}}
 			by[k] = g
 		}
 		g.x.Of++
-		g.x.Metric = max(g.x.Metric, a.Finding.Metric)
 		g.x.Open = g.x.Open || a.Ended == nil
 		if d := a.Dismissed; d != nil && d.ByKind == DismissedByPerson {
 			g.x.Dismissed++
@@ -164,14 +172,14 @@ func (p *PG) LessSensitive(ctx context.Context, cluster string, since time.Time)
 	out := []LessSensitive{}
 	err := p.d.Do(ctx, func(q db.Querier) error {
 		out = out[:0]
-		rows, err := q.Query(ctx, `SELECT x.reason, x.kind, x.namespace, x.name, max(x.metric_name), count(*), count(*) FILTER (WHERE x.is_dismissed),
+		rows, err := q.Query(ctx, `SELECT x.reason, x.kind, x.namespace, x.name, x.metric_name, count(*), count(*) FILTER (WHERE x.is_dismissed),
 				max(x.dismissed_at) FILTER (WHERE x.is_dismissed), percentile_cont(0.5) WITHIN GROUP (ORDER BY x.move) FILTER (WHERE x.is_dismissed), bool_or(x.is_open)
 			FROM (SELECT h.reason, CASE WHEN m.workload_name <> '' THEN m.workload_kind ELSE h.object_kind END AS kind, h.object_namespace AS namespace,
 					CASE WHEN m.workload_name <> '' THEN m.workload_name ELSE h.object_name END AS name, m.metric_name, m.dismissed_at,
 					m.dismissed_at IS NOT NULL AND m.dismissed_by_kind = 'person' AS is_dismissed, abs(m.observed_value - m.baseline_value) AS move, h.ended_at IS NULL AS is_open
 				FROM alert_history h JOIN metric_anomalies m ON m.alert_history_id = h.alert_history_id
-				WHERE h.cluster_id = $1 AND h.alert_kind = 'anomaly' AND m.is_confirmed AND h.began_at >= $2) x
-			GROUP BY x.reason, x.kind, x.namespace, x.name
+				WHERE h.cluster_id = $1 AND h.alert_kind = 'anomaly' AND m.is_confirmed AND m.finding_kind NOT IN ('leak', 'constant-break') AND h.began_at >= $2) x
+			GROUP BY x.reason, x.metric_name, x.kind, x.namespace, x.name
 			HAVING count(*) FILTER (WHERE x.is_dismissed) >= $3`, cluster, since.UTC(), LessSensitiveLeast)
 		if err != nil {
 			return err

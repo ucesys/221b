@@ -2,6 +2,7 @@ package sherlock
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -257,7 +258,13 @@ type Client struct {
 	// Provider returns the provider in force; nil is the Claude API at
 	// BaseURL.
 	Provider func() Provider
-	HTTP     *http.Client
+	// HTTP's own Timeout is of the whole answer, however it streams: it
+	// must leave room for the longest (LongMaxTokens). Quiet ends one that
+	// stopped.
+	HTTP *http.Client
+	// Quiet is how long the API may send nothing, before its answer begins
+	// or within it; 0 is QuietFor.
+	Quiet time.Duration
 	// Retries is how many times a retryable failure before any output is
 	// tried again.
 	Retries int
@@ -442,7 +449,46 @@ func (c *Client) Stream(ctx context.Context, req Request, onDelta func(Delta)) (
 // reader reads a provider's streamed answer.
 type reader func(r io.Reader, onDelta func(Delta)) (Response, bool, error)
 
-func (c *Client) once(ctx context.Context, p Provider, req Request, onDelta func(Delta)) (Response, bool, error) {
+// What an answer may take: AnswerFor in all, QuietFor with nothing sent. A
+// model that thinks sends events all the while.
+const (
+	AnswerFor = time.Hour
+	QuietFor  = 5 * time.Minute
+)
+
+// NewHTTPClient is the client that an API's answers are read with.
+func NewHTTPClient() *http.Client { return &http.Client{Timeout: AnswerFor} }
+
+// noisy is a body that says when something of it came.
+type noisy struct {
+	io.Reader
+	heard func()
+}
+
+func (n noisy) Read(b []byte) (int, error) {
+	k, err := n.Reader.Read(b)
+	if k > 0 {
+		n.heard()
+	}
+	return k, err
+}
+
+func (c *Client) once(ctx context.Context, p Provider, req Request, onDelta func(Delta)) (resp Response, started bool, err error) {
+	quiet := cmp.Or(c.Quiet, QuietFor)
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	silent := fmt.Errorf("%s sent nothing for %s", p.Name(), quiet)
+	timer := time.AfterFunc(quiet, func() { cancel(silent) })
+	defer timer.Stop()
+	defer func() {
+		if err != nil && context.Cause(ctx) == silent {
+			err = silent
+		}
+	}()
+	return c.answer(ctx, p, req, onDelta, func() { timer.Reset(quiet) })
+}
+
+func (c *Client) answer(ctx context.Context, p Provider, req Request, onDelta func(Delta), heard func()) (Response, bool, error) {
 	var (
 		addr string
 		body []byte
@@ -518,7 +564,8 @@ func (c *Client) once(ctx context.Context, p Provider, req Request, onDelta func
 			bytes.Contains(body, []byte(`"chat_template_kwargs"`)) && bytes.Contains(b, []byte("chat_template_kwargs"))
 		return Response{}, false, e
 	}
-	out, started, err := read(res.Body, onDelta)
+	heard()
+	out, started, err := read(noisy{res.Body, heard}, onDelta)
 	var ae *APIError
 	if errors.As(err, &ae) && ae.Provider == "" {
 		ae.Provider = p.Name()

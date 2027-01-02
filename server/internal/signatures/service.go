@@ -252,7 +252,10 @@ func (e Entry) ScoresPoorly() bool {
 	if c.Followed+c.Prevented+c.NotFollowed < poorFrom || c.NotFollowed <= c.Followed+c.Prevented {
 		return false
 	}
-	return e.Signature.ReviewedAt == nil || c.NotFollowed-e.Signature.ReviewedNotFollowed >= poorAgain
+	// What was kept was the score of the version then in effect: a version
+	// made since is judged anew, each having its own counts.
+	kept := e.Signature.ReviewedAt
+	return kept == nil || e.Scored().CreatedAt.After(*kept) || c.NotFollowed < e.Signature.ReviewedNotFollowed || c.NotFollowed-e.Signature.ReviewedNotFollowed >= poorAgain
 }
 
 // KeepScore records that a SuperAdmin looked at a signature's score and

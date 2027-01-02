@@ -810,12 +810,16 @@ func (s *Service) handOver(ctx context.Context, from *Agent, q Question, r *run,
 	if res.Err != nil {
 		return ToolResult{Text: fmt.Sprintf("%s could not finish: %s\nWhat it had so far:\n%s", to.Name, res.Err, res.Text), Error: true}
 	}
-	text = fmt.Sprintf("%s answered (%s):\n%s", to.Name, to.Model, res.Text)
+	help := ""
 	if marked && strings.TrimSpace(res.Text) != "" {
-		text += passOnHelp(h.ID)
+		// Before the report: what a long one is cut of is its end.
+		help = passOnHelp(h.ID)
 	}
-	return ToolResult{Text: text}
+	return ToolResult{Text: fmt.Sprintf("%s answered (%s):%s\n%s", to.Name, to.Model, help, res.Text)}
 }
+
+// errRefused is a reply that the model's own safety check stopped.
+var errRefused = errors.New("the model's safety check stopped its reply")
 
 // RunResult is what an agent's run on its own came to.
 type RunResult struct {
@@ -1026,7 +1030,7 @@ func (s *Service) loop(ctx context.Context, a *Agent, q Question, task string, r
 			case "max_tokens":
 				out.Text = strings.TrimSpace(out.Text + "\n\n(The answer was cut off at its length limit.)")
 			case "refusal":
-				out.Err = errors.New("the model's safety check stopped its reply")
+				out.Err = errRefused
 			}
 			return out
 		}

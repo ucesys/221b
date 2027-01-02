@@ -2,6 +2,7 @@ package views_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -44,5 +45,33 @@ func TestANamespaceCountsPodsWithoutProbesAndFixedTags(t *testing.T) {
 	brief, _ := views.BuildPolicyBrief(src, "ns:gaps", now)
 	if b := brief.(views.PolicyNSBrief); b.NoProbes != nil || b.LooseTags != nil {
 		t.Errorf("the page's row carries them: %+v", b.PolicyNSRow)
+	}
+}
+
+// A Deployment is named by the ReplicaSet between it and its pods, and a
+// CronJob by its Job: who may not list those is told how many pods, and not
+// whose they are.
+func TestAGapNamesNoOwnerThatAPodWouldNot(t *testing.T) {
+	gap := func() *views.PodGap {
+		return &views.PodGap{Pods: 4, Workloads: []string{"Deployment/web", "StatefulSet/db", "CronJob/nightly", "Pod/one"}}
+	}
+	for _, c := range []struct {
+		may  []string
+		want []string
+	}{
+		{[]string{"replicasets", "jobs"}, []string{"Deployment/web", "StatefulSet/db", "CronJob/nightly", "Pod/one"}},
+		{[]string{"jobs"}, []string{"StatefulSet/db", "CronJob/nightly", "Pod/one"}},
+		{[]string{"replicasets"}, []string{"Deployment/web", "StatefulSet/db", "Pod/one"}},
+		{nil, []string{"StatefulSet/db", "Pod/one"}},
+	} {
+		r := views.PolicyNSRow{NoProbes: gap(), LooseTags: gap()}
+		r.Cut(func(resource string) bool {
+			return resource != "replicasets" && resource != "jobs" || slices.Contains(c.may, resource)
+		})
+		for _, g := range []*views.PodGap{r.NoProbes, r.LooseTags} {
+			if g.Pods != 4 || !reflect.DeepEqual(g.Workloads, c.want) {
+				t.Errorf("with %v: %+v", c.may, g)
+			}
+		}
 	}
 }

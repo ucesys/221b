@@ -1026,6 +1026,10 @@ func (s *Service) answer(ctx context.Context, c *Conversation, ans *Msg, q Quest
 				ans.Text = strings.TrimSpace(ans.Text) + "\n\n(The answer was cut off at its length limit.)"
 			}
 			c.mu.Unlock()
+			if resp.StopReason == "refusal" {
+				end("failed", errRefused.Error())
+				return
+			}
 			end("done", "")
 			return
 		}

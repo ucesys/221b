@@ -365,12 +365,16 @@ function Shell() {
       const away = popped
       if (!away && (over || dock.mode === 'min')) setDock({ ...dock, mode: over ? 'max' : 'open', pane: 'sherlock' })
       else if (!away) setDock({ ...dock, pane: 'sherlock' })
-      askContext()
+      return askContext()
         .then((ctx) => askSherlock(on, q, { ...ctx, view: withAbout(ctx.view, about) }))
         .then(() => {
           if (away) focusPopup()
+          return true
         })
-        .catch((e: unknown) => setToast(e instanceof Error ? e.message : String(e)))
+        .catch((e: unknown) => {
+          setToast(e instanceof Error ? e.message : String(e))
+          return false
+        })
     },
     /** Puts a question in the box, for the person to send. */
     fill: (text: string) => {

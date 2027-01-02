@@ -47,7 +47,7 @@ func TestAnAnswerHoldsTheReportItPassedOn(t *testing.T) {
 		return Agent{ID: SherlockID, Name: "Sherlock", Model: "claude-opus-5-5", Roster: []RosterEntry{{ID: "troubleshooter"}}}, nil
 	}
 	const want = "The Troubleshooter found:\n\n" + report + "\n\nWant the commands?"
-	const told = "To give this report as it stands, write {{report 1}} on a line of its own."
+	const told = "(To give this report as it stands, write {{report 1}} on a line of its own.)"
 	service := func(t *testing.T, rounds ...scriptedRound) (*Service, func() []string) {
 		srv, sent := scriptedModelSent(t, rounds...)
 		t.Cleanup(srv.Close)
@@ -66,8 +66,13 @@ func TestAnAnswerHoldsTheReportItPassedOn(t *testing.T) {
 		if got := m[len(m)-1]; got.Text != want || got.Status != "done" || len(got.Hands) != 1 || got.Hands[0].Text != report {
 			t.Errorf("the answer kept: %q (%s, %d hands)", got.Text, got.Status, len(got.Hands))
 		}
-		if b := sent(); len(b) != 3 || !strings.Contains(b[2], told) {
-			t.Errorf("Sherlock is not told the mark in %d requests", len(b))
+		b := sent()
+		if len(b) != 3 || !strings.Contains(b[2], told) {
+			t.Fatalf("Sherlock is not told the mark in %d requests", len(b))
+		}
+		// Before the report, which is cut at its end when it is long.
+		if strings.Index(b[2], told) > strings.Index(b[2], "The volume data-0 is full") {
+			t.Error("the mark stands after the report")
 		}
 	})
 	t.Run("in a run on its own", func(t *testing.T) {

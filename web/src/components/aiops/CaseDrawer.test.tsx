@@ -379,6 +379,32 @@ describe('one drawer for every case (CU-09, CU-10)', () => {
     expect(screen.getByTestId('case-rca-began').textContent).toContain('2:25')
   })
 
+  it('lets the year be typed over, and sends no moment until it is whole', async () => {
+    vi.mocked(api.fetchCase).mockResolvedValue(kase({ rcaRequired: true }))
+    vi.mocked(api.fixCase).mockResolvedValue(kase({ status: 'closed', outcome: 'fix', pending: false }))
+    render(<CaseDrawer id="12" onClose={() => undefined} onToast={() => undefined} />)
+    await closeAs('fix')
+    const field = screen.getByTestId('case-rca-began') as HTMLInputElement
+    const type = (value: string) => fireEvent.change(field, { target: { value } })
+    type('2025-11-03T02:25')
+    for (const year of ['0002', '0020', '0202', '2026']) {
+      type(`${year}-11-03T02:25`)
+      expect(field.value).toBe(`${year}-11-03T02:25`)
+    }
+    // Left half-way, it shows what is kept: nothing.
+    type('0202-11-03T02:25')
+    fireEvent.blur(field)
+    expect(field.value).toBe('')
+    type('2026-11-03T02:25')
+    fireEvent.blur(field)
+    expect(field.value).toBe('2026-11-03T02:25')
+    fireEvent.change(screen.getByTestId('case-fix-text'), { target: { value: 'Rolled back.' } })
+    fireEvent.change(screen.getByTestId('case-rca-cause'), { target: { value: 'A leak.' } })
+    fireEvent.click(screen.getByTestId('case-fix-save'))
+    await waitFor(() => expect(api.fixCase).toHaveBeenCalled())
+    expect(vi.mocked(api.fixCase).mock.calls.at(-1)![2]!.began).toBe(new Date(2026, 10, 3, 2, 25).toISOString())
+  })
+
   it('closes an agent-found case as fixed without validation when the person ticks it (CF-109)', async () => {
     // A case a person opened waits for no run: the option is not offered.
     vi.mocked(api.fetchCase).mockResolvedValue(kase({ allowedOutcomes: HUMAN }))

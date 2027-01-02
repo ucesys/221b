@@ -102,3 +102,18 @@ func TestCheckCommandSaysWhatWatsonRunsPT28(t *testing.T) {
 		}
 	}
 }
+
+// A reply that the model's safety check stopped is a failed answer in a
+// conversation too, and not an empty one that reads as finished.
+func TestARefusedReplyFailsInAConversation(t *testing.T) {
+	s := New(Options{Client: endsWith(t, "", "refusal")})
+	k := Key{Session: "s1", Cluster: "local"}
+	if _, err := s.Ask(Question{Key: k, Text: "Is web up?", Cluster: "local", Tools: stubTools{}}); err != nil {
+		t.Fatal(err)
+	}
+	s.Wait()
+	m := s.Conversation(k).View().Messages
+	if got := m[len(m)-1]; got.Status != "failed" || !strings.Contains(got.Error, "safety check") {
+		t.Errorf("it ended %s: %q (%s)", got.Status, got.Text, got.Error)
+	}
+}

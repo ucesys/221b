@@ -894,6 +894,10 @@ func (s *Server) sessionAttach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	watch := strings.HasSuffix(r.URL.Path, "/watch")
+	if !watch && s.onlyReads(r) {
+		jsonError(w, http.StatusForbidden, readOnlyRefusal)
+		return
+	}
 	if !auth.SameSite(r) {
 		jsonError(w, http.StatusForbidden, "this can only be done from the console itself")
 		return

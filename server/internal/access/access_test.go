@@ -218,3 +218,31 @@ func TestOtherKindsAreAskedByNamespaceOnlyWhereItMatters(t *testing.T) {
 		}
 	}
 }
+
+// What is kept by a version (Home's windows of changes) must not be read
+// with the rights of another time: an access made again after a Sweep, for
+// a person whose rights were taken away meanwhile, has none it had before.
+func TestAVersionIsNeverHadAgain(t *testing.T) {
+	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
+	c := &checker{}
+	cache := access.NewCache(access.Options{TTL: time.Minute, Now: func() time.Time { return now }})
+	dev := kube.Person{User: "dev@corp.example"}
+	pairs := []access.Pair{{Resource: "pods", Namespace: "web"}}
+	seen := map[uint64]bool{}
+	for range 3 {
+		a := cache.For("local", c, dev)
+		if seen[a.Version()] {
+			t.Fatalf("version %d again", a.Version())
+		}
+		seen[a.Version()] = true
+		if _, err := a.Prepare(context.Background(), pairs, 0); err != nil {
+			t.Fatal(err)
+		}
+		if seen[a.Version()] {
+			t.Fatalf("version %d again, after other answers", a.Version())
+		}
+		seen[a.Version()] = true
+		now = now.Add(2 * time.Hour)
+		cache.Sweep(time.Hour)
+	}
+}

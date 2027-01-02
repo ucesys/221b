@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ucesys/221b/server/internal/metrics"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -450,6 +453,114 @@ func TestHomeWaitsForNoSource(t *testing.T) {
 	}
 	if fmt.Sprint(rowTitles(out.Attention)) != "[n2 stopped reporting]" {
 		t.Errorf("the rest: %q", rowTitles(out.Attention))
+	}
+}
+
+// What stands beside the rows has time of its own: with a source of the
+// rows that hangs, who has some namespaces still has their apps.
+func TestHomesAppsDoNotWaitForTheRows(t *testing.T) {
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	w := newHomeWorld(t, webOnly, func(o *Options) {
+		o.HomeWait, o.AlertHistory = time.Second, hungHistory{done: done}
+	})
+	a, body := askHome(t, signIn(t, w.srv, "adam"), w.srv.URL)
+	if a.View != homeOfApps || a.Apps == nil || a.Apps.Total == 0 || slices.Contains(unreadOf(a), "apps") {
+		t.Errorf("Adam's apps: %+v, not read %+v\n%s", a.Apps, a.Unread, body)
+	}
+}
+
+// With no cluster reached, nobody is taken for who has some apps only,
+// but for a role that only reads; and what is for who sees a whole cluster
+// is for nobody.
+func TestHomeOfNoClusterReached(t *testing.T) {
+	w := newHomeWorld(t, webOnly)
+	w.local.SetInfo(func(i *kube.Info) {
+		i.State, i.Message, i.Since = kube.StateDisconnected, "connection refused", time.Now().UTC()
+	})
+	for who, want := range map[string]string{"sam": homeOfNamespaces, "sue": homeOfNamespaces, "adam": homeOfNamespaces, "vera": homeOfApps} {
+		a, _ := askHome(t, signIn(t, w.srv, who), w.srv.URL)
+		if a.View != want {
+			t.Errorf("%s has %s, want %s", who, a.View, want)
+		}
+		if who == "adam" && (len(a.Agents) != 0 || a.SpentUSD != nil) {
+			t.Errorf("what the agents did is told to Adam: %+v %v", a.Agents, a.SpentUSD)
+		}
+	}
+}
+
+// A pod counts as its workload for who may follow it there: a Deployment is
+// known by its ReplicaSet, and who may not list those has the pod itself.
+func TestHomeNamesNoOwnerThatThePodsTabWouldNot(t *testing.T) {
+	row := func(deny map[string]bool, who string) home.Problem {
+		t.Helper()
+		w := newHomeWorld(t, deny)
+		w.local.Put(&appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "shop-7d9f8c6b5", Namespace: "web", OwnerReferences: []metav1.OwnerReference{{Kind: "Deployment", Name: "shop", Controller: ptrBool(true)}}}})
+		p := samplePod("web", "shop-7d9f8c6b5-abcde", "n1")
+		p.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "shop-7d9f8c6b5", Controller: ptrBool(true)}}
+		w.local.Put(p)
+		// The pods' rows are kept while somebody shows them.
+		sub, _, _ := w.store.Subscribe([]string{live.ViewPods}, nil)
+		defer w.store.Unsubscribe(sub)
+		w.crash("web", "shop-7d9f8c6b5-abcde")
+		a, body := askHome(t, signIn(t, w.srv, who), w.srv.URL)
+		for _, x := range a.Problems {
+			if strings.Contains(x.Key+x.LeadKey, "shop-7d9f8c6b5-abcde") {
+				return x
+			}
+		}
+		t.Fatalf("no row: %s", body)
+		return home.Problem{}
+	}
+	deny := map[string]bool{"replicasets/": true, "replicasets/web": true}
+	for k := range webOnly {
+		deny[k] = true
+	}
+	if b, _ := json.Marshal(row(deny, "adam")); strings.Contains(string(b), `"Deployment"`) {
+		t.Errorf("who may not list ReplicaSets is told the Deployment: %s", b)
+	}
+	if b, _ := json.Marshal(row(nil, "sam")); !strings.Contains(string(b), `"Deployment"`) {
+		t.Errorf("a SuperAdmin is not: %s", b)
+	}
+	if b, _ := json.Marshal(row(webOnly, "adam")); !strings.Contains(string(b), `"Deployment"`) {
+		t.Errorf("who may is not: %s", b)
+	}
+}
+
+// brokenSources is a console whose metrics sources cannot be read now.
+type brokenSources struct {
+	metrics.Repo
+	down *atomic.Bool
+}
+
+func (b brokenSources) Get(ctx context.Context, cluster string) (metrics.Source, bool, error) {
+	if b.down.Load() {
+		return metrics.Source{}, false, errors.New("the database is restarting")
+	}
+	return b.Repo.Get(ctx, cluster)
+}
+
+// A day read while the cluster's store could not be is said to be partly
+// read, and read again: it is no day with no such changes.
+func TestHomesDayIsReadAgainAfterItsStoreFailed(t *testing.T) {
+	var local *source
+	var clk *ownClock
+	var down atomic.Bool
+	down.Store(true)
+	srv, c, l := ownSetup(t, nil, 0, func(o *Options) {
+		o.Timeline = actsTimeline(o.Now, func() *source { return local }, func() time.Time { return clk.now() }, func(time.Time) {})
+		o.Metrics = metrics.New(metrics.Options{Enabled: true, Repo: brokenSources{metrics.NewMemoryRepo(), &down}})
+	})
+	local, clk = l, c
+	clk.set(leakDayZero.Add(30 * time.Minute))
+	admin := signIn(t, srv, "ops@corp.example")
+	if a := askDay(t, admin, srv.URL, ""); !slices.ContainsFunc(a.Cut, func(s string) bool { return strings.Contains(s, "the database is restarting") }) {
+		t.Errorf("it is not said: %+v", a.Cut)
+	}
+	down.Store(false)
+	clk.set(leakDayZero.Add(40 * time.Minute))
+	if a := askDay(t, admin, srv.URL, ""); slices.ContainsFunc(a.Cut, func(s string) bool { return strings.Contains(s, "store") }) {
+		t.Errorf("once it is back: %+v", a.Cut)
 	}
 }
 

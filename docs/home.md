@@ -151,7 +151,7 @@ The first line that fits gives the row its button:
 | A request that waits for their approval | **Review run**, **script**, **command** or **change** | *Waits for your approval*, and for how long |
 | A cluster that cannot be reached, for a SuperAdmin | **Check connection** | since when |
 | The case is theirs, a person reported it, and nobody has replied | **Reply** | *A reply is due by 06:04*, or *The reply is 1 hour late* |
-| Nobody has the case | **Take it** | *Nobody has it*, and when the first response is due or how late it is |
+| Nobody has the case | **Take it** | *Nobody has it*, or *Nobody has C-13* where somebody has another case of the row, and when the first response is due or how late it is |
 | There is no case, and an alert started the row | **Take it** | *No case yet*, *221B opens one at 07:05* |
 | There is no case, and an anomaly started it | **Decide** | *Wiggins says: keep watching*, or *Waits for a decision* |
 | The case is theirs, and an analysis suggests a fix | **See the fix** | *A fix is suggested* |
@@ -159,7 +159,7 @@ The first line that fits gives the row its button:
 
 Someone who only reads (a Viewer, a SuperViewer) always gets *Open*, which leads to the case, the alert or the anomaly. Only the first row's button is filled.
 
-**Take it** gives the case to the person, as *Assignee: Me* does in the case's drawer. Where there is no case it opens one from the alert first, as *New Case* on Alerts does; for nodes that went down together, one for each. It is one click, it is audited, and it can be undone in the case.
+**Take it** gives the case to the person, as *Assignee: Me* does in the case's drawer. Where there is no case it opens one from the alert first, as *New Case* on Alerts does; for nodes that went down together, one for each. What of it could not be done is said on the row, and the rest is done. It is one click, it is audited, and it can be undone in the case.
 
 ### An opened row
 
@@ -239,7 +239,7 @@ When no row is left, *When you have time* takes the list's place: up to three ca
 | --- | --- |
 | AI is off, or has no provider | The rows, their order and their steps are the same. *Likely cause* is left out. |
 | No cluster has a metrics source | One line at the end of the list: *Nothing watches for anomalies: no cluster has a metrics source.* A link to set one, for a SuperAdmin. |
-| A cluster cannot be reached | What was last seen of it is not listed. Its line says since when, and its bars are hollow from then. |
+| A cluster cannot be reached | What was last seen of it is not listed. Its line says since when, and its bars are hollow from then. Where none can be reached, the page of someone who may change something is not made one of their apps alone: what they may see is not known. |
 | A cluster's Prometheus does not answer | Said on that cluster's line: *Prometheus does not answer, so its alerts and anomalies are not here.* |
 | The cases or the approvals cannot be read | Said at the top of the list. |
 | No cluster is connected | As today: how to add one. |
@@ -436,7 +436,7 @@ Chosen while writing this down, and his to overrule:
 | HM-08 | 2 | What was last seen of a cluster that cannot be reached is not listed. The cluster is a row on production and staging, and the heading does not say *All quiet*. | Go test: after the connection is lost its alerts are not in the answer. It fails on `5d1c9494`. |
 | HM-09 | 2 | A row with no case says when 221B will open one, from the safety net's own clock (CF-78). | Go test: the time; none when the option is 0, when a case covers the alert, or when a diagnosis concluded on it. |
 | HM-10 | 2 | Each person sees what [Who sees what](#who-sees-what) says, and no name of anything they may not list, in a row, a count, a moment or a line. | Go tests by role, searching the whole answer for the other namespaces' names. |
-| HM-11 | 2 | No source holds the page up beyond 3 seconds, and what was not read is named. | Go test with a store that never answers; the database taken away (`away_test.go`) still gives a home page; 2,000 things tied in under 20 ms. |
+| HM-11 | 2 | No source of the rows holds the page up beyond 3 seconds, and what stands beside them has the rest of that time, one second at least; what was not read is named. | Go test with a store that never answers; the database taken away (`away_test.go`) still gives a home page; 2,000 things tied in under 20 ms. |
 | HM-12 | 3 | The heading and the line under it are as [the table](#the-heading) says. | Vitest for each line; browser test on the simulator. |
 | HM-13 | 3 | An opened row shows what happened in order, three facts with who says each, its links, and why it is one problem. A case is read when its row opens. | Vitest for each kind of row, and with AI off; browser test: opening a row asks for its case once. |
 | HM-14 | 3 | *Take it* gives the case to the person, opening one from the alert where there is none. | Browser test: on a crash-looping pod, one click opens a case that is theirs, and the row stays open. |

@@ -3,7 +3,7 @@ import { createCase, updateCase, type CaseRef } from '../../api/casework'
 import { envOf } from '../../api/clusters'
 import type { HomeMoment, HomeProblem } from '../../api/home'
 import { fmtTs } from '../../lib/format'
-import { caseLink, caseWords, countsText, itemObjectLink, markOf, momentText, objectWords, rowTimeline, stepLabel, stepWhen, thingLink, whyOne } from '../../lib/home'
+import { caseLink, caseWords, countsText, itemObjectLink, leadId, markOf, momentText, objectWords, rowTimeline, stepLabel, stepWhen, thingLink, whyOne } from '../../lib/home'
 import { stayLink } from '../../lib/peek'
 import { caseOpenedToast, showToast } from '../../lib/toast'
 import { HomeFacts } from './HomeFacts'
@@ -56,28 +56,54 @@ function Chain({ p, now }: { p: HomeProblem; now: number }) {
   )
 }
 
+const errWords = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** What Take it did: the cases that are the person's now, and what it could not do, each with why. */
+export interface Taken {
+  done: { id: string; opened?: CaseRef }[]
+  failed: string[]
+}
+
 /**
  * Gives the row's problem to the person (HM-14): its cases that nobody
- * has, or one opened from each of its alerts first, as New case on Alerts
- * does. A case that was opened and could not be given stays: the row says
- * then that nobody has it.
+ * has, and one opened from each of its alerts that no case covers, as New
+ * case on Alerts does. What fails stops none of the others. A case that
+ * was opened and could not be given stays: the row says then that nobody
+ * has it.
  */
-export async function takeIt(p: Pick<HomeProblem, 'step'>): Promise<{ id: string; opened?: CaseRef }[]> {
-  const done: { id: string; opened?: CaseRef }[] = []
+export async function takeIt(p: Pick<HomeProblem, 'step'>): Promise<Taken> {
+  const out: Taken = { done: [], failed: [] }
   for (const id of p.step.cases ?? []) {
-    await updateCase(id, { assignee: { id: 'me' } })
-    done.push({ id })
+    try {
+      await updateCase(id, { assignee: { id: 'me' } })
+      out.done.push({ id })
+    } catch (e) {
+      out.failed.push(`${id} could not be given to you: ${errWords(e)}`)
+    }
   }
-  for (const alert of p.step.cases?.length ? [] : (p.step.alerts ?? [])) {
-    const c = await createCase({ fromAlert: alert })
+  for (const alert of p.step.alerts ?? []) {
+    let c: CaseRef
+    try {
+      c = await createCase({ fromAlert: alert })
+    } catch (e) {
+      out.failed.push(`No case could be opened for ${alert.object?.split('/').pop() || alert.name}: ${errWords(e)}`)
+      continue
+    }
     try {
       await updateCase(c.id, { assignee: { id: 'me' } })
+      out.done.push({ id: c.id, opened: c })
     } catch (e) {
-      throw new Error(`${c.id} is opened, but it could not be given to you: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
+      out.failed.push(`${c.id} is opened, but it could not be given to you: ${errWords(e)}`)
     }
-    done.push({ id: c.id, opened: c })
   }
-  return done
+  return out
+}
+
+/** What the button will do, for its tip. */
+function takeTip(s: HomeProblem['step']): string {
+  const n = s.alerts?.length ?? 0
+  if (!s.cases?.length) return n > 1 ? `Opens a case from each of ${n} alerts, and assigns them to you` : 'Opens a case from the alert, and assigns it to you'
+  return `Assigns ${s.cases.join(' and ')} to you${n ? `, and opens a case from ${n === 1 ? 'the alert that has' : `each of the ${n} alerts that have`} none` : ''}`
 }
 
 interface Props {
@@ -90,7 +116,8 @@ interface Props {
   ai: boolean
   mayAct: boolean
   now: number
-  onChanged: () => void
+  /** Reads the page again; done once it was read. */
+  onChanged: () => void | Promise<void>
   onAsk?: (p: HomeProblem) => void
 }
 
@@ -109,19 +136,17 @@ export function HomeRow({ p, open, onToggle, first, ai, mayAct, now, onChanged, 
   const take = async () => {
     setBusy(true)
     setErr('')
-    try {
-      const done = await takeIt(p)
-      const opened = done.find((d) => d.opened)?.opened
-      if (opened && done.length === 1) showToast(caseOpenedToast(opened, 'and it is yours'))
-      else showToast({ text: `${done.map((d) => d.id).join(', ')} ${done.length === 1 ? 'is' : 'are'} yours.` })
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-      // The button is a link after it: the focus goes to the row, which stays.
-      document.getElementById(uid + '-title')?.focus({ preventScroll: true })
-      onChanged()
-    }
+    const { done, failed } = await takeIt(p)
+    const opened = done.find((d) => d.opened)?.opened
+    if (opened && done.length === 1) showToast(caseOpenedToast(opened, 'and it is yours'))
+    else if (done.length) showToast({ text: `${done.map((d) => d.id).join(', ')} ${done.length === 1 ? 'is' : 'are'} yours.` })
+    setErr(failed.join('; '))
+    // The button is a link after it: the focus goes to the row, which stays.
+    document.getElementById(uid + '-title')?.focus({ preventScroll: true })
+    // What the row offers is out of date until it was read again: pressed
+    // before that, it would open a second case.
+    await onChanged()
+    setBusy(false)
   }
   const button = {
     className: 'rk-btn rk-hm-step',
@@ -160,7 +185,7 @@ export function HomeRow({ p, open, onToggle, first, ai, mayAct, now, onChanged, 
                 </span>
               ))}
               {!p.cases?.length && p.ref && p.lead !== 'request' && (
-                <a className="rk-mono" {...thingLink({ kind: p.lead, id: p.key, ref: p.ref })} data-testid="home-row-ref">
+                <a className="rk-mono" {...thingLink({ kind: p.lead, id: leadId(p), ref: p.ref })} data-testid="home-row-ref">
                   {p.ref}
                 </a>
               )}
@@ -207,7 +232,7 @@ export function HomeRow({ p, open, onToggle, first, ai, mayAct, now, onChanged, 
           )}
         </div>
         {p.step.do === 'take' ? (
-          <button type="button" {...button} disabled={busy} onClick={() => void take()} title={p.step.cases?.length ? `Assigns ${p.step.cases.join(' and ')} to you` : 'Opens a case from the alert, and assigns it to you'}>
+          <button type="button" {...button} disabled={busy} onClick={() => void take()} title={takeTip(p.step)}>
             {stepLabel(p.step)}
           </button>
         ) : (

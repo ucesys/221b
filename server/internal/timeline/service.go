@@ -621,7 +621,7 @@ func (b *building) anomalies(ctx context.Context) {
 		link := "#/observability/timeline/" + url.PathEscape(a.ID)
 		f := a.Finding
 		if !f.Onset.IsZero() && !f.Onset.Before(b.req.From) && !f.Onset.After(b.req.To) && (a.Kind == lestrade.AlertKindTrend || f.Kind != "") {
-			b.add(Event{At: f.Onset.UTC(), Kind: KindMetric, Text: onsetText(f, o), Source: SourcePrometheus, Link: link, Ref: a.ID, Object: o})
+			b.add(Event{At: f.Onset.UTC(), Kind: KindMetric, Text: onsetText(f, o), Source: SourcePrometheus, Link: link, Ref: a.ID, Object: o, Metric: f.Metric})
 		}
 		if !a.Began.Before(b.req.From) && !a.Began.After(b.req.To) {
 			kind, text := KindAnomaly, named("Anomaly", a.Number)+": "+strings.TrimSuffix(cmp.Or(a.Sentence, f.Detail, a.Check), ".")
@@ -629,7 +629,7 @@ func (b *building) anomalies(ctx context.Context) {
 				kind, text = KindTrend, trendText(a)
 			}
 			sev, word := RiskSeverity(a.Risk.Level, a.Severity)
-			b.add(Event{At: a.Began.UTC(), Kind: kind, Text: text, Source: SourceObservability, Link: link, Ref: a.ID, Object: o, Severity: sev, SeverityWord: word})
+			b.add(Event{At: a.Began.UTC(), Kind: kind, Text: text, Source: SourceObservability, Link: link, Ref: a.ID, Object: o, Severity: sev, SeverityWord: word, Metric: f.Metric})
 		}
 		if !f.Onset.IsZero() {
 			if b.findings == nil {

@@ -41,6 +41,9 @@ type Options struct {
 	// (lestrade.ErrNoSource for none), and Cache is its cluster's cache.
 	Querier func(ctx context.Context, cluster string) (firetest.Querier, time.Duration, error)
 	Cache   func(cluster string) platform.Source
+	// HideAppMetrics says whether an application's own metrics are kept
+	// from AI (sherlocktools.HideAppMetricsOption); nil is no.
+	HideAppMetrics func(ctx context.Context) bool
 	// Fire starts the jobs an event starts (jobs.Service.Fire).
 	Fire   func(ev jobs.Event) int
 	Now    func() time.Time

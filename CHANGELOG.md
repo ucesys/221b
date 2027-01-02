@@ -69,7 +69,7 @@ What changed in each release of 221B, for people who use it and people who insta
 - **The evaluation's report says all that a run cost**: the agents Sherlock handed work to and the tasks in the console count too, as they always did in the console's own limits. Three of the agents' own test cases were wrong and are corrected, and a test that expects a refusal also reads one written with a curly apostrophe (*can’t*, *won’t*).
 - **A save of an application's values stops checking after 20 seconds**: the values are checked again with each saved command, which could take minutes for a very large file with thousands of credentials. The save is then refused, with what to do.
 - **Administration › AI › Issues saves only what was changed there**, so it no longer puts back a setting that someone else changed meanwhile.
-- **With *Hide application metrics from AI* on, an anomaly on open files goes to Wiggins, to a diagnosis and to Sherlock's list of anomalies without its figures**: they may be read from the application's own `process_open_fds`.
+- **With *Hide application metrics from AI* on, an anomaly on open files goes to Wiggins, to a diagnosis, to a case, and to Sherlock's list of anomalies and its timeline of an incident without its figures**: they may be read from the application's own `process_open_fds`.
 - **Sherlock's *describe_metric* finds the open files of an application that publishes its own count**, and says which metric it read.
 - **How long a leak has climbed reads the same in an anomaly's risk and in its detail**, rounded down: one said 9 hours where the other said 10.
 - **The watch reads the workloads' restarts once a look**, not once for each of memory, threads, sockets and open files.
@@ -105,6 +105,9 @@ What changed in each release of 221B, for people who use it and people who insta
 - **Mycroft never replaces a page it was not given.** Where its answer rewrites one, it is asked once more with that page as it reads, and a page rewritten unseen again is left out of the draft and named in the run's report.
 - **Mycroft is given a page whole to rewrite**, up to 64 KiB; a page over 16 KiB lost its end.
 - **Sherlock's short form is no longer told to use two tools it does not have**, and the tools' descriptions say their own windows and pages right.
+- **A long answer of an AI model is no longer cut after five minutes.** It may take an hour as long as something of it keeps coming; one that sends nothing for five minutes ends, and says so.
+- **An answer that the model refuses fails in a conversation with Sherlock too**, and says why. It read as an empty answer.
+- **`review_cluster` is not cut at its end on a large cluster**: every finding stays with its counts, and the objects it names are fewer. Asked about one namespace, it has the disruption budgets and quotas of that one only.
 
 ## 0.15.0 (2026-12-22)
 

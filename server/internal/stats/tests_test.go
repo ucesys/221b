@@ -556,3 +556,18 @@ func TestASeriesThatLeavesItsProfileYieldsAFinding(t *testing.T) {
 		}
 	}
 }
+
+// A counter's burst no larger than those people dismissed on the object is
+// not raised again there; a larger one is.
+func TestABurstPeopleDismissedIsNotRaisedAgain(t *testing.T) {
+	q := kinds()[ProfileQuietCounter]
+	pr := profileOf(q.points, true)
+	now := q.points[len(q.points)-1].T.Add(2 * time.Hour)
+	base := q.points[len(q.points)-1].V
+	recent := made(now.Add(-2*time.Hour), pstep, 25, func(i int) float64 { return base + float64(max(0, i-16)) })
+	in := input("workload.restarts", "kube_pod_container_status_restarts_total", now, recent, pr)
+	in.LeastHere = 7 // it is 8 in the hour, 6 above the most of its history
+	mustNotFire(t, "a move of 6 under the 7 here", RateAboveHistory, in, Fine)
+	in.LeastHere = 5
+	mustFire(t, "a move of 6 over the 5 here", RateAboveHistory, in, now.Add(-35*time.Minute), 0)
+}

@@ -17,9 +17,9 @@ import (
 // reportMark is the mark, wherever the model put it.
 var reportMark = regexp.MustCompile(`\{\{ *report +(\d{1,4}) *\}\}`)
 
-// passOnHelp ends what hand_over answers with, for the hand of this id.
+// passOnHelp begins what hand_over answers with, for the hand of this id.
 func passOnHelp(id int) string {
-	return fmt.Sprintf("\n\nTo give this report as it stands, write {{report %d}} on a line of its own.", id)
+	return fmt.Sprintf("\n(To give this report as it stands, write {{report %d}} on a line of its own.)\n", id)
 }
 
 // passOn is an answer with each mark replaced by the report of that hand,

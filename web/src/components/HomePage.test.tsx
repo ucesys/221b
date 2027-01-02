@@ -269,6 +269,93 @@ describe('Home: what needs attention', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('C-44 is opened, but it could not be given to you: no such person')
   })
 
+  it('links and reads the thing a row starts from, also when another of its things is older', async () => {
+    const older: HomeProblem = { ...restarts, key: 'alert/prod/pod:web/gateway-1', leadKey: 'anomaly/a109' }
+    answer = { clusters: [cluster()], attention: attention([older]) }
+    show()
+    await waitFor(() => expect(facts(rows()[0]!)[0]).toBe('Why keep watchingRequests still succeed.Wiggins, medium confidence'))
+    expect(screen.getByTestId('home-row-ref').getAttribute('href')).toContain('a109')
+    expect(screen.getByTestId('home-row-ref').getAttribute('href')).not.toContain('gateway-1')
+    expect(rows()[0]!.getAttribute('data-key')).toBe(older.key)
+  })
+
+  const two: HomeProblem = {
+    ...base,
+    key: 'case/C-50',
+    severity: 'high',
+    title: 'n1 and n2 are down',
+    lead: 'case',
+    ref: 'C-50',
+    cases: [{ id: 'C-50', number: 50, priority: 1 }],
+    step: { do: 'take', kind: 'case', id: 'case/C-50', ref: 'C-50', why: 'Nobody has it', cases: ['C-50'], alerts: [{ cluster: 'prod', key: 'node:n2', name: 'Node is down', severity: 'critical', object: '/Node/n2' }] },
+  }
+  const changed = () => calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`)
+
+  it('Take it takes the case that is there and opens one for the other node down', async () => {
+    const toasts: ToastMessage[] = []
+    const off = onShowToast((m) => toasts.push(m))
+    other['PUT /api/v1/aiops/cases/C-50'] = { id: 'C-50', number: 50, title: 'x' }
+    other['POST /api/v1/aiops/cases'] = { id: 'C-51', number: 51, title: 'x' }
+    other['PUT /api/v1/aiops/cases/C-51'] = { id: 'C-51', number: 51, title: 'x' }
+    answer = { clusters: [cluster()], attention: attention([two]) }
+    show()
+    fireEvent.click(await screen.findByTestId('home-step'))
+    await waitFor(() => expect(toasts.map((t) => t.text)).toEqual(['C-50, C-51 are yours.']))
+    expect(changed()).toEqual(['PUT /api/v1/aiops/cases/C-50', 'POST /api/v1/aiops/cases', 'PUT /api/v1/aiops/cases/C-51'])
+    off()
+  })
+
+  it('Take it does the rest when one part fails, and says both', async () => {
+    const toasts: ToastMessage[] = []
+    const off = onShowToast((m) => toasts.push(m))
+    other['PUT /api/v1/aiops/cases/C-50'] = new Error('it is closed')
+    other['POST /api/v1/aiops/cases'] = { id: 'C-51', number: 51, title: 'x' }
+    other['PUT /api/v1/aiops/cases/C-51'] = { id: 'C-51', number: 51, title: 'x' }
+    answer = { clusters: [cluster()], attention: attention([two]) }
+    const { unmount } = show()
+    fireEvent.click(await screen.findByTestId('home-step'))
+    expect((await screen.findByRole('alert')).textContent).toBe('C-50 could not be given to you: it is closed')
+    expect(toasts.map((t) => t.text)).toEqual(['Case C-51 opened, and it is yours.'])
+    unmount()
+    other['PUT /api/v1/aiops/cases/C-50'] = { id: 'C-50', number: 50, title: 'x' }
+    other['POST /api/v1/aiops/cases'] = new Error('the database is away')
+    show()
+    fireEvent.click(await screen.findByTestId('home-step'))
+    expect((await screen.findByRole('alert')).textContent).toBe('No case could be opened for n2: the database is away')
+    expect(toasts.at(-1)!.text).toBe('C-50 is yours.')
+    off()
+  })
+
+  it('Take it cannot be pressed again until the page was read again, so it opens no second case', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    other['POST /api/v1/aiops/cases'] = { id: 'C-44', number: 44, title: 'x' }
+    other['PUT /api/v1/aiops/cases/C-44'] = { id: 'C-44', number: 44, title: 'x' }
+    answer = { clusters: [cluster()], attention: attention([crash]) }
+    show()
+    const step = (await screen.findByTestId('home-step')) as HTMLButtonElement
+    const before = askedHome()
+    // The page is asked again at once, and that answer fails.
+    answer = new Error('away') as never
+    fireEvent.click(step)
+    await waitFor(() => expect(askedHome()).toBe(before + 1))
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    expect(step.disabled).toBe(true)
+    fireEvent.click(step)
+    expect(changed().filter((c) => c.startsWith('POST'))).toHaveLength(1)
+    // The next one that comes ends it.
+    answer = { clusters: [cluster()], attention: attention([{ ...crash, step: { do: 'open', kind: 'case', id: 'case/C-44', ref: 'C-44', why: 'It is yours' } }]) }
+    await act(() => vi.advanceTimersByTimeAsync(15_100))
+    await waitFor(() => expect(screen.getByTestId('home-step').textContent).toBe('Open C-44'))
+  })
+
+  it('does not credit the case that 221B opens by itself to Lestrade', async () => {
+    const net: HomeProblem = { ...crash, next: { by: at('07:05'), text: '221B opens a case, if it still fires' } }
+    answer = { clusters: [cluster()], attention: attention([net]) }
+    show()
+    await screen.findAllByTestId('home-row')
+    expect(facts(rows()[0]!)[1]).toBe('What happens next221B opens a case, if it still fires by 07:05.221B, no AI')
+  })
+
   it('a refresh closes no row and moves no focus, and a new urgent row is said once (HM-15)', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     answer = { clusters: [cluster()], attention: attention([crash, restarts]) }
@@ -322,6 +409,13 @@ describe('Home: what needs attention', () => {
     expect((await screen.findByTestId('home-step')).textContent).toBe('Open A-109')
     await waitFor(() => expect(facts(rows()[0]!)).toHaveLength(2))
     expect(facts(rows()[0]!).join()).not.toContain('You can')
+  })
+
+  it('says nothing of the clusters when the first reading failed', async () => {
+    answer = new Error('away') as never
+    show()
+    expect((await screen.findByRole('alert')).textContent).toBe('The console answered 500.')
+    expect(screen.queryByTestId('home-no-clusters')).toBeNull()
   })
 
   it('says how to connect a cluster when there is none, to who may', async () => {
@@ -396,6 +490,19 @@ describe('Home: the last 24 hours (HM-18 to HM-21)', () => {
     // The day was watched whole, and who does not manage the clusters is not led there.
     expect(screen.getByTestId('home-day').textContent).not.toContain('Not watched')
     expect(screen.queryByTestId('home-manage')).toBeNull()
+  })
+
+  it('does not say that nothing happened on a cluster it cannot reach, or has not read', async () => {
+    day = { ...day!, by: 'namespaces', cluster: 'prod', rest: { nodes: 0, namespaces: 2 } }
+    answer = { clusters: [cluster({ state: 'disconnected', since: at('04:10'), message: 'connection refused' })], attention: attention([]) }
+    const first = show()
+    expect((await screen.findByTestId('home-rest')).textContent).toBe('Can’t connect since 04:10, so nothing is watched. What happens on it is not known.')
+    expect(screen.getByTestId('home-day').textContent).not.toMatch(/No alert|healthy/)
+    first.unmount()
+    day = { ...day!, rest: undefined, cut: ['The changes of lakehouse-prod could not be read: it did not answer in time'] }
+    answer = { clusters: [cluster()], attention: attention([]) }
+    show()
+    await waitFor(() => expect(screen.getByTestId('home-day').textContent).toContain('No alert and no change in what could be read of the last 24 hours.'))
   })
 
   it('keeps the rest of the page when the day cannot be read', async () => {
@@ -482,6 +589,32 @@ describe('Home: what comes, what was done, and a quiet day (HM-23 to HM-26)', ()
     // What the cluster wrote goes as data, not in the person's words.
     expect(ask).toHaveBeenLastCalledWith(expect.not.stringContaining('shop-1'), false, expect.objectContaining({ problem: 'shop-1 crash-loops', objects: 'Pod web/shop-1' }), 'prod')
   })
+  it('gives a question back that Sherlock refused, but not over another one', async () => {
+    answer = { clusters: [cluster()], attention: attention([]) }
+    let refuse: (v: boolean) => void = () => {}
+    const ask = vi.fn(() => new Promise<boolean>((done) => (refuse = done)))
+    render(
+      <SherlockContext.Provider value={{ available: true, ask }}>
+        <HomePage me={me()} now={NOW} ai />
+      </SherlockContext.Provider>,
+    )
+    const field = screen.getByTestId('home-ask') as HTMLInputElement
+    const send = (q: string) => {
+      fireEvent.change(field, { target: { value: q } })
+      fireEvent.submit(field.closest('form')!)
+    }
+    send('Which pods restart?')
+    expect(field.value).toBe('')
+    await act(async () => refuse(false))
+    expect(field.value).toBe('Which pods restart?')
+    send('Which nodes are full?')
+    fireEvent.change(field, { target: { value: 'And' } })
+    await act(async () => refuse(false))
+    expect(field.value).toBe('And')
+    send('Which claims fill up?')
+    await act(async () => refuse(true))
+    expect(field.value).toBe('')
+  })
   it('has neither without Sherlock', async () => {
     answer = { clusters: [cluster()], attention: attention([crash]) }
     show()
@@ -550,6 +683,28 @@ describe('Home for who sees some namespaces only (HM-27)', () => {
     expect(screen.getAllByTestId('home-new').map((n) => n.textContent!.trim())).toEqual(['C-31 is fixed', 'cart 3.8.1 reached staging'])
     expect(screen.queryByTestId('home-agents')).toBeNull()
     expect(screen.queryByTestId('home-now')).toBeNull()
+  })
+
+  it('names what of a cluster could not be read, which has no line of its own here', async () => {
+    const lab = cluster({ id: 'lab', name: 'edge-lab', state: 'disconnected' })
+    answer = {
+      clusters: [cluster(), lab],
+      attention: {
+        ...theirs,
+        unread: [
+          { what: 'prometheus', cluster: 'prod', why: 'it did not answer in time' },
+          { what: 'cluster', cluster: 'lab', why: 'connection refused' },
+          { what: 'changes', cluster: 'prod', why: 'named with the last 24 hours' },
+        ],
+      },
+    }
+    day = { ...day!, by: 'apps', apps: [] }
+    show(adam)
+    await screen.findByTestId('home-needs')
+    expect(screen.getAllByTestId('home-unread').map((u) => u.textContent)).toEqual([
+      'lakehouse-prod: Prometheus does not answer, so its alerts and anomalies are not here: it did not answer in time.',
+      'edge-lab: It cannot be reached, so nothing of it is here: connection refused.',
+    ])
   })
 
   it('has them with one cluster too, and says when there are none', async () => {

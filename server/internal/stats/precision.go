@@ -61,9 +61,8 @@ func (p prep) least() (float64, string) {
 // tooSmall is the answer for a move under the least one that is raised;
 // nil when move is at least that.
 func (p prep) tooSmall(what string, move float64) *Result {
-	if here := p.in.LeastHere; here > 0 && math.Abs(move) < here*(1-1e-9) {
-		r := fine("%s %s, under the %s a move must be to be raised here, as people dismissed most of what this check raised on it", what, value(math.Abs(move), p.u), value(here, p.u))
-		return &r
+	if r := p.tooSmallHere(what, move); r != nil {
+		return r
 	}
 	least, words := p.least()
 	// A move of the least itself, give or take the float's last digits,
@@ -72,6 +71,17 @@ func (p prep) tooSmall(what string, move float64) *Result {
 		return nil
 	}
 	r := fine("%s %s, under the %s a move must be to be raised, however large in percent", what, value(math.Abs(move), p.u), words)
+	return &r
+}
+
+// tooSmallHere is tooSmall of the least on this object alone
+// (Input.LeastHere), for the test of a counter, which no least move applies to.
+func (p prep) tooSmallHere(what string, move float64) *Result {
+	here := p.in.LeastHere
+	if here <= 0 || math.Abs(move) >= here*(1-1e-9) {
+		return nil
+	}
+	r := fine("%s %s, under the %s a move must be to be raised here, as people dismissed most of what this check raised on it", what, value(math.Abs(move), p.u), value(here, p.u))
 	return &r
 }
 

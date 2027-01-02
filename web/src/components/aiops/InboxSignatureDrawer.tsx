@@ -21,6 +21,8 @@ const h2: CSSProperties = { margin: '0 0 8px' }
 export function InboxSignatureDrawer({ id, onClose, onDone, onToast }: { id: string; onClose: () => void; onDone: () => void; onToast?: (msg: string) => void }) {
   const [d, setD] = useState<SignatureDetail | null>(null)
   const [error, setError] = useState('')
+  // What a button could not do: no reading of the signature wipes it.
+  const [refused, setRefused] = useState('')
   const [busy, setBusy] = useState(false)
   const [retiring, setRetiring] = useState(false)
   const [reason, setReason] = useState('')
@@ -47,21 +49,21 @@ export function InboxSignatureDrawer({ id, onClose, onDone, onToast }: { id: str
   }, [running, load])
   const act = async (fn: () => Promise<SignatureDetail>, done: string) => {
     setBusy(true)
-    setError('')
+    setRefused('')
     try {
       await fn()
       onToast?.(done)
       onDone()
       onClose()
     } catch (e) {
-      setError(errText(e))
+      setRefused(errText(e))
     } finally {
       setBusy(false)
     }
   }
-  const failed = error && (
+  const failed = (error || (refused && !retiring)) && (
     <p className="tb-err" role="alert" style={{ margin: 0 }} data-testid="inbox-signature-error">
-      {error}
+      {[retiring ? '' : refused, error].filter(Boolean).join(' ')}
     </p>
   )
   if (!d) {
@@ -102,7 +104,16 @@ export function InboxSignatureDrawer({ id, onClose, onDone, onToast }: { id: str
         </button>
       )}
       {d.mayChange && (d.waits || d.scoresPoorly) && (
-        <button className="rk-btn" disabled={busy} onClick={() => setRetiring(true)} aria-haspopup="dialog" data-testid="inbox-signature-dismiss">
+        <button
+          className="rk-btn"
+          disabled={busy}
+          onClick={() => {
+            setRefused('')
+            setRetiring(true)
+          }}
+          aria-haspopup="dialog"
+          data-testid="inbox-signature-dismiss"
+        >
           {verb}…
         </button>
       )}
@@ -140,7 +151,7 @@ export function InboxSignatureDrawer({ id, onClose, onDone, onToast }: { id: str
   return (
     <Drawer label="Signature" kicker={kicker} title={v.title} prose facts={facts} onClose={onClose} footer={footer} width={720} testId="inbox-signature">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {!retiring && failed}
+        {failed}
         {d.suggestion && (
           <section aria-label="Why it would warn">
             <h2 className="rk-h" style={h2}>
@@ -223,10 +234,10 @@ export function InboxSignatureDrawer({ id, onClose, onDone, onToast }: { id: str
           confirm={verb}
           busy={busy}
           disabled={!reason.trim()}
-          error={error}
+          error={refused}
           onCancel={() => {
             setRetiring(false)
-            setError('')
+            setRefused('')
           }}
           onConfirm={() => void act(() => setSignatureState(d.signatureId, 'retired', reason.trim()), `${d.check} is retired: it stays under Signatures › Retired.`)}
         >

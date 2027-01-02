@@ -2,11 +2,16 @@
 // screen SimilarCases draws them: when the problem really began, in the
 // picked time zone, and the kind of its root cause. One form for a case's
 // Close… and for closing several at once.
+import { useState } from 'react'
 import type { Completion } from '../../api/casework'
 import { inputMoment, inputValue } from '../../lib/format'
 import { RCA_CATEGORIES } from '../../lib/rca'
 
 export function RCAWhen({ rca, onRCA, testId }: { rca: Completion; onRCA: (r: Completion) => void; testId: string }) {
+  // What is in the field while it is written in: a year is typed a digit at
+  // a time, and 0002 on the way to 2026 is no moment yet.
+  const [typed, setTyped] = useState<{ text: string; began?: string } | null>(null)
+  const kept = rca.began ? inputValue(rca.began) : ''
   return (
     <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
@@ -15,11 +20,16 @@ export function RCAWhen({ rca, onRCA, testId }: { rca: Completion; onRCA: (r: Co
           <span className="rk-field">
             <input
               type="datetime-local"
-              value={rca.began ? inputValue(rca.began) : ''}
+              value={typed && typed.began === rca.began ? typed.text : kept}
               onChange={(e) => {
-                const t = inputMoment(e.target.value)
-                onRCA({ ...rca, began: Number.isNaN(t) ? undefined : new Date(t).toISOString() })
+                const text = e.target.value
+                const t = inputMoment(text)
+                const began = Number.isNaN(t) || Number(text.slice(0, 4)) < 1000 ? undefined : new Date(t).toISOString()
+                setTyped({ text, began })
+                onRCA({ ...rca, began })
               }}
+              // Left, it shows what is kept.
+              onBlur={() => setTyped(null)}
               data-testid={`${testId}-began`}
             />
           </span>

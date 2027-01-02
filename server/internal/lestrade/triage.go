@@ -512,7 +512,7 @@ func (w *Watch) act(ctx context.Context, a *Anomaly, t *Triage) string {
 		if n, ok := priorityOf(t.Priority); ok {
 			prio = &n
 		}
-		in := w.observation(a, a.Check, nil, a.Severity)
+		in := w.observation(ctx, a, a.Check, nil, a.Severity)
 		key, _, existing, err := w.o.ObservationCases.OpenForAnomaly(ctx, in, casework.AnomalyOpener{Priority: prio, Title: t.Title, Why: t.Reason})
 		if err != nil {
 			return "Live: the case could not be opened: " + err.Error()
